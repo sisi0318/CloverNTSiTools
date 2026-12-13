@@ -1,0 +1,252 @@
+import type { CloverStyleHandle } from "clover:renderer";
+import type { SiToolsConfig } from "../shared";
+import type { RendererFeature } from "./features/types";
+
+import { dom, page } from "clover:renderer";
+import { DEFAULT_CONFIG, PLUGIN_NAME } from "../shared";
+import { rendererLog, siToolsApi } from "./bridge-client";
+import { AiVoiceRendererFeature } from "./features/ai-voice";
+import { ForwardBuilderRendererFeature } from "./features/forward-builder";
+import { GroupToolsRendererFeature } from "./features/group-tools";
+import { KeywordAlertRendererFeature } from "./features/keyword-alert";
+import { MarketEmojiRendererFeature } from "./features/market-emoji";
+import { MediaToolsRendererFeature } from "./features/media-tools";
+import { MessageInspectorRendererFeature } from "./features/message-inspector";
+import { ProfileLikeRendererFeature } from "./features/profile-like";
+import { SpecialTitleRendererFeature } from "./features/special-title";
+import { installMessageContextObserver } from "./ui/message-target";
+import { registerSiToolsSettingsPage } from "./ui/settings-page";
+
+const SHARED_MENU_STYLE_ID = "clovernt-sitools-context-menu-styles";
+
+const SHARED_MENU_CSS = `
+.q-context-menu-item[data-clovernt-menu-item^="clovernt-sitools:"] {
+    justify-content: flex-start !important;
+    align-items: center !important;
+    gap: 10px !important;
+}
+
+.q-context-menu-item[data-clovernt-menu-item^="clovernt-sitools:"] .q-context-menu-item__icon {
+    display: inline-flex !important;
+    align-items: center !important;
+    justify-content: center !important;
+    width: 16px !important;
+    height: 16px !important;
+    margin: 0 !important;
+    flex-shrink: 0 !important;
+}
+
+.q-context-menu-item[data-clovernt-menu-item^="clovernt-sitools:"] .q-context-menu-item__text {
+    flex: 0 1 auto !important;
+    margin: 0 !important;
+    text-align: left !important;
+}
+`;
+
+function shouldSkipChatFeatures(kind: string, url: string): boolean {
+    if (kind === "setting" || kind === "login" || kind === "profile") {
+        return true;
+    }
+    const lowerUrl = url.toLowerCase();
+    return (
+        lowerUrl.includes("login.html")
+        || lowerUrl.includes("qqbrowser")
+        || lowerUrl.includes("av-plugin")
+        || lowerUrl.includes("hiddenpoolbasewin=1")
+        || lowerUrl.startsWith("http://")
+        || lowerUrl.startsWith("https://")
+    );
+}
+
+export function initRenderer(): () => void {
+    const unregisterSettings = registerSiToolsSettingsPage();
+    const initialPage = page.info();
+
+    if (shouldSkipChatFeatures(initialPage.kind, initialPage.url)) {
+        rendererLog.debug(
+            `${PLUGIN_NAME} skipped chat features in ${initialPage.kind} window`,
+        );
+        return unregisterSettings;
+    }
+
+    const specialTitleFeature = new SpecialTitleRendererFeature();
+    const marketEmojiFeature = new MarketEmojiRendererFeature();
+    const aiVoiceFeature = new AiVoiceRendererFeature();
+    const profileLikeFeature = new ProfileLikeRendererFeature();
+    const groupToolsFeature = new GroupToolsRendererFeature();
+    const messageInspectorFeature = new MessageInspectorRendererFeature();
+    const mediaToolsFeature = new MediaToolsRendererFeature();
+    const forwardBuilderFeature = new ForwardBuilderRendererFeature();
+    const keywordAlertFeature = new KeywordAlertRendererFeature();
+    marketEmojiFeature.installHooks();
+    const stopEarlyCtxObserver = installMessageContextObserver();
+
+    const features: RendererFeature[] = [
+        specialTitleFeature,
+        marketEmojiFeature,
+        aiVoiceFeature,
+        profileLikeFeature,
+        groupToolsFeature,
+        messageInspectorFeature,
+        mediaToolsFeature,
+        forwardBuilderFeature,
+        keywordAlertFeature,
+    ];
+    let currentConfig: SiToolsConfig = structuredClone(DEFAULT_CONFIG);
+    let ownedGroups = new Set<string>();
+    let initialized = false;
+    let disposed = false;
+    let unsubConfig: (() => void) | null = null;
+    let unsubOwnedGroups: (() => void) | null = null;
+    let sharedMenuStyle: CloverStyleHandle | null = null;
+
+    const cleanupAll = (): void => {
+        if (disposed) {
+            return;
+        }
+        disposed = true;
+        unregisterSettings();
+        unsubConfig?.();
+        unsubConfig = null;
+        unsubOwnedGroups?.();
+        unsubOwnedGroups = null;
+        sharedMenuStyle?.();
+        sharedMenuStyle = null;
+
+        if (!initialized) {
+            marketEmojiFeature.dispose();
+            stopEarlyCtxObserver();
+            return;
+        }
+        for (const feature of features.toReversed()) {
+            try {
+                feature.dispose();
+            }
+            catch {}
+        }
+        stopEarlyCtxObserver();
+    };
+
+    const bootstrap = async (): Promise<void> => {
+        const readyInfo = await page.whenReady();
+        if (disposed) {
+            return;
+        }
+        if (
+            shouldSkipChatFeatures(readyInfo.kind, readyInfo.url)
+            || (readyInfo.kind !== "main"
+                && readyInfo.kind !== "chat"
+                && readyInfo.kind !== "guild"
+                && readyInfo.kind !== "record")
+        ) {
+            marketEmojiFeature.dispose();
+            stopEarlyCtxObserver();
+            return;
+        }
+
+        try {
+            currentConfig = await siToolsApi.getConfig();
+        }
+        catch (err) {
+            rendererLog.warn(
+                `Using default config in renderer: ${String(err)}`,
+            );
+        }
+
+        if (disposed) {
+            return;
+        }
+
+        sharedMenuStyle = dom.injectStyle(SHARED_MENU_CSS, {
+            id: SHARED_MENU_STYLE_ID,
+            kinds: ["main", "chat", "guild", "record"],
+        });
+
+        for (const feature of features) {
+            try {
+                feature.init(currentConfig, ownedGroups);
+                rendererLog.debug(`Renderer feature started: ${feature.id}`);
+            }
+            catch (err) {
+                rendererLog.error(
+                    `Renderer feature "${feature.id}" init failed: ${String(err)}`,
+                );
+            }
+        }
+        initialized = true;
+
+        void siToolsApi
+            .getOwnedGroups()
+            .then(ids => {
+                if (disposed || !Array.isArray(ids)) {
+                    return;
+                }
+                ownedGroups = new Set(ids);
+                for (const feature of features) {
+                    try {
+                        feature.onOwnedGroupsChange?.(ownedGroups);
+                    }
+                    catch {}
+                }
+            })
+            .catch(err => {
+                rendererLog.debug(
+                    `Initial owned groups query skipped: ${String(err)}`,
+                );
+            });
+
+        try {
+            unsubConfig = await siToolsApi.subscribeConfig(next => {
+                if (disposed) {
+                    return;
+                }
+                const prev = currentConfig;
+                currentConfig = next;
+                for (const feature of features) {
+                    try {
+                        feature.onConfigChange(next, prev);
+                    }
+                    catch (err) {
+                        rendererLog.error(
+                            `Renderer feature "${feature.id}" onConfigChange failed: ${String(err)}`,
+                        );
+                    }
+                }
+            });
+        }
+        catch (err) {
+            rendererLog.warn(
+                `Failed to subscribe config stream: ${String(err)}`,
+            );
+        }
+
+        try {
+            unsubOwnedGroups = await siToolsApi.subscribeOwnedGroups(ids => {
+                if (disposed) {
+                    return;
+                }
+                ownedGroups = new Set(ids);
+                for (const feature of features) {
+                    try {
+                        feature.onOwnedGroupsChange?.(ownedGroups);
+                    }
+                    catch (err) {
+                        rendererLog.error(
+                            `Renderer feature "${feature.id}" onOwnedGroupsChange failed: ${String(err)}`,
+                        );
+                    }
+                }
+            });
+        }
+        catch (err) {
+            rendererLog.debug(
+                `Failed to subscribe owned-groups stream: ${String(err)}`,
+            );
+        }
+    };
+
+    window.addEventListener("beforeunload", cleanupAll, { once: true });
+    void bootstrap();
+
+    return cleanupAll;
+}

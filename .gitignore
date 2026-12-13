@@ -1,0 +1,14 @@
+node_modules/
+dist/
+build/
+coverage/
+docs/CloverCore-Dev-Guide.md
+CloverCore-Dev-Guide.md
+*.log
+*.tsbuildinfo
+.env
+.env.*
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db

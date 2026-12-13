@@ -1,0 +1,10 @@
+{
+  "name": "CloverNTSiTools",
+  "type": "js",
+  "version": "0.1.0",
+  "author": "sisi0318",
+  "description": "基于 CloverNT 的 QQNT 实用工具集插件（群头衔、商城表情下载、群 AI 语音、群打卡与待办、消息查验、文件直链等）",
+  "format": "esm",
+  "entry": "main.js",
+  "rendererEntry": "renderer.js"
+}

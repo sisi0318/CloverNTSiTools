@@ -1,0 +1,942 @@
+import type { Cleanup, CloverStyleHandle } from "clover:renderer";
+import type {
+    GetGroupOverviewResult,
+    GroupHonorMemberItem,
+} from "../../shared";
+import type { GroupToolsSharedState } from "./group-header-overlay";
+
+import { dom, ui } from "clover:renderer";
+import { rendererLog, siToolsApi } from "../bridge-client";
+import { resolveCurrentChatPeer } from "./current-peer";
+
+const STYLE_ID = "clovernt-sitools-group-tools-popover-styles";
+
+const TOOLBAR_GROUP_SELECTOR
+    = ".func-bar-native.func-bar-shortcuts:first-child, .chat-func-bar__left, .func-bar-native:first-child";
+
+/** 群工具箱 Logo（与右上角群打卡日历图标区分） */
+const GROUP_TOOLS_ICON_SVG = `<svg viewBox="0 0 20 20" width="20" height="20" fill="none" xmlns="http://www.w3.org/2000/svg" aria-hidden="true"><rect x="3" y="3" width="6" height="6" rx="1.6" stroke="currentColor" stroke-width="1.45"/><rect x="11" y="3" width="6" height="6" rx="1.6" stroke="currentColor" stroke-width="1.45"/><rect x="3" y="11" width="6" height="6" rx="1.6" stroke="currentColor" stroke-width="1.45"/><circle cx="14" cy="14" r="3" stroke="currentColor" stroke-width="1.45"/></svg>`;
+
+const TITLE_LOGO_SVG = `<svg viewBox="0 0 20 20" width="16" height="16" fill="none" xmlns="http://www.w3.org/2000/svg" aria-hidden="true"><rect x="3" y="3" width="6" height="6" rx="1.6" stroke="currentColor" stroke-width="1.5"/><rect x="11" y="3" width="6" height="6" rx="1.5" stroke="currentColor" stroke-width="1.5"/><rect x="3" y="11" width="6" height="6" rx="1.6" stroke="currentColor" stroke-width="1.5"/><circle cx="14" cy="14" r="3" stroke="currentColor" stroke-width="1.5"/></svg>`;
+
+const REFRESH_SVG = `<svg viewBox="0 0 16 16" width="14" height="14" fill="none" xmlns="http://www.w3.org/2000/svg" aria-hidden="true"><path d="M13.2 8A5.2 5.2 0 1 1 11.7 4.3M13.2 2.8V5.6H10.4" stroke="currentColor" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round"/></svg>`;
+
+type GroupToolsTab = "muted" | "honor";
+
+const GROUP_TOOLS_CSS = `
+.sitools-grouptools-bar-icon {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+}
+
+.sitools-grouptools-bar-btn {
+    position: relative;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 28px;
+    height: 28px;
+    padding: 0;
+    border: none;
+    border-radius: 6px;
+    background: transparent;
+    color: var(--icon_primary, rgba(0, 0, 0, 0.78));
+    cursor: pointer;
+    transition: background-color 0.14s ease, color 0.14s ease;
+}
+
+.sitools-grouptools-bar-btn:hover {
+    background: var(--overlay_hover, rgba(0, 0, 0, 0.06));
+    color: var(--brand_standard, #0099ff);
+}
+
+body[q-theme="dark"] .sitools-grouptools-bar-btn {
+    color: var(--icon_primary, rgba(255, 255, 255, 0.8));
+}
+
+body[q-theme="dark"] .sitools-grouptools-bar-btn:hover {
+    background: var(--overlay_hover, rgba(255, 255, 255, 0.09));
+}
+
+.sitools-grouptools-bar-btn svg {
+    width: 20px;
+    height: 20px;
+    display: block;
+}
+
+.sitools-grouptools-popover[popover] {
+    padding: 0;
+    border: 1px solid var(--border_primary, rgba(0, 0, 0, 0.06));
+    border-radius: 12px;
+    background: rgba(255, 255, 255, 0.84);
+    background: color-mix(in srgb, var(--bg_top_light, #ffffff) 84%, transparent);
+    -webkit-backdrop-filter: blur(22px) saturate(135%);
+    backdrop-filter: blur(22px) saturate(135%);
+    color: var(--text_primary, #000000);
+    box-shadow: var(
+        --shadow_bg_middle_primary,
+        0 12px 32px rgba(0, 0, 0, 0.12),
+        0 2px 8px rgba(0, 0, 0, 0.06)
+    );
+    width: min(368px, calc(100vw - 24px));
+    max-height: min(460px, calc(100vh - 96px));
+    overflow: hidden;
+    box-sizing: border-box;
+    font-family: inherit;
+}
+
+.sitools-grouptools-popover[popover]:is(:popover-open, .\\:popover-open) {
+    display: flex;
+    flex-direction: column;
+}
+
+@supports not selector(:popover-open) {
+    .sitools-grouptools-popover[popover]:not(.\\:popover-open) {
+        display: none;
+    }
+}
+
+@supports (position-area: block-start) {
+    .sitools-grouptools-popover[popover] {
+        inset: auto;
+        margin: 0 0 10px 0;
+        position-area: block-start span-inline-end;
+        position-try-fallbacks: flip-block, flip-inline, flip-block flip-inline;
+    }
+}
+
+body[q-theme="dark"] .sitools-grouptools-popover[popover] {
+    background: rgba(38, 38, 38, 0.84);
+    background: color-mix(in srgb, var(--bg_top_light, #262626) 84%, transparent);
+    color: var(--text_primary, rgba(255, 255, 255, 0.92));
+    border-color: var(--border_primary, rgba(255, 255, 255, 0.1));
+    box-shadow: 0 16px 42px rgba(0, 0, 0, 0.5), 0 2px 10px rgba(0, 0, 0, 0.28);
+}
+
+.sitools-grouptools__header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    padding: 12px 14px 10px;
+    border-bottom: 1px solid rgba(0, 0, 0, 0.07);
+    flex-shrink: 0;
+}
+
+body[q-theme="dark"] .sitools-grouptools__header {
+    border-bottom-color: rgba(255, 255, 255, 0.09);
+}
+
+.sitools-grouptools__title {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    font-size: 14px;
+    font-weight: 600;
+    line-height: 20px;
+}
+
+.sitools-grouptools__title-logo {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    color: var(--brand_standard, #0099ff);
+    flex-shrink: 0;
+}
+
+.sitools-grouptools__head-right {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+}
+
+.sitools-grouptools__tabs {
+    display: inline-flex;
+    padding: 2px;
+    border-radius: 7px;
+    background: rgba(0, 0, 0, 0.06);
+}
+
+body[q-theme="dark"] .sitools-grouptools__tabs {
+    background: rgba(255, 255, 255, 0.09);
+}
+
+.sitools-grouptools__tab {
+    border: none;
+    border-radius: 5px;
+    padding: 3px 8px;
+    font-size: 11.5px;
+    line-height: 16px;
+    background: transparent;
+    color: var(--text_secondary, rgba(0, 0, 0, 0.62));
+    cursor: pointer;
+    transition: background-color 0.14s ease, color 0.14s ease;
+}
+
+.sitools-grouptools__tab.is-active {
+    background: var(--bg_top_light, #ffffff);
+    color: var(--text_primary, #000000);
+    font-weight: 500;
+    box-shadow: 0 1px 2px rgba(0, 0, 0, 0.08);
+}
+
+body[q-theme="dark"] .sitools-grouptools__tab {
+    color: rgba(255, 255, 255, 0.66);
+}
+
+body[q-theme="dark"] .sitools-grouptools__tab.is-active {
+    background: rgba(255, 255, 255, 0.16);
+    color: rgba(255, 255, 255, 0.94);
+}
+
+.sitools-grouptools__refresh {
+    width: 26px;
+    height: 26px;
+    padding: 0;
+    border: none;
+    border-radius: 6px;
+    background: transparent;
+    color: var(--text_secondary, rgba(0, 0, 0, 0.6));
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    cursor: pointer;
+}
+
+.sitools-grouptools__refresh:hover {
+    background: rgba(0, 0, 0, 0.06);
+    color: var(--text_primary, #000000);
+}
+
+body[q-theme="dark"] .sitools-grouptools__refresh {
+    color: rgba(255, 255, 255, 0.65);
+}
+
+body[q-theme="dark"] .sitools-grouptools__refresh:hover {
+    background: rgba(255, 255, 255, 0.1);
+    color: rgba(255, 255, 255, 0.92);
+}
+
+.sitools-grouptools__body {
+    --sitools-scrollbar-thumb: color-mix(in srgb, var(--text_primary, #000000) 24%, transparent);
+    --sitools-scrollbar-track: transparent;
+    flex: 1 1 auto;
+    min-height: 0;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    padding: 12px 14px 14px;
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    scrollbar-width: thin;
+    scrollbar-color: var(--sitools-scrollbar-thumb) var(--sitools-scrollbar-track);
+}
+
+.sitools-grouptools__section {
+    padding: 10px 12px;
+    border-radius: 9px;
+    background: rgba(255, 255, 255, 0.62);
+    border: 1px solid rgba(0, 0, 0, 0.06);
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+}
+
+body[q-theme="dark"] .sitools-grouptools__section {
+    background: rgba(255, 255, 255, 0.05);
+    border-color: rgba(255, 255, 255, 0.08);
+}
+
+.sitools-grouptools__sec-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+}
+
+.sitools-grouptools__sec-title {
+    font-size: 12.5px;
+    font-weight: 600;
+    color: var(--text_primary, #000000);
+}
+
+body[q-theme="dark"] .sitools-grouptools__sec-title {
+    color: rgba(255, 255, 255, 0.92);
+}
+
+.sitools-grouptools__muted {
+    font-size: 12px;
+    line-height: 1.5;
+    color: var(--text_secondary, rgba(0, 0, 0, 0.54));
+}
+
+body[q-theme="dark"] .sitools-grouptools__muted {
+    color: rgba(255, 255, 255, 0.56);
+}
+
+.sitools-grouptools__muted.is-error {
+    color: var(--feedback_error, #e5483b);
+}
+
+.sitools-grouptools__todo-text {
+    font-size: 12.5px;
+    line-height: 1.5;
+    word-break: break-word;
+}
+
+.sitools-grouptools__actions {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    flex-wrap: wrap;
+}
+
+.sitools-grouptools__btn {
+    border: none;
+    border-radius: 7px;
+    padding: 5px 12px;
+    font-size: 12px;
+    font-weight: 500;
+    line-height: 18px;
+    cursor: pointer;
+    transition: opacity 0.14s ease, background-color 0.14s ease, filter 0.14s ease;
+}
+
+.sitools-grouptools__btn:disabled {
+    opacity: 0.48;
+    cursor: not-allowed;
+}
+
+.sitools-grouptools__btn--primary {
+    background: var(--brand_standard, #0099ff);
+    color: #ffffff;
+}
+
+.sitools-grouptools__btn--primary:hover:not(:disabled) {
+    filter: brightness(1.06);
+}
+
+.sitools-grouptools__btn--secondary {
+    background: rgba(0, 0, 0, 0.06);
+    color: var(--text_primary, #000000);
+}
+
+.sitools-grouptools__btn--secondary:hover:not(:disabled) {
+    background: rgba(0, 0, 0, 0.1);
+}
+
+body[q-theme="dark"] .sitools-grouptools__btn--secondary {
+    background: rgba(255, 255, 255, 0.1);
+    color: rgba(255, 255, 255, 0.9);
+}
+
+.sitools-grouptools__btn--danger {
+    background: rgba(229, 72, 59, 0.12);
+    color: var(--feedback_error, #e5483b);
+}
+
+.sitools-grouptools__btn--danger:hover:not(:disabled) {
+    background: rgba(229, 72, 59, 0.2);
+}
+
+.sitools-grouptools__btn--ok {
+    background: rgba(22, 163, 74, 0.14);
+    color: #15803d;
+}
+
+body[q-theme="dark"] .sitools-grouptools__btn--ok {
+    background: rgba(22, 163, 74, 0.24);
+    color: #86efac;
+}
+
+.sitools-grouptools__row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    padding: 6px 0;
+    border-top: 1px solid rgba(0, 0, 0, 0.05);
+}
+
+.sitools-grouptools__row:first-of-type {
+    border-top: none;
+    padding-top: 0;
+}
+
+body[q-theme="dark"] .sitools-grouptools__row {
+    border-top-color: rgba(255, 255, 255, 0.07);
+}
+
+.sitools-grouptools__row-meta {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    min-width: 0;
+    flex: 1 1 auto;
+}
+
+.sitools-grouptools__row-name {
+    font-size: 12.5px;
+    font-weight: 500;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.sitools-grouptools__badge {
+    display: inline-flex;
+    align-items: center;
+    padding: 2px 8px;
+    border-radius: 999px;
+    font-size: 11px;
+    font-weight: 500;
+    background: color-mix(in srgb, var(--brand_standard, #0099ff) 13%, transparent);
+    color: var(--brand_standard, #0099ff);
+}
+
+.sitools-grouptools__empty {
+    padding: 20px 10px;
+    text-align: center;
+    font-size: 12.5px;
+    color: var(--text_secondary, rgba(0, 0, 0, 0.52));
+}
+
+body[q-theme="dark"] .sitools-grouptools__empty {
+    color: rgba(255, 255, 255, 0.56);
+}
+`;
+
+let nextGroupToolsPopoverSeq = 1;
+
+function formatRemainDuration(tsSec: number): string {
+    const diff = tsSec - Math.floor(Date.now() / 1000);
+    if (diff <= 0) return "即将解除";
+    const d = Math.floor(diff / 86_400);
+    const h = Math.floor((diff % 86_400) / 3_600);
+    const m = Math.max(1, Math.ceil((diff % 3_600) / 60));
+    if (d > 0) return `剩余 ${d}天${h}小时`;
+    if (h > 0) return `剩余 ${h}小时${m}分`;
+    return `剩余 ${m}分钟`;
+}
+
+function positionPopoverFallback(
+    trigger: HTMLElement,
+    popover: HTMLElement,
+): void {
+    if (CSS.supports("position-area: block-start")) {
+        return;
+    }
+    const rect = trigger.getBoundingClientRect();
+    const popW = Math.min(368, window.innerWidth - 24);
+    const popH = Math.min(400, window.innerHeight - 96);
+
+    let left = rect.left;
+    if (left + popW > window.innerWidth - 12) {
+        left = Math.max(12, window.innerWidth - popW - 12);
+    }
+    let top = rect.top - popH - 10;
+    if (top < 12) {
+        top = Math.min(window.innerHeight - popH - 12, rect.bottom + 10);
+    }
+
+    popover.style.position = "fixed";
+    popover.style.inset = "auto";
+    popover.style.margin = "0";
+    popover.style.left = `${Math.round(left)}px`;
+    popover.style.top = `${Math.round(Math.max(12, top))}px`;
+}
+
+function clearPopoverFallbackStyles(popover: HTMLElement): void {
+    if (CSS.supports("position-area: block-start")) {
+        return;
+    }
+    popover.style.position = "";
+    popover.style.inset = "";
+    popover.style.margin = "";
+    popover.style.left = "";
+    popover.style.top = "";
+}
+
+interface MountedGroupToolsSlot {
+    wrapper: HTMLElement;
+    cleanup: () => void;
+}
+
+export class ToolbarGroupToolsPopoverController {
+    private enabled = false;
+    private styleHandle: CloverStyleHandle | null = null;
+    private stopObserve: Cleanup | null = null;
+    private readonly slots = new Set<MountedGroupToolsSlot>();
+    private readonly sharedState: GroupToolsSharedState;
+
+    constructor(sharedState: GroupToolsSharedState) {
+        this.sharedState = sharedState;
+    }
+
+    setEnabled(next: boolean): void {
+        if (this.enabled === next) {
+            return;
+        }
+        this.enabled = next;
+        if (next) {
+            this.start();
+        }
+        else {
+            this.stop();
+        }
+    }
+
+    dispose(): void {
+        this.enabled = false;
+        this.stop();
+        this.styleHandle?.();
+        this.styleHandle = null;
+    }
+
+    private ensureStyle(): void {
+        if (!this.styleHandle) {
+            this.styleHandle = dom.injectStyle(GROUP_TOOLS_CSS, {
+                id: STYLE_ID,
+                kinds: ["main", "chat", "guild"],
+            });
+        }
+    }
+
+    private start(): void {
+        this.ensureStyle();
+        if (this.stopObserve) {
+            return;
+        }
+        this.stopObserve = dom.observe(".chat-func-bar", barEl => {
+            if (!this.enabled) {
+                return;
+            }
+            const host
+                = barEl.querySelector<HTMLElement>(TOOLBAR_GROUP_SELECTOR) ?? barEl;
+            if (!host || host.querySelector(".sitools-grouptools-bar-icon")) {
+                return;
+            }
+            const slot = this.mountSlot(host);
+            this.slots.add(slot);
+            return () => {
+                slot.cleanup();
+                this.slots.delete(slot);
+            };
+        });
+    }
+
+    private stop(): void {
+        this.stopObserve?.();
+        this.stopObserve = null;
+        for (const slot of [...this.slots]) {
+            slot.cleanup();
+            this.slots.delete(slot);
+        }
+    }
+
+    private mountSlot(host: HTMLElement): MountedGroupToolsSlot {
+        const popoverId = `sitools-grouptools-popover-${nextGroupToolsPopoverSeq++}`;
+        const hasNativePopover = Object.hasOwn(HTMLElement.prototype, "popover");
+
+        const wrapper = document.createElement("div");
+        wrapper.className = "bar-icon sitools-grouptools-bar-icon";
+
+        const button = document.createElement("button");
+        button.type = "button";
+        button.className = "icon-item sitools-grouptools-bar-btn";
+        button.title = "群工具箱（禁言名单 / 群荣誉）";
+        button.setAttribute("aria-label", "群工具箱");
+        if (hasNativePopover) {
+            button.setAttribute("popovertarget", popoverId);
+        }
+        button.innerHTML = GROUP_TOOLS_ICON_SVG;
+
+        const popover = document.createElement("div");
+        popover.id = popoverId;
+        popover.className = "sitools-grouptools-popover";
+        popover.setAttribute("popover", "auto");
+
+        const header = document.createElement("div");
+        header.className = "sitools-grouptools__header";
+        const titleEl = document.createElement("span");
+        titleEl.className = "sitools-grouptools__title";
+        const logoEl = document.createElement("span");
+        logoEl.className = "sitools-grouptools__title-logo";
+        logoEl.innerHTML = TITLE_LOGO_SVG;
+        const titleText = document.createElement("span");
+        titleText.textContent = "群工具箱";
+        titleEl.append(logoEl, titleText);
+
+        const headRight = document.createElement("div");
+        headRight.className = "sitools-grouptools__head-right";
+
+        const tabsWrap = document.createElement("div");
+        tabsWrap.className = "sitools-grouptools__tabs";
+
+        const tabDefs: { id: GroupToolsTab; label: string }[] = [
+            { id: "muted", label: "禁言" },
+            { id: "honor", label: "荣誉" },
+        ];
+        const tabButtons = new Map<GroupToolsTab, HTMLButtonElement>();
+        for (const def of tabDefs) {
+            const tb = document.createElement("button");
+            tb.type = "button";
+            tb.className = def.id === "muted"
+                ? "sitools-grouptools__tab is-active"
+                : "sitools-grouptools__tab";
+            tb.textContent = def.label;
+            tabButtons.set(def.id, tb);
+            tabsWrap.append(tb);
+        }
+
+        const refreshBtn = document.createElement("button");
+        refreshBtn.type = "button";
+        refreshBtn.className = "sitools-grouptools__refresh";
+        refreshBtn.title = "刷新群信息";
+        refreshBtn.setAttribute("aria-label", "刷新群信息");
+        refreshBtn.innerHTML = REFRESH_SVG;
+
+        headRight.append(tabsWrap, refreshBtn);
+        header.append(titleEl, headRight);
+
+        const bodyEl = document.createElement("div");
+        bodyEl.className = "sitools-grouptools__body";
+
+        popover.append(header, bodyEl);
+        wrapper.append(button, popover);
+        host.append(wrapper);
+
+        let activeTab: GroupToolsTab = "muted";
+        let currentGroupId = "";
+        let overviewState: GetGroupOverviewResult | null = null;
+        let loading = false;
+        let unmuteBusyUin = "";
+        let loadSeq = 0;
+
+        const closePopover = (): void => {
+            if (hasNativePopover && typeof popover.hidePopover === "function") {
+                try {
+                    popover.hidePopover();
+                }
+                catch {}
+            }
+            else {
+                popover.classList.remove(":popover-open");
+                clearPopoverFallbackStyles(popover);
+            }
+        };
+
+        const renderHonorSection = (
+            title: string,
+            members: GroupHonorMemberItem[],
+        ): HTMLElement | null => {
+            if (members.length === 0) {
+                return null;
+            }
+            const sec = document.createElement("div");
+            sec.className = "sitools-grouptools__section";
+            const head = document.createElement("div");
+            head.className = "sitools-grouptools__sec-head";
+            const t = document.createElement("span");
+            t.className = "sitools-grouptools__sec-title";
+            t.textContent = title;
+            head.append(t);
+            sec.append(head);
+
+            for (const m of members.slice(0, 8)) {
+                const row = document.createElement("div");
+                row.className = "sitools-grouptools__row";
+                const meta = document.createElement("div");
+                meta.className = "sitools-grouptools__row-meta";
+                const name = document.createElement("span");
+                name.className = "sitools-grouptools__row-name";
+                name.textContent = `${m.nickname} (${m.uin})`;
+                meta.append(name);
+                if (m.description || m.dayCount > 0) {
+                    const desc = document.createElement("span");
+                    desc.className = "sitools-grouptools__muted";
+                    desc.textContent = [
+                        m.description,
+                        m.dayCount > 0 ? `连续 ${m.dayCount} 天` : "",
+                    ]
+                        .filter(Boolean)
+                        .join(" · ");
+                    meta.append(desc);
+                }
+                row.append(meta);
+                sec.append(row);
+            }
+            return sec;
+        };
+
+        const renderBody = (): void => {
+            for (const [id, btn] of tabButtons.entries()) {
+                btn.classList.toggle("is-active", id === activeTab);
+            }
+            const mutedBtn = tabButtons.get("muted");
+            if (mutedBtn) {
+                const count = overviewState?.shutUpMembers?.length ?? 0;
+                mutedBtn.textContent = count > 0 ? `禁言(${count})` : "禁言";
+            }
+
+            bodyEl.replaceChildren();
+            if (!currentGroupId) {
+                const empty = document.createElement("div");
+                empty.className = "sitools-grouptools__empty";
+                empty.textContent = "群工具箱仅支持群聊";
+                bodyEl.append(empty);
+                return;
+            }
+
+            if (this.sharedState.isTodoDismissed(currentGroupId)) {
+                const restoreSec = document.createElement("div");
+                restoreSec.className = "sitools-grouptools__section";
+                const restoreRow = document.createElement("div");
+                restoreRow.className = "sitools-grouptools__sec-head";
+                const lbl = document.createElement("span");
+                lbl.className = "sitools-grouptools__muted";
+                lbl.textContent = "已暂时收起当前群待办横幅";
+                const restoreBtn = document.createElement("button");
+                restoreBtn.type = "button";
+                restoreBtn.className = "sitools-grouptools__btn sitools-grouptools__btn--secondary";
+                restoreBtn.textContent = "恢复顶部显示";
+                restoreBtn.addEventListener("click", () => {
+                    this.sharedState.reopenTodoBanner(currentGroupId);
+                    renderBody();
+                });
+                restoreRow.append(lbl, restoreBtn);
+                restoreSec.append(restoreRow);
+                bodyEl.append(restoreSec);
+            }
+
+            if (activeTab === "muted") {
+                if (loading && !overviewState) {
+                    const msg = document.createElement("div");
+                    msg.className = "sitools-grouptools__empty";
+                    msg.textContent = "正在拉取禁言名单…";
+                    bodyEl.append(msg);
+                    return;
+                }
+                const list = overviewState?.shutUpMembers ?? [];
+                if (list.length === 0) {
+                    const empty = document.createElement("div");
+                    empty.className = "sitools-grouptools__empty";
+                    empty.textContent = "当前群暂无被禁言成员";
+                    bodyEl.append(empty);
+                    return;
+                }
+
+                const sec = document.createElement("div");
+                sec.className = "sitools-grouptools__section";
+                const canUnmute = Boolean(overviewState?.isAdmin || overviewState?.isOwner);
+
+                for (const m of list) {
+                    const row = document.createElement("div");
+                    row.className = "sitools-grouptools__row";
+
+                    const meta = document.createElement("div");
+                    meta.className = "sitools-grouptools__row-meta";
+                    const name = document.createElement("span");
+                    name.className = "sitools-grouptools__row-name";
+                    name.textContent = `${m.displayName} (${m.uin})`;
+                    const remain = document.createElement("span");
+                    remain.className = "sitools-grouptools__muted";
+                    remain.textContent = formatRemainDuration(m.shutUpTimestamp);
+                    meta.append(name, remain);
+                    row.append(meta);
+
+                    if (canUnmute) {
+                        const btn = document.createElement("button");
+                        btn.type = "button";
+                        btn.className = "sitools-grouptools__btn sitools-grouptools__btn--ok";
+                        btn.textContent = unmuteBusyUin === m.uin ? "解禁中…" : "解禁";
+                        btn.disabled = Boolean(unmuteBusyUin);
+                        btn.addEventListener("click", () => {
+                            void runUnmute(m.uin);
+                        });
+                        row.append(btn);
+                    }
+                    sec.append(row);
+                }
+                bodyEl.append(sec);
+                return;
+            }
+
+            // honor tab
+            if (loading && !overviewState) {
+                const msg = document.createElement("div");
+                msg.className = "sitools-grouptools__empty";
+                msg.textContent = "正在拉取群荣誉…";
+                bodyEl.append(msg);
+                return;
+            }
+            const honor = overviewState?.honor;
+            if (!honor) {
+                const empty = document.createElement("div");
+                empty.className = "sitools-grouptools__empty";
+                empty.textContent = "暂未获取到该群荣誉信息";
+                bodyEl.append(empty);
+                return;
+            }
+
+            const sections = [
+                honor.currentTalkative
+                    ? renderHonorSection("当前龙王", [honor.currentTalkative])
+                    : null,
+                renderHonorSection("群聊之火", honor.performerList),
+                renderHonorSection("群聊炽焰", honor.legendList),
+                renderHonorSection("冒尖小春笋", honor.strongNewbieList),
+                renderHonorSection("快乐源泉", honor.emotionList),
+                renderHonorSection("历史龙王", honor.talkativeList),
+            ].filter((s): s is HTMLElement => Boolean(s));
+
+            if (sections.length === 0) {
+                const empty = document.createElement("div");
+                empty.className = "sitools-grouptools__empty";
+                empty.textContent = "该群暂无上榜荣誉成员";
+                bodyEl.append(empty);
+                return;
+            }
+            bodyEl.append(...sections);
+        };
+
+        const loadAll = async (): Promise<void> => {
+            const peer = resolveCurrentChatPeer();
+            currentGroupId = peer?.chatType === 2 ? peer.peerUid : "";
+            if (!currentGroupId) {
+                overviewState = null;
+                renderBody();
+                return;
+            }
+            const token = ++loadSeq;
+            loading = true;
+            renderBody();
+
+            try {
+                const overview = await siToolsApi.getGroupOverview({
+                    groupId: currentGroupId,
+                });
+                if (token !== loadSeq) {
+                    return;
+                }
+                overviewState = overview;
+            }
+            catch (err) {
+                rendererLog.debug(`getGroupOverview(${currentGroupId}) failed: ${String(err)}`);
+                if (token !== loadSeq) {
+                    return;
+                }
+                overviewState = null;
+            }
+            finally {
+                if (token === loadSeq) {
+                    loading = false;
+                    renderBody();
+                }
+            }
+        };
+
+        const runUnmute = async (uin: string): Promise<void> => {
+            if (unmuteBusyUin || !currentGroupId) {
+                return;
+            }
+            unmuteBusyUin = uin;
+            renderBody();
+            try {
+                const res = await siToolsApi.groupAdminMute({
+                    groupId: currentGroupId,
+                    targetUin: uin,
+                    durationSeconds: 0,
+                });
+                if (res.ok) {
+                    ui.toast("已解除禁言", "success");
+                    await loadAll();
+                }
+                else {
+                    ui.toast(res.error || "解除禁言失败", "error");
+                }
+            }
+            catch (err) {
+                rendererLog.error(`unmute(${uin}) threw: ${String(err)}`);
+                ui.toast("解除禁言失败", "error");
+            }
+            finally {
+                unmuteBusyUin = "";
+                renderBody();
+            }
+        };
+
+        for (const [id, btn] of tabButtons.entries()) {
+            btn.addEventListener("click", () => {
+                activeTab = id;
+                renderBody();
+            });
+        }
+
+        refreshBtn.addEventListener("click", () => {
+            void loadAll();
+        });
+
+        let fallbackDocCleanup: (() => void) | null = null;
+        if (hasNativePopover) {
+            popover.addEventListener("toggle", ev => {
+                const state = (ev as ToggleEvent).newState;
+                if (state === "open") {
+                    positionPopoverFallback(button, popover);
+                    void loadAll();
+                }
+                else {
+                    clearPopoverFallbackStyles(popover);
+                }
+            });
+        }
+        else {
+            button.addEventListener("click", ev => {
+                ev.stopPropagation();
+                const opened = popover.classList.toggle(":popover-open");
+                if (opened) {
+                    positionPopoverFallback(button, popover);
+                    void loadAll();
+                }
+                else {
+                    clearPopoverFallbackStyles(popover);
+                }
+            });
+            const onDocClick = (ev: MouseEvent): void => {
+                if (
+                    popover.classList.contains(":popover-open")
+                    && ev.target instanceof Node
+                    && !wrapper.contains(ev.target)
+                ) {
+                    closePopover();
+                }
+            };
+            document.addEventListener("click", onDocClick, true);
+            fallbackDocCleanup = () => {
+                document.removeEventListener("click", onDocClick, true);
+            };
+        }
+
+        const unsubShared = this.sharedState.onChange(() => {
+            if (!currentGroupId) {
+                return;
+            }
+            const isOpen = hasNativePopover
+                ? popover.matches(":popover-open")
+                : popover.classList.contains(":popover-open");
+            if (isOpen) {
+                renderBody();
+            }
+        });
+
+        return {
+            wrapper,
+            cleanup: () => {
+                unsubShared();
+                fallbackDocCleanup?.();
+                wrapper.remove();
+            },
+        };
+    }
+}
