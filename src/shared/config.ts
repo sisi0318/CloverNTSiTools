@@ -46,6 +46,7 @@ export interface MediaToolsConfig {
 
 export interface ForwardBuilderConfig {
     enabled: boolean;
+    fixForwardAvatar: boolean;
 }
 
 export interface KeywordAlertConfig {
@@ -118,6 +119,7 @@ export const DEFAULT_CONFIG: SiToolsConfig = {
     },
     forwardBuilder: {
         enabled: true,
+        fixForwardAvatar: true,
     },
     keywordAlert: {
         enabled: true,
@@ -303,6 +305,10 @@ export function normalizeConfig(
         },
         forwardBuilder: {
             enabled: asBool(fb.enabled, base.forwardBuilder.enabled),
+            fixForwardAvatar: asBool(
+                fb.fixForwardAvatar,
+                base.forwardBuilder.fixForwardAvatar,
+            ),
         },
         keywordAlert: {
             enabled: asBool(ka.enabled, base.keywordAlert.enabled),

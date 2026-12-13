@@ -443,7 +443,7 @@ export function registerSiToolsSettingsPage(): () => void {
                     }),
                 ]);
 
-                const forwardBuilderGroup = group("自定义合并转发", [
+                const forwardBuilderGroup = group("合并转发增强", [
                     row({
                         title: "聊天工具栏显示「构造合并转发」按钮",
                         tail: toggle({
@@ -451,6 +451,18 @@ export function registerSiToolsSettingsPage(): () => void {
                             onChange: enabled => {
                                 void applyPatch({
                                     forwardBuilder: { enabled },
+                                });
+                            },
+                        }),
+                    }),
+                    row({
+                        title: "修复合并转发中的企鹅默认头像",
+                        tip: "优先加载消息体 multiTransInfo.fromFaceUrl 携带的真实发送者头像",
+                        tail: toggle({
+                            checked: fb.fixForwardAvatar,
+                            onChange: fixForwardAvatar => {
+                                void applyPatch({
+                                    forwardBuilder: { fixForwardAvatar },
                                 });
                             },
                         }),
