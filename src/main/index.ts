@@ -17,6 +17,7 @@ import { MarketEmojiFeature } from "./features/market-emoji";
 import { MediaToolsFeature } from "./features/media-tools";
 import { MessageInspectorFeature } from "./features/message-inspector";
 import { ProfileLikeFeature } from "./features/profile-like";
+import { QzoneRecomFeature } from "./features/qzone-recom";
 import { SpecialTitleFeature } from "./features/special-title";
 
 export function initMain(ctx: CloverContext): void {
@@ -61,6 +62,7 @@ export function initMain(ctx: CloverContext): void {
     const mediaToolsFeature = new MediaToolsFeature();
     const forwardBuilderFeature = new ForwardBuilderFeature();
     const keywordAlertFeature = new KeywordAlertFeature();
+    const qzoneRecomFeature = new QzoneRecomFeature();
     const features: MainFeature[] = [
         specialTitleFeature,
         marketEmojiFeature,
@@ -71,6 +73,7 @@ export function initMain(ctx: CloverContext): void {
         mediaToolsFeature,
         forwardBuilderFeature,
         keywordAlertFeature,
+        qzoneRecomFeature,
     ];
 
     const env: MainFeatureEnv = {

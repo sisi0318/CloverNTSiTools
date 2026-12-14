@@ -17,6 +17,7 @@ import { MarketEmojiRendererFeature } from "./features/market-emoji";
 import { MediaToolsRendererFeature } from "./features/media-tools";
 import { MessageInspectorRendererFeature } from "./features/message-inspector";
 import { ProfileLikeRendererFeature } from "./features/profile-like";
+import { QzoneRecomRendererFeature } from "./features/qzone-recom";
 import { SpecialTitleRendererFeature } from "./features/special-title";
 import { installMessageContextObserver } from "./ui/message-target";
 import { registerSiToolsSettingsPage } from "./ui/settings-page";
@@ -84,6 +85,7 @@ export function initRenderer(): () => void {
     const forwardBuilderFeature = new ForwardBuilderRendererFeature();
     const forwardAvatarFeature = new ForwardAvatarRendererFeature();
     const keywordAlertFeature = new KeywordAlertRendererFeature();
+    const qzoneRecomFeature = new QzoneRecomRendererFeature();
     const isLikelyNonChatPool = initialPage.kind === "other" && isPooledOrForwardWindow(initialPage);
     if (!isLikelyNonChatPool) {
         marketEmojiFeature.installHooks();
@@ -103,6 +105,7 @@ export function initRenderer(): () => void {
         forwardBuilderFeature,
         forwardAvatarFeature,
         keywordAlertFeature,
+        qzoneRecomFeature,
     ];
     let activeFeatures: RendererFeature[] = [];
     let currentConfig: SiToolsConfig = structuredClone(DEFAULT_CONFIG);

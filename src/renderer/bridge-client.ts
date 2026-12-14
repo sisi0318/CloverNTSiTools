@@ -1,6 +1,8 @@
 import type {
     AddMarketEmojiRequest,
     AddMarketEmojiResult,
+    CommentQzoneFeedRequest,
+    CommentQzoneFeedResult,
     DeepPartial,
     DownloadLocalMarketEmojiRequest,
     DownloadLocalMarketEmojiResult,
@@ -16,6 +18,10 @@ import type {
     GetGroupTodoResult,
     GetMarketEmojiDetailRequest,
     GetMarketEmojiDetailResult,
+    GetQzoneFeedDetailRequest,
+    GetQzoneFeedDetailResult,
+    GetQzoneRecomFeedsRequest,
+    GetQzoneRecomFeedsResult,
     GroupAdminActionResult,
     GroupAdminMuteRequest,
     GroupClockInRequest,
@@ -25,6 +31,8 @@ import type {
     InspectMessageEnrichResult,
     InspectMessageRequest,
     KeywordAlertEventPayload,
+    LikeQzoneFeedRequest,
+    LikeQzoneFeedResult,
     LocalMarketEmojiPack,
     OwnedMarketEmojiListResult,
     PluginStatus,
@@ -303,6 +311,49 @@ export const siToolsApi = {
     testKeywordAlert(): Promise<{ ok: boolean; error?: string }> {
         return pluginBridge.call<{ ok: boolean; error?: string }>(
             BRIDGE_RPC.TEST_KEYWORD_ALERT,
+        );
+    },
+
+    getQzoneRecomFeeds(
+        req?: GetQzoneRecomFeedsRequest,
+    ): Promise<GetQzoneRecomFeedsResult> {
+        return pluginBridge.call<GetQzoneRecomFeedsResult>(
+            BRIDGE_RPC.GET_QZONE_RECOM_FEEDS,
+            req ?? {},
+        );
+    },
+
+    getQzoneFeedDetail(
+        req: GetQzoneFeedDetailRequest,
+    ): Promise<GetQzoneFeedDetailResult> {
+        return pluginBridge.call<GetQzoneFeedDetailResult>(
+            BRIDGE_RPC.GET_QZONE_FEED_DETAIL,
+            req,
+        );
+    },
+
+    likeQzoneFeed(
+        req: LikeQzoneFeedRequest,
+    ): Promise<LikeQzoneFeedResult> {
+        return pluginBridge.call<LikeQzoneFeedResult>(
+            BRIDGE_RPC.LIKE_QZONE_FEED,
+            req,
+        );
+    },
+
+    commentQzoneFeed(
+        req: CommentQzoneFeedRequest,
+    ): Promise<CommentQzoneFeedResult> {
+        return pluginBridge.call<CommentQzoneFeedResult>(
+            BRIDGE_RPC.COMMENT_QZONE_FEED,
+            req,
+        );
+    },
+
+    openExternalUrl(url: string): Promise<{ ok: boolean; error?: string }> {
+        return pluginBridge.call<{ ok: boolean; error?: string }>(
+            BRIDGE_RPC.OPEN_EXTERNAL_URL,
+            url,
         );
     },
 

@@ -82,6 +82,7 @@ export function registerSiToolsSettingsPage(): () => void {
                 const mt = cfg.mediaTools;
                 const fb = cfg.forwardBuilder;
                 const ka = cfg.keywordAlert;
+                const qr = cfg.qzoneRecom;
                 const nodes: HTMLElement[] = [];
 
                 if (status?.packetLocked) {
@@ -602,7 +603,56 @@ export function registerSiToolsSettingsPage(): () => void {
                     }),
                 ]);
 
+                const qzoneRecomGroup = group("空友爱看（空间推荐流）", [
+                    row({
+                        title: "启用「空友爱看」功能",
+                        tip: "通过 QzoneV4Service 直接在 PC QQNT 浏览空友爱看动态、查看详情评论、点赞与评论（快捷键 Alt+Q）",
+                        tail: toggle({
+                            checked: qr.enabled,
+                            onChange: enabled => {
+                                void applyPatch({ qzoneRecom: { enabled } });
+                            },
+                        }),
+                    }),
+                    row({
+                        title: "左侧导航栏显示「空友爱看」入口",
+                        tip: "在主窗口左侧导航栏挂载入口按钮，同时兼容原生与 QQ_Telegram 文件夹轨道",
+                        disabled: !qr.enabled,
+                        tail: toggle({
+                            checked: qr.sidebarButton,
+                            disabled: !qr.enabled,
+                            onChange: sidebarButton => {
+                                void applyPatch({ qzoneRecom: { sidebarButton } });
+                            },
+                        }),
+                    }),
+                    row({
+                        title: "自动过滤推荐流广告",
+                        tip: "自动隐藏推荐流中的商业推广卡片",
+                        disabled: !qr.enabled,
+                        tail: toggle({
+                            checked: qr.filterAds,
+                            disabled: !qr.enabled,
+                            onChange: filterAds => {
+                                void applyPatch({ qzoneRecom: { filterAds } });
+                            },
+                        }),
+                    }),
+                    row({
+                        title: "滚动到底部自动加载更多",
+                        disabled: !qr.enabled,
+                        tail: toggle({
+                            checked: qr.autoLoadMore,
+                            disabled: !qr.enabled,
+                            onChange: autoLoadMore => {
+                                void applyPatch({ qzoneRecom: { autoLoadMore } });
+                            },
+                        }),
+                    }),
+                ]);
+
                 nodes.push(
+                    qzoneRecomGroup,
                     specialTitleGroup,
                     marketEmojiGroup,
                     aiVoiceGroup,

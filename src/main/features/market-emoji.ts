@@ -54,7 +54,7 @@ const LOCAL_PACKS_STORAGE_KEY = "local-market-emojis";
 const BQMALL_TAB_OP_CMD = "BQMallSvc.TabOpReq";
 
 const MOBILE_QQ_USER_AGENT
-    = "Mozilla/5.0 (Linux; Android 16; 2510DRK44C Build/BP2A.250605.031.A3; wv) AppleWebKit/537.36 (KHTML, like Gecko) Version/4.0 Chrome/121.0.6167.71 MQQBrowser/6.2 TBS/047935 Mobile Safari/537.36 V1_AND_SQ_9.2.25_0_RDM_B QQ/9.2.25.122539 NetType/WIFI WebP/0.3.0 AppId/537317586 Pixel/1156 StatusBarHeight/144 SimpleUISwitch/0 QQTheme/1000 StudyMode/0 CurrentMode/0 CurrentFontScale/0.9375 GlobalDensityScale/0.96333337 AllowLandscape/true InMagicWin/0 EnableQUICheck/0";
+    = "Mozilla/5.0 (Linux; Android 14; M2012K11AC Build/UKQ1.230804.001; wv) AppleWebKit/537.36 (KHTML, like Gecko) Version/4.0 Chrome/121.0.6167.71 MQQBrowser/6.2 TBS/047935 Mobile Safari/537.36 V1_AND_SQ_9.2.25_0_RDM_B QQ/9.2.25.122539 NetType/WIFI WebP/0.3.0 AppId/537317586 Pixel/1080 StatusBarHeight/108 SimpleUISwitch/0 QQTheme/1000 StudyMode/0 CurrentMode/0 CurrentFontScale/1.0 GlobalDensityScale/1.0 AllowLandscape/true InMagicWin/0 EnableQUICheck/0";
 
 interface RawHttpResponse {
     status: number;

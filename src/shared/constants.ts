@@ -36,6 +36,11 @@ export const BRIDGE_RPC = {
     GET_GROUP_OVERVIEW: "getGroupOverview",
     GROUP_ADMIN_MUTE: "groupAdminMute",
     TEST_KEYWORD_ALERT: "testKeywordAlert",
+    GET_QZONE_RECOM_FEEDS: "getQzoneRecomFeeds",
+    GET_QZONE_FEED_DETAIL: "getQzoneFeedDetail",
+    LIKE_QZONE_FEED: "likeQzoneFeed",
+    COMMENT_QZONE_FEED: "commentQzoneFeed",
+    OPEN_EXTERNAL_URL: "openExternalUrl",
 } as const;
 
 export const BRIDGE_STREAM = {
@@ -572,6 +577,136 @@ export interface KeywordAlertEventPayload {
     matchedRule: string;
     preview: string;
     timestamp: number;
+}
+
+export interface QzoneRecomMediaItem {
+    type: "image" | "video";
+    thumbUrl: string;
+    originUrl: string;
+    width: number;
+    height: number;
+    videoUrl?: string;
+    duration?: number;
+}
+
+export interface QzoneRecomReplyItem {
+    id: string;
+    uin: string;
+    nickname: string;
+    avatarUrl: string;
+    targetUin?: string;
+    targetNickname?: string;
+    content: string;
+    createdAt: number;
+    likeCount: number;
+    isLiked: boolean;
+}
+
+export interface QzoneRecomCommentItem {
+    id: string;
+    uin: string;
+    nickname: string;
+    avatarUrl: string;
+    content: string;
+    createdAt: number;
+    likeCount: number;
+    isLiked: boolean;
+    images: string[];
+    replies: QzoneRecomReplyItem[];
+}
+
+export interface QzoneRecomFeedItem {
+    feedId: string;
+    appid: number;
+    uin: string;
+    nickname: string;
+    avatarUrl: string;
+    createdAt: number;
+    feedUrl: string;
+    deviceName: string;
+    content: string;
+    media: QzoneRecomMediaItem[];
+    viewCount: number;
+    likeCount: number;
+    isLiked: boolean;
+    commentCount: number;
+    shareCount: number;
+    badgeText: string;
+    badgeKind: "recom" | "contrib" | "none";
+    category: string;
+    comments: QzoneRecomCommentItem[];
+    unionIdBase64: string;
+    recomInfoBase64: string;
+}
+
+export interface GetQzoneRecomFeedsRequest {
+    attachInfo?: string;
+    refreshId?: string;
+    filterAds?: boolean;
+}
+
+export interface GetQzoneRecomFeedsResult {
+    ok: boolean;
+    title: string;
+    subtitle: string;
+    guideText: string;
+    footerText: string;
+    feeds: QzoneRecomFeedItem[];
+    attachInfo: string;
+    refreshId: string;
+    hasMore: boolean;
+    packetLocked?: boolean;
+    error?: string;
+}
+
+export interface GetQzoneFeedDetailRequest {
+    feedId: string;
+    uin: string;
+    appid?: number;
+    createdAt?: number;
+    unionIdBase64: string;
+    recomInfoBase64?: string;
+    attachInfo?: string;
+}
+
+export interface GetQzoneFeedDetailResult {
+    ok: boolean;
+    feed?: QzoneRecomFeedItem;
+    attachInfo: string;
+    hasMore: boolean;
+    packetLocked?: boolean;
+    error?: string;
+}
+
+export interface LikeQzoneFeedRequest {
+    feedId: string;
+    uin: string;
+    appid?: number;
+    feedUrl?: string;
+    like: boolean;
+}
+
+export interface LikeQzoneFeedResult {
+    ok: boolean;
+    isLiked: boolean;
+    message?: string;
+    error?: string;
+}
+
+export interface CommentQzoneFeedRequest {
+    feedId: string;
+    hostUin: string;
+    appid?: number;
+    content: string;
+    replyCommentId?: string;
+    replyTargetUin?: string;
+}
+
+export interface CommentQzoneFeedResult {
+    ok: boolean;
+    commentId?: string;
+    message?: string;
+    error?: string;
 }
 
 const textEncoder = new TextEncoder();

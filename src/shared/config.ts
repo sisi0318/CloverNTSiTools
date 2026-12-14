@@ -59,6 +59,13 @@ export interface KeywordAlertConfig {
     inAppToast: boolean;
 }
 
+export interface QzoneRecomConfig {
+    enabled: boolean;
+    sidebarButton: boolean;
+    filterAds: boolean;
+    autoLoadMore: boolean;
+}
+
 export interface SiToolsConfig {
     specialTitle: SpecialTitleConfig;
     marketEmoji: MarketEmojiConfig;
@@ -69,6 +76,7 @@ export interface SiToolsConfig {
     mediaTools: MediaToolsConfig;
     forwardBuilder: ForwardBuilderConfig;
     keywordAlert: KeywordAlertConfig;
+    qzoneRecom: QzoneRecomConfig;
 }
 
 export type DeepPartial<T> = {
@@ -129,6 +137,12 @@ export const DEFAULT_CONFIG: SiToolsConfig = {
         cooldownSeconds: 5,
         systemNotification: true,
         inAppToast: true,
+    },
+    qzoneRecom: {
+        enabled: true,
+        sidebarButton: true,
+        filterAds: true,
+        autoLoadMore: true,
     },
 };
 
@@ -224,6 +238,7 @@ export function normalizeConfig(
     const mt = isRecord(root.mediaTools) ? root.mediaTools : {};
     const fb = isRecord(root.forwardBuilder) ? root.forwardBuilder : {};
     const ka = isRecord(root.keywordAlert) ? root.keywordAlert : {};
+    const qr = isRecord(root.qzoneRecom) ? root.qzoneRecom : {};
 
     return {
         specialTitle: {
@@ -330,6 +345,12 @@ export function normalizeConfig(
                 base.keywordAlert.systemNotification,
             ),
             inAppToast: asBool(ka.inAppToast, base.keywordAlert.inAppToast),
+        },
+        qzoneRecom: {
+            enabled: asBool(qr.enabled, base.qzoneRecom.enabled),
+            sidebarButton: asBool(qr.sidebarButton, base.qzoneRecom.sidebarButton),
+            filterAds: asBool(qr.filterAds, base.qzoneRecom.filterAds),
+            autoLoadMore: asBool(qr.autoLoadMore, base.qzoneRecom.autoLoadMore),
         },
     };
 }
