@@ -68,6 +68,7 @@ export interface QzoneRecomConfig {
 
 export interface LinkCardsConfig {
     enabled: boolean;
+    hideNativePreview: boolean;
 }
 
 export interface SiToolsConfig {
@@ -151,6 +152,7 @@ export const DEFAULT_CONFIG: SiToolsConfig = {
     },
     linkCards: {
         enabled: true,
+        hideNativePreview: true,
     },
 };
 
@@ -363,6 +365,10 @@ export function normalizeConfig(
         },
         linkCards: {
             enabled: asBool(lc.enabled, base.linkCards.enabled),
+            hideNativePreview: asBool(
+                lc.hideNativePreview,
+                base.linkCards.hideNativePreview,
+            ),
         },
     };
 }

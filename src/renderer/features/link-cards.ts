@@ -12,6 +12,7 @@ import {
     defaultLinkPreviewProviders,
     LINK_CARD_HEIGHT,
     LINK_PREVIEW_CARD_STYLES,
+    parseGitHubUrl,
 } from "../ui/github-link-cards";
 
 const STYLE_ID = "clovernt-sitools-link-cards-styles";
@@ -89,10 +90,87 @@ function getMessageText(message: Record<string, unknown>, fallback: string): str
     return typeof message.rawText === "string" ? message.rawText : fallback;
 }
 
+const EXPLICIT_URL_RE = /https?:\/\/[^\s<>{}\[\]"']+/gi;
+const TRAILING_URL_PUNCT_RE = /[.,!?;:，。！？；：]+$/;
+
+function cleanUrlCandidate(raw: string): string {
+    let result = raw.replace(TRAILING_URL_PUNCT_RE, "");
+    while (
+        result.endsWith(")")
+        && (result.match(/\(/g)?.length ?? 0) < (result.match(/\)/g)?.length ?? 0)
+    ) {
+        result = result.slice(0, -1);
+    }
+    return result;
+}
+
+function suppressNativeGitHubPreviews(
+    contentEl: HTMLElement,
+    body: string,
+    anchors: string[],
+    enhanced: boolean,
+): () => void {
+    const marked: HTMLElement[] = [];
+    const mark = (el: HTMLElement): void => {
+        if (el.dataset.sitoolsHideNativePreview === "1") {
+            return;
+        }
+        el.dataset.sitoolsHideNativePreview = "1";
+        marked.push(el);
+    };
+
+    const allUrls: string[] = [];
+    for (const href of anchors) {
+        if (/^https?:\/\//i.test(href)) {
+            allUrls.push(cleanUrlCandidate(href));
+        }
+    }
+    for (const match of body.matchAll(EXPLICIT_URL_RE)) {
+        allUrls.push(cleanUrlCandidate(match[0]));
+    }
+
+    const hasNonGitHubUrl = allUrls.some(url => parseGitHubUrl(url, enhanced) === null);
+    if (!hasNonGitHubUrl) {
+        // 消息里所有显式链接都由 GitHub 卡片接管，直接屏蔽整条消息内的 QQ 原生 .link-info（含异步加载态）
+        mark(contentEl);
+    }
+    else {
+        // 混合消息（同时包含 GitHub 与其他站点链接）：仅隐藏 GitHub 对应的 .text-element 内原生预览
+        for (const textEl of contentEl.querySelectorAll<HTMLElement>(".text-element")) {
+            const links = [
+                ...textEl.querySelectorAll<HTMLAnchorElement>("a[href]").values(),
+            ].map(a => a.href);
+            for (const linkEl of textEl.querySelectorAll<HTMLElement>(".text-link")) {
+                const txt = (linkEl.textContent ?? "").trim();
+                if (txt) {
+                    links.push(cleanUrlCandidate(txt));
+                }
+            }
+            if (links.length === 0) {
+                continue;
+            }
+            const hasGh = links.some(u => parseGitHubUrl(u, enhanced) !== null);
+            const hasOther = links.some(
+                u => /^https?:\/\//i.test(u) && parseGitHubUrl(u, enhanced) === null,
+            );
+            if (hasGh && !hasOther) {
+                mark(textEl);
+            }
+        }
+    }
+
+    return () => {
+        for (const el of marked) {
+            delete el.dataset.sitoolsHideNativePreview;
+        }
+    };
+}
+
 export class LinkCardsRendererFeature implements RendererFeature {
     readonly id = "link-cards";
 
     private enabled = false;
+    private hideNativePreview = true;
     private disposed = false;
     private styleHandle: CloverStyleHandle | null = null;
     private stopMessages: (() => void) | null = null;
@@ -103,11 +181,20 @@ export class LinkCardsRendererFeature implements RendererFeature {
 
     init(config: SiToolsConfig): void {
         this.disposed = false;
+        this.hideNativePreview = config.linkCards.hideNativePreview;
         this.syncEnabled(config.linkCards.enabled);
     }
 
     onConfigChange(next: SiToolsConfig): void {
+        const hideChanged = this.hideNativePreview !== next.linkCards.hideNativePreview;
+        this.hideNativePreview = next.linkCards.hideNativePreview;
+        const wasEnabled = this.enabled;
         this.syncEnabled(next.linkCards.enabled);
+        if (wasEnabled && this.enabled && hideChanged) {
+            for (const active of this.activeMessages.values()) {
+                active.refresh();
+            }
+        }
     }
 
     dispose(): void {
@@ -184,6 +271,7 @@ export class LinkCardsRendererFeature implements RendererFeature {
 
                 let renderGeneration = 0;
                 let removeCards: (() => void) | null = null;
+                let restoreNativePreview: (() => void) | null = null;
                 let carousel: LinkPreviewCarousel | null = null;
                 let active: ActiveMessageEntry;
 
@@ -193,6 +281,8 @@ export class LinkCardsRendererFeature implements RendererFeature {
                     }
                     removeCards?.();
                     removeCards = null;
+                    restoreNativePreview?.();
+                    restoreNativePreview = null;
                     carousel?.dispose();
                     carousel = null;
 
@@ -221,7 +311,16 @@ export class LinkCardsRendererFeature implements RendererFeature {
                         enhanced: true,
                     });
 
-                    const mountContainer = (): void => {
+                    const mountContainer = (enhancedActive: boolean): void => {
+                        if (this.hideNativePreview) {
+                            restoreNativePreview?.();
+                            restoreNativePreview = suppressNativeGitHubPreviews(
+                                contentEl,
+                                body,
+                                anchors,
+                                enhancedActive,
+                            );
+                        }
                         if (removeCards) {
                             return;
                         }
@@ -233,18 +332,18 @@ export class LinkCardsRendererFeature implements RendererFeature {
                         });
                     };
 
-                    const appendCards = (cards: LinkPreviewCardDescriptor[]): void => {
+                    const appendCards = (cards: LinkPreviewCardDescriptor[], enhancedActive: boolean): void => {
                         if (cards.length === 0) {
                             return;
                         }
-                        mountContainer();
+                        mountContainer(enhancedActive);
                         carousel ??= createLinkPreviewCarousel(container);
                         for (const card of cards) {
                             carousel.add(card.render(isLive));
                         }
                     };
 
-                    appendCards(standardCards);
+                    appendCards(standardCards, false);
 
                     void this.getSettings()
                         .then(settings => {
@@ -262,7 +361,7 @@ export class LinkCardsRendererFeature implements RendererFeature {
                             if (additionalCards.length === 0) {
                                 return;
                             }
-                            appendCards(additionalCards);
+                            appendCards(additionalCards, true);
                         })
                         .catch(() => undefined);
                 };
@@ -274,6 +373,8 @@ export class LinkCardsRendererFeature implements RendererFeature {
                     renderGeneration += 1;
                     removeCards?.();
                     removeCards = null;
+                    restoreNativePreview?.();
+                    restoreNativePreview = null;
                     carousel?.dispose();
                     carousel = null;
                 };

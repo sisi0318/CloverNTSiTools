@@ -31,7 +31,7 @@
 - **低内存占用**：关闭弹窗立即释放 DOM 与解码图像/视频管线，浏览列表采用滑动窗口上限与 `content-visibility: auto`，长时间刷流无内存持续增长。
 
 ### GitHub 链接预览卡片
-- **全类型卡片预览**：自动识别聊天与合并转发详情中的 GitHub 链接，在消息下方生成适配原生与 `QQ_Telegram` 气泡主题的预览卡片，覆盖仓库（含多色语言比例条、Stars/Forks）、Issue（自动识别转为 PR）、Pull Request（状态徽章、`+新增 / −删除` 统计与评论数）、Release（Latest/预发布标签）、Commit（SHA 与变更统计）以及用户/组织资料。
+- **全类型卡片预览**：自动识别聊天与合并转发详情中的 GitHub 链接，在消息下方生成适配原生与 `QQ_Telegram` 气泡主题的预览卡片，并自动隐藏气泡内 QQ 自带的重复 GitHub 链接预览块（不影响其他站点）；覆盖仓库（含多色语言比例条、Stars/Forks）、Issue（自动识别转为 PR）、Pull Request（状态徽章、`+新增 / −删除` 统计与评论数）、Release（Latest/预发布标签）、Commit（SHA 与变更统计）以及用户/组织资料。
 - **多链接轮播与安全 Markdown**：单条消息包含多个链接（最多 6 张）时提供右侧竖向圆点与滚轮切换；正文字段使用零依赖纯 DOM GFM Markdown 渲染器（无 `innerHTML`），支持折叠滚动、标题/列表/任务复选框/代码/表格/外链。
 - **本地加密 Token、独立代理与缓存**：支持在设置页测试并经 Electron `safeStorage` 本地加密保存 GitHub Token（提高限额并解锁 `github.com/...`、`owner/repo`、`owner/repo#编号`、`owner/repo@SHA` 增强识别）；支持独立于 QQ 全局的 HTTP(S)/SOCKS4/5 代理配置与 200 条 LRU 本地缓存（配置 Token 后自动禁用落盘缓存以保护私有仓库隐私）。
 

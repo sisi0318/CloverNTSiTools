@@ -649,6 +649,18 @@ export const LINK_PREVIEW_CARD_STYLES = `
 }
 
 @keyframes sitools-github-card-spin { to { transform: rotate(360deg); } }
+
+[data-sitools-hide-native-preview="1"] .link-info,
+[data-sitools-hide-native-preview="1"] .link-info__area,
+[data-sitools-hide-native-preview="1"] .link-info__placeholder,
+[data-sitools-hide-native-preview="1"] .link-info__content,
+[data-sitools-hide-native-preview="1"] .link-info__loading {
+    display: none !important;
+    height: 0 !important;
+    min-height: 0 !important;
+    margin: 0 !important;
+    padding: 0 !important;
+}
 `;
 
 function trimUrl(value: string): string {

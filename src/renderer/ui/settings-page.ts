@@ -867,6 +867,18 @@ export function registerSiToolsSettingsPage(): () => void {
                         }),
                     }),
                     row({
+                        title: "隐藏 QQ 原生 GitHub 链接预览",
+                        tip: "接管 GitHub 链接后自动隐藏气泡内 QQ 自带的 .link-info 预览块（不影响 B 站等其他网站链接预览）",
+                        disabled: !lc.enabled,
+                        tail: toggle({
+                            checked: lc.hideNativePreview,
+                            disabled: !lc.enabled,
+                            onChange: hideNativePreview => {
+                                void applyPatch({ linkCards: { hideNativePreview } });
+                            },
+                        }),
+                    }),
+                    row({
                         title: ["本地 Token 状态", ghStatusTag],
                         tip: ghStatusTip,
                         wrapTip: true,
