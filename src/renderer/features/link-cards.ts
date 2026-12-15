@@ -86,8 +86,74 @@ function isForwardMessageContainer(el: HTMLElement, message: Record<string, unkn
     return isForwardMessage(message) || el.querySelector(".forward-msg") !== null;
 }
 
-function getMessageText(message: Record<string, unknown>, fallback: string): string {
-    return typeof message.rawText === "string" ? message.rawText : fallback;
+const EXCLUDED_TEXT_ANCESTOR_SELECTOR
+    = ".link-info, [data-sitools-link-cards], [data-clover-link-cards], .reply-element, .reply-message";
+
+function extractTextFromRecord(message: Record<string, unknown>): string {
+    if (typeof message.rawText === "string" && message.rawText.trim()) {
+        return message.rawText;
+    }
+
+    const parts: string[] = [];
+    const elements = Array.isArray(message.elements) ? message.elements : [];
+    for (const rawEl of elements) {
+        if (!isRecord(rawEl)) {
+            continue;
+        }
+        const textEl = isRecord(rawEl.textElement) ? rawEl.textElement : null;
+        if (textEl && typeof textEl.content === "string") {
+            parts.push(textEl.content);
+            continue;
+        }
+        const mdEl = isRecord(rawEl.markdownElement) ? rawEl.markdownElement : null;
+        if (mdEl && typeof mdEl.content === "string") {
+            parts.push(mdEl.content);
+        }
+    }
+    if (parts.length > 0) {
+        return parts.join("");
+    }
+
+    const segments = Array.isArray(message.segments) ? message.segments : [];
+    for (const seg of segments) {
+        if (!isRecord(seg)) {
+            continue;
+        }
+        if (seg.type === "text") {
+            if (typeof seg.text === "string") {
+                parts.push(seg.text);
+            }
+            else if (typeof seg.content === "string") {
+                parts.push(seg.content);
+            }
+        }
+    }
+    return parts.join("");
+}
+
+function extractCleanDomText(contentEl: HTMLElement): string {
+    const doc = contentEl.ownerDocument;
+    const walker = doc.createTreeWalker(contentEl, NodeFilter.SHOW_TEXT);
+    const parts: string[] = [];
+    let node: Node | null;
+    while ((node = walker.nextNode()) !== null) {
+        const parent = node.parentElement;
+        if (parent?.closest(EXCLUDED_TEXT_ANCESTOR_SELECTOR)) {
+            continue;
+        }
+        if (node.nodeValue) {
+            parts.push(node.nodeValue);
+        }
+    }
+    return parts.join("");
+}
+
+function getMessageText(message: Record<string, unknown>, contentEl: HTMLElement): string {
+    const fromRecord = extractTextFromRecord(message);
+    if (fromRecord) {
+        return fromRecord;
+    }
+    return extractCleanDomText(contentEl);
 }
 
 const EXPLICIT_URL_RE = /https?:\/\/[^\s<>{}\[\]"']+/gi;
@@ -287,8 +353,9 @@ export class LinkCardsRendererFeature implements RendererFeature {
                     carousel = null;
 
                     const generation = ++renderGeneration;
-                    const body = getMessageText(message, contentEl.textContent ?? "");
+                    const body = getMessageText(message, contentEl);
                     const anchors = [...contentEl.querySelectorAll<HTMLAnchorElement>("a[href]")]
+                        .filter(anchor => !anchor.closest(EXCLUDED_TEXT_ANCESTOR_SELECTOR))
                         .map(anchor => anchor.href);
                     const container = document.createElement("div");
                     container.dataset.sitoolsLinkCards = "true";

@@ -595,9 +595,10 @@ export const LINK_PREVIEW_CARD_STYLES = `
 }
 
 .sitools-github-card__message {
-    padding: 14px;
+    padding: 14px 38px 14px 14px;
     color: var(--text_secondary, #777) !important;
     font-size: 11px;
+    line-height: 1.5;
 }
 
 .sitools-link-card-carousel__pagination {
