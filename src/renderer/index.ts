@@ -13,6 +13,7 @@ import {
 import { ForwardBuilderRendererFeature } from "./features/forward-builder";
 import { GroupToolsRendererFeature } from "./features/group-tools";
 import { KeywordAlertRendererFeature } from "./features/keyword-alert";
+import { LinkCardsRendererFeature } from "./features/link-cards";
 import { MarketEmojiRendererFeature } from "./features/market-emoji";
 import { MediaToolsRendererFeature } from "./features/media-tools";
 import { MessageInspectorRendererFeature } from "./features/message-inspector";
@@ -86,6 +87,7 @@ export function initRenderer(): () => void {
     const forwardAvatarFeature = new ForwardAvatarRendererFeature();
     const keywordAlertFeature = new KeywordAlertRendererFeature();
     const qzoneRecomFeature = new QzoneRecomRendererFeature();
+    const linkCardsFeature = new LinkCardsRendererFeature();
     const isLikelyNonChatPool = initialPage.kind === "other" && isPooledOrForwardWindow(initialPage);
     if (!isLikelyNonChatPool) {
         marketEmojiFeature.installHooks();
@@ -106,6 +108,7 @@ export function initRenderer(): () => void {
         forwardAvatarFeature,
         keywordAlertFeature,
         qzoneRecomFeature,
+        linkCardsFeature,
     ];
     let activeFeatures: RendererFeature[] = [];
     let currentConfig: SiToolsConfig = structuredClone(DEFAULT_CONFIG);
@@ -170,7 +173,7 @@ export function initRenderer(): () => void {
         if (isForwardPoolWindow) {
             marketEmojiFeature.dispose();
             stopEarlyCtxObserver();
-            activeFeatures = [forwardAvatarFeature];
+            activeFeatures = [forwardAvatarFeature, linkCardsFeature];
         }
         else {
             activeFeatures = chatFeatures;

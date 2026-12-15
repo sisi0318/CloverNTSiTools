@@ -22,6 +22,10 @@ import type {
     GetQzoneFeedDetailResult,
     GetQzoneRecomFeedsRequest,
     GetQzoneRecomFeedsResult,
+    GitHubActionResult,
+    GitHubLinkSettings,
+    GitHubLinkTarget,
+    GitHubPreviewResult,
     GroupAdminActionResult,
     GroupAdminMuteRequest,
     GroupClockInRequest,
@@ -354,6 +358,84 @@ export const siToolsApi = {
         return pluginBridge.call<{ ok: boolean; error?: string }>(
             BRIDGE_RPC.OPEN_EXTERNAL_URL,
             url,
+        );
+    },
+
+    getGithubLinkSettings(): Promise<GitHubLinkSettings> {
+        return pluginBridge.call<GitHubLinkSettings>(
+            BRIDGE_RPC.GET_GITHUB_LINK_SETTINGS,
+        );
+    },
+
+    previewGithubLink(
+        target: GitHubLinkTarget,
+        url: string,
+        options?: { forceRefresh?: boolean },
+    ): Promise<GitHubPreviewResult> {
+        return pluginBridge.call<GitHubPreviewResult>(
+            BRIDGE_RPC.PREVIEW_GITHUB_LINK,
+            target,
+            url,
+            options ?? {},
+        );
+    },
+
+    refreshGithubLink(
+        target: GitHubLinkTarget,
+        url: string,
+    ): Promise<GitHubPreviewResult> {
+        return pluginBridge.call<GitHubPreviewResult>(
+            BRIDGE_RPC.REFRESH_GITHUB_LINK,
+            target,
+            url,
+        );
+    },
+
+    testGithubToken(token: string): Promise<GitHubActionResult> {
+        return pluginBridge.call<GitHubActionResult>(
+            BRIDGE_RPC.TEST_GITHUB_TOKEN,
+            token,
+        );
+    },
+
+    saveGithubToken(token: string): Promise<GitHubActionResult> {
+        return pluginBridge.call<GitHubActionResult>(
+            BRIDGE_RPC.SAVE_GITHUB_TOKEN,
+            token,
+        );
+    },
+
+    clearGithubToken(): Promise<GitHubLinkSettings> {
+        return pluginBridge.call<GitHubLinkSettings>(
+            BRIDGE_RPC.CLEAR_GITHUB_TOKEN,
+        );
+    },
+
+    setGithubEnhanced(enabled: boolean): Promise<GitHubLinkSettings> {
+        return pluginBridge.call<GitHubLinkSettings>(
+            BRIDGE_RPC.SET_GITHUB_ENHANCED,
+            enabled,
+        );
+    },
+
+    setGithubProxy(address: string): Promise<GitHubActionResult> {
+        return pluginBridge.call<GitHubActionResult>(
+            BRIDGE_RPC.SET_GITHUB_PROXY,
+            address,
+        );
+    },
+
+    subscribeGithubLinkSettings(
+        onChange: (settings: GitHubLinkSettings) => void,
+    ): Promise<() => void> {
+        return pluginBridge.subscribe<GitHubLinkSettings>(
+            BRIDGE_STREAM.GITHUB_LINK_SETTINGS_CHANGED,
+            batch => {
+                const latest = batch[batch.length - 1];
+                if (latest) {
+                    onChange(latest);
+                }
+            },
         );
     },
 

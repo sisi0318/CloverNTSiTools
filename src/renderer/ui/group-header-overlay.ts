@@ -930,7 +930,7 @@ export class GroupHeaderOverlayController implements GroupToolsSharedState {
             const hasExternal = records.some(rec => {
                 const t = rec.target;
                 if (t instanceof Element) {
-                    if (t.closest(".sitools-floating-todo, .sitools-header-clockin-wrap, dialog.sitools-qzone-dialog, .sitools-qz-menu")) {
+                    if (t.closest(".sitools-floating-todo, .sitools-header-clockin-wrap, dialog.sitools-qzone-dialog, .sitools-qz-menu, [data-sitools-link-cards]")) {
                         return false;
                     }
                 }
@@ -948,7 +948,7 @@ export class GroupHeaderOverlayController implements GroupToolsSharedState {
         const onDocClick = (ev: MouseEvent): void => {
             if (
                 ev.target instanceof Element
-                && ev.target.closest(".sitools-floating-todo, .sitools-header-clockin-wrap, dialog.sitools-qzone-dialog, .sitools-qz-menu")
+                && ev.target.closest(".sitools-floating-todo, .sitools-header-clockin-wrap, dialog.sitools-qzone-dialog, .sitools-qz-menu, [data-sitools-link-cards]")
             ) {
                 return;
             }

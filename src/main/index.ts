@@ -13,6 +13,7 @@ import { AiVoiceFeature } from "./features/ai-voice";
 import { ForwardBuilderFeature } from "./features/forward-builder";
 import { GroupToolsFeature } from "./features/group-tools";
 import { KeywordAlertFeature } from "./features/keyword-alert";
+import { LinkCardsFeature } from "./features/link-cards";
 import { MarketEmojiFeature } from "./features/market-emoji";
 import { MediaToolsFeature } from "./features/media-tools";
 import { MessageInspectorFeature } from "./features/message-inspector";
@@ -63,6 +64,7 @@ export function initMain(ctx: CloverContext): void {
     const forwardBuilderFeature = new ForwardBuilderFeature();
     const keywordAlertFeature = new KeywordAlertFeature();
     const qzoneRecomFeature = new QzoneRecomFeature();
+    const linkCardsFeature = new LinkCardsFeature();
     const features: MainFeature[] = [
         specialTitleFeature,
         marketEmojiFeature,
@@ -74,6 +76,7 @@ export function initMain(ctx: CloverContext): void {
         forwardBuilderFeature,
         keywordAlertFeature,
         qzoneRecomFeature,
+        linkCardsFeature,
     ];
 
     const env: MainFeatureEnv = {

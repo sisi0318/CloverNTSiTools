@@ -66,6 +66,10 @@ export interface QzoneRecomConfig {
     autoLoadMore: boolean;
 }
 
+export interface LinkCardsConfig {
+    enabled: boolean;
+}
+
 export interface SiToolsConfig {
     specialTitle: SpecialTitleConfig;
     marketEmoji: MarketEmojiConfig;
@@ -77,6 +81,7 @@ export interface SiToolsConfig {
     forwardBuilder: ForwardBuilderConfig;
     keywordAlert: KeywordAlertConfig;
     qzoneRecom: QzoneRecomConfig;
+    linkCards: LinkCardsConfig;
 }
 
 export type DeepPartial<T> = {
@@ -143,6 +148,9 @@ export const DEFAULT_CONFIG: SiToolsConfig = {
         sidebarButton: true,
         filterAds: true,
         autoLoadMore: true,
+    },
+    linkCards: {
+        enabled: true,
     },
 };
 
@@ -239,6 +247,7 @@ export function normalizeConfig(
     const fb = isRecord(root.forwardBuilder) ? root.forwardBuilder : {};
     const ka = isRecord(root.keywordAlert) ? root.keywordAlert : {};
     const qr = isRecord(root.qzoneRecom) ? root.qzoneRecom : {};
+    const lc = isRecord(root.linkCards) ? root.linkCards : {};
 
     return {
         specialTitle: {
@@ -351,6 +360,9 @@ export function normalizeConfig(
             sidebarButton: asBool(qr.sidebarButton, base.qzoneRecom.sidebarButton),
             filterAds: asBool(qr.filterAds, base.qzoneRecom.filterAds),
             autoLoadMore: asBool(qr.autoLoadMore, base.qzoneRecom.autoLoadMore),
+        },
+        linkCards: {
+            enabled: asBool(lc.enabled, base.linkCards.enabled),
         },
     };
 }

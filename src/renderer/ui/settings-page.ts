@@ -1,5 +1,6 @@
 import type {
     DeepPartial,
+    GitHubLinkSettings,
     MarketEmojiClickMode,
     MarketEmojiPlatformMode,
     PluginStatus,
@@ -42,6 +43,18 @@ export function registerSiToolsSettingsPage(): () => void {
             let disposed = false;
             let cfg: SiToolsConfig = await siToolsApi.getConfig();
             let status: PluginStatus | null = null;
+            let ghSettings: GitHubLinkSettings = {
+                hasToken: false,
+                enhanced: false,
+                proxyAddress: "",
+                rateLimitedUntil: null,
+            };
+            let ghLoaded = false;
+            let ghBusy = false;
+            let ghTokenDraft = "";
+            let ghTestedToken = "";
+            let ghProxyDraft = "";
+            let ghNotice: { text: string; tone: "info" | "error" } | null = null;
 
             const loadStatus = async (): Promise<void> => {
                 try {
@@ -52,10 +65,45 @@ export function registerSiToolsSettingsPage(): () => void {
                 }
             };
 
-            await loadStatus();
+            const loadGithubSettings = async (): Promise<void> => {
+                try {
+                    ghSettings = await siToolsApi.getGithubLinkSettings();
+                    ghProxyDraft = ghSettings.proxyAddress;
+                    ghLoaded = true;
+                }
+                catch (err) {
+                    rendererLog.warn(`Failed to load GitHub link settings: ${String(err)}`);
+                    ghLoaded = false;
+                }
+            };
+
+            await Promise.all([loadStatus(), loadGithubSettings()]);
             if (disposed) {
                 return;
             }
+
+            const runGithubBusy = async (action: () => Promise<void>): Promise<void> => {
+                if (disposed || ghBusy) {
+                    return;
+                }
+                ghBusy = true;
+                renderContent();
+                try {
+                    await action();
+                }
+                catch (err) {
+                    rendererLog.warn(`GitHub link settings action failed: ${String(err)}`);
+                    if (!disposed) {
+                        ghNotice = { text: "操作失败，请检查网络连接后重试", tone: "error" };
+                    }
+                }
+                finally {
+                    if (!disposed) {
+                        ghBusy = false;
+                        renderContent();
+                    }
+                }
+            };
 
             const applyPatch = async (
                 partial: DeepPartial<SiToolsConfig>,
@@ -83,6 +131,7 @@ export function registerSiToolsSettingsPage(): () => void {
                 const fb = cfg.forwardBuilder;
                 const ka = cfg.keywordAlert;
                 const qr = cfg.qzoneRecom;
+                const lc = cfg.linkCards;
                 const nodes: HTMLElement[] = [];
 
                 if (status?.packetLocked) {
@@ -651,8 +700,236 @@ export function registerSiToolsSettingsPage(): () => void {
                     }),
                 ]);
 
+                const ghTokenInput = input({
+                    value: ghTokenDraft,
+                    placeholder: "粘贴 GitHub Personal Access Token",
+                    disabled: !lc.enabled || ghBusy,
+                    width: "240px",
+                    onChange: val => {
+                        ghTokenDraft = val;
+                        if (val.trim() !== ghTestedToken) {
+                            ghTestedToken = "";
+                        }
+                    },
+                });
+                ghTokenInput.type = "password";
+                ghTokenInput.autocomplete = "new-password";
+                ghTokenInput.setAttribute("aria-label", "GitHub Token");
+
+                const ghSaveTokenBtn = button("保存 Token", {
+                    variant: "primary",
+                    disabled: !lc.enabled || ghBusy || !(ghTokenDraft.trim().length > 0 && ghTokenDraft.trim() === ghTestedToken),
+                    onClick: () => {
+                        void runGithubBusy(async () => {
+                            const candidate = ghTokenDraft.trim();
+                            if (!candidate || candidate !== ghTestedToken) {
+                                ghNotice = { text: "请先测试当前输入的 Token", tone: "error" };
+                                return;
+                            }
+                            const res = await siToolsApi.saveGithubToken(candidate);
+                            if (disposed) {
+                                return;
+                            }
+                            ghNotice = { text: res.message, tone: res.ok ? "info" : "error" };
+                            if (res.ok) {
+                                ghTokenDraft = "";
+                                ghTestedToken = "";
+                                await loadGithubSettings();
+                            }
+                        });
+                    },
+                });
+
+                ghTokenInput.addEventListener("input", () => {
+                    ghTokenDraft = ghTokenInput.value;
+                    if (ghTokenDraft.trim() !== ghTestedToken) {
+                        ghTestedToken = "";
+                    }
+                    const canSave = lc.enabled && !ghBusy && ghTokenDraft.trim().length > 0 && ghTokenDraft.trim() === ghTestedToken;
+                    ghSaveTokenBtn.disabled = !canSave;
+                    ghSaveTokenBtn.setAttribute("aria-disabled", String(!canSave));
+                });
+
+                const ghTokenActions = document.createElement("div");
+                ghTokenActions.style.cssText = "display:flex;align-items:center;gap:8px;flex-wrap:wrap;padding:8px 14px";
+                ghTokenActions.append(
+                    button("测试 Token", {
+                        variant: "secondary",
+                        disabled: !lc.enabled || ghBusy,
+                        onClick: () => {
+                            void runGithubBusy(async () => {
+                                const candidate = ghTokenDraft.trim();
+                                if (!candidate) {
+                                    ghNotice = { text: "请先输入 GitHub Token", tone: "error" };
+                                    return;
+                                }
+                                const res = await siToolsApi.testGithubToken(candidate);
+                                if (disposed) {
+                                    return;
+                                }
+                                ghTestedToken = res.ok ? candidate : "";
+                                ghNotice = { text: res.message, tone: res.ok ? "info" : "error" };
+                            });
+                        },
+                    }),
+                    ghSaveTokenBtn,
+                    button("清除 Token", {
+                        variant: "secondary",
+                        disabled: !lc.enabled || ghBusy || !ghSettings.hasToken,
+                        onClick: () => {
+                            void runGithubBusy(async () => {
+                                ghSettings = await siToolsApi.clearGithubToken();
+                                if (disposed) {
+                                    return;
+                                }
+                                ghTokenDraft = "";
+                                ghTestedToken = "";
+                                ghNotice = { text: "已清除本地 Token 和增强识别设置", tone: "info" };
+                            });
+                        },
+                    }),
+                );
+
+                const ghProxyInput = input({
+                    value: ghProxyDraft,
+                    placeholder: "例如 127.0.0.1:7890 或 socks5://127.0.0.1:1080",
+                    disabled: !lc.enabled || ghBusy,
+                    width: "240px",
+                    onChange: val => {
+                        ghProxyDraft = val;
+                    },
+                });
+                ghProxyInput.autocomplete = "off";
+                ghProxyInput.spellcheck = false;
+                ghProxyInput.addEventListener("input", () => {
+                    ghProxyDraft = ghProxyInput.value;
+                });
+
+                const ghProxyActions = document.createElement("div");
+                ghProxyActions.style.cssText = "display:flex;align-items:center;gap:8px;flex-wrap:wrap;padding:8px 14px";
+                ghProxyActions.append(
+                    button("保存代理", {
+                        variant: "primary",
+                        disabled: !lc.enabled || ghBusy,
+                        onClick: () => {
+                            void runGithubBusy(async () => {
+                                const res = await siToolsApi.setGithubProxy(ghProxyDraft);
+                                if (disposed) {
+                                    return;
+                                }
+                                ghNotice = { text: res.message, tone: res.ok ? "info" : "error" };
+                                if (res.ok) {
+                                    await loadGithubSettings();
+                                }
+                            });
+                        },
+                    }),
+                    button("清除代理", {
+                        variant: "secondary",
+                        disabled: !lc.enabled || ghBusy || !ghSettings.proxyAddress,
+                        onClick: () => {
+                            void runGithubBusy(async () => {
+                                const res = await siToolsApi.setGithubProxy("");
+                                if (disposed) {
+                                    return;
+                                }
+                                ghNotice = { text: res.message, tone: res.ok ? "info" : "error" };
+                                if (res.ok) {
+                                    await loadGithubSettings();
+                                }
+                            });
+                        },
+                    }),
+                );
+
+                const ghStatusTag = !ghLoaded
+                    ? tag("暂不可用", "error")
+                    : ghSettings.hasToken
+                        ? tag("已保存", "ok")
+                        : tag("未保存", "grey");
+                const ghStatusTip = !ghLoaded
+                    ? "无法读取当前 GitHub 预览配置，请重试"
+                    : ghSettings.rateLimitedUntil && ghSettings.rateLimitedUntil > Date.now()
+                        ? "GitHub API 暂时限流，普通链接仍可直接打开"
+                        : ghSettings.hasToken
+                            ? "Token 已通过系统安全存储加密保存在本地（含 Token 时不落盘预览缓存）"
+                            : "普通 GitHub HTTPS 链接无需 Token；配置 Token 可提高 API 限额并启用增强识别";
+
+                const linkCardsBody: HTMLElement[] = [
+                    row({
+                        title: "启用 GitHub 链接预览卡片",
+                        tip: "在聊天消息下方自动展示 GitHub 仓库、Issue、PR、Commit、Release 与用户资料预览卡片（多链接支持滚轮与圆点切换）",
+                        tail: toggle({
+                            checked: lc.enabled,
+                            onChange: enabled => {
+                                void applyPatch({ linkCards: { enabled } });
+                            },
+                        }),
+                    }),
+                    row({
+                        title: ["本地 Token 状态", ghStatusTag],
+                        tip: ghStatusTip,
+                        wrapTip: true,
+                        disabled: !lc.enabled,
+                    }),
+                    row({
+                        title: "GitHub Token",
+                        tip: "需先点击「测试 Token」通过后再保存；仅用于 GitHub API 请求",
+                        wrapTip: true,
+                        disabled: !lc.enabled || ghBusy,
+                        tail: ghTokenInput,
+                    }),
+                    ghTokenActions,
+                    row({
+                        title: "增强链接识别",
+                        tip: "识别裸域名 github.com/...、owner/repo、owner/repo#编号 和 owner/repo@SHA（需先保存有效 Token）",
+                        wrapTip: true,
+                        disabled: !lc.enabled || ghBusy || !ghSettings.hasToken,
+                        tail: toggle({
+                            checked: ghSettings.enhanced,
+                            disabled: !lc.enabled || ghBusy || !ghSettings.hasToken,
+                            onChange: enabled => {
+                                void runGithubBusy(async () => {
+                                    ghSettings = await siToolsApi.setGithubEnhanced(enabled);
+                                    if (!disposed) {
+                                        ghNotice = {
+                                            text: ghSettings.enhanced ? "已启用增强链接识别" : "已关闭增强链接识别",
+                                            tone: "info",
+                                        };
+                                    }
+                                });
+                            },
+                        }),
+                    }),
+                    row({
+                        title: "GitHub 请求代理",
+                        tip: "仅代理本插件的 GitHub API 请求，留空则沿用 QQ 默认网络（支持 host:port / HTTP(S) / SOCKS4/5）",
+                        wrapTip: true,
+                        disabled: !lc.enabled || ghBusy,
+                        tail: ghProxyInput,
+                    }),
+                    ghProxyActions,
+                ];
+                if (ghNotice) {
+                    linkCardsBody.splice(
+                        1,
+                        0,
+                        alert({
+                            text: ghNotice.text,
+                            tone: ghNotice.tone === "error" ? "error" : undefined,
+                            block: true,
+                        }),
+                    );
+                }
+
+                const linkCardsGroup = group("GitHub 链接预览卡片", linkCardsBody, {
+                    note: "移植自 clover-link-cards：本地安全存储 Token、独立代理 Session、纯 DOM 安全 Markdown 渲染。若同时启用独立版 clover-link-cards 请禁用其一避免重复卡片。",
+                    extra: tag("本地加密", "ok"),
+                });
+
                 nodes.push(
                     qzoneRecomGroup,
+                    linkCardsGroup,
                     specialTitleGroup,
                     marketEmojiGroup,
                     aiVoiceGroup,
@@ -670,6 +947,8 @@ export function registerSiToolsSettingsPage(): () => void {
 
             return () => {
                 disposed = true;
+                ghTokenDraft = "";
+                ghTestedToken = "";
             };
         },
     });
