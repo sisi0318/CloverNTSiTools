@@ -506,3 +506,250 @@ export function encodeGroupTodoMutationReq(
     }
     return encodeOidbPkg(0xf90, subCmd, Uint8Array.from(body));
 }
+
+/* ==================== 群管理 JSAPI JSON OIDB（0x9f7e_0 / 0x9f83_0） ==================== */
+
+export function qunJsapiOidbCommandName(cmd: number, subCmd: number): string {
+    return `MQUpdateSvc_com_qq_qun.web.OidbSvcTrpcJsapiTcp.0x${cmd.toString(16)}_${subCmd}`;
+}
+
+/**
+ * 编码 MQUpdateSvc_com_qq_qun.web.OidbSvcTrpcJsapiTcp 请求包。
+ * field 2 = 0 (varint), field 3 = UTF-8 JSON 字符串。
+ */
+export function encodeJsapiOidbJsonReq(payload: Record<string, unknown>): Uint8Array {
+    const out: number[] = [];
+    writeVarintField(out, 2, 0);
+    writeStringField(out, 3, JSON.stringify(payload));
+    return Uint8Array.from(out);
+}
+
+export interface DecodedJsapiOidbJsonRsp {
+    errorCode: number;
+    subErrorCode: number;
+    errorMsg: string;
+    jsonText: string;
+    json: unknown;
+}
+
+/**
+ * 解码 MQUpdateSvc_com_qq_qun.web.OidbSvcTrpcJsapiTcp 响应包。
+ * field 1 = errCode, field 2 = subErr, field 3 = flag, field 4 = UTF-8 JSON body, field 5 = error/meta bytes。
+ */
+export function decodeJsapiOidbJsonRsp(data: Uint8Array): DecodedJsapiOidbJsonRsp | null {
+    if (!data || data.length === 0) {
+        return null;
+    }
+    const fields = parseProtoFields(data);
+    if (!fields) {
+        return null;
+    }
+
+    let errorCode = 0;
+    let subErrorCode = 0;
+    let errorMsg = "";
+    let jsonText = "";
+
+    for (const f of fields) {
+        if (f.field === 1 && f.varint !== undefined) {
+            errorCode = Number(BigInt.asIntN(32, f.varint));
+        }
+        else if (f.field === 2 && f.varint !== undefined) {
+            subErrorCode = Number(BigInt.asIntN(32, f.varint));
+        }
+        else if (f.field === 3 && f.varint !== undefined && errorCode === 0) {
+            const code3 = Number(BigInt.asIntN(32, f.varint));
+            if (code3 !== 0) {
+                errorCode = code3;
+            }
+        }
+        else if (f.field === 4 && f.bytes) {
+            jsonText = bytesToUtf8(f.bytes).trim();
+        }
+        else if (f.field === 5 && f.bytes && f.bytes.length > 0) {
+            const sub = parseProtoFields(f.bytes);
+            if (sub) {
+                const subCode = sub.find(sf => sf.field === 1 && sf.varint !== undefined)?.varint;
+                const subMsg = sub.find(sf => sf.field === 2 && sf.bytes)?.bytes;
+                if (subCode !== undefined && subCode !== 0n && errorCode === 0) {
+                    errorCode = Number(BigInt.asIntN(32, subCode));
+                }
+                if (subMsg && subMsg.length > 0) {
+                    errorMsg = bytesToUtf8(subMsg).trim();
+                }
+            }
+            else {
+                const text = bytesToUtf8(f.bytes).trim();
+                if (/^[\x20-\x7e\u4e00-\u9fff\p{P}\s]+$/u.test(text)) {
+                    errorMsg = text;
+                }
+            }
+        }
+    }
+
+    let json: unknown = null;
+    if (jsonText) {
+        try {
+            json = JSON.parse(jsonText);
+        }
+        catch {
+            json = null;
+        }
+    }
+
+    return { errorCode, subErrorCode, errorMsg, jsonText, json };
+}
+
+/* ==================== 群黑名单与通用黑名单（0x924d_1 / 0x9e95_1 / 0x924e_1 / 0x9ec4_0） ==================== */
+
+/** scope: 0 = 本群黑名单，1 = 通用黑名单 */
+export type GroupBlacklistScopeCode = 0 | 1;
+
+/**
+ * 编码拉取群黑名单 / 通用黑名单列表请求：OidbSvcTrpcTcp.0x924d_1
+ * body: f1 = groupCode (通用为 0 或群号), f2 = limit (默认 500), f3 = offset, f10 = scope (0=本群, 1=通用)
+ * outer: f12 = 1 (isUid: true)
+ */
+export function encodeGroupBlacklistListReq(
+    groupCode: bigint,
+    scope: GroupBlacklistScopeCode,
+    limit = 500,
+    offset = 0,
+): Uint8Array {
+    const body: number[] = [];
+    writeVarintField(body, 1, groupCode);
+    writeVarintField(body, 2, Math.max(1, Math.min(500, Math.trunc(limit))));
+    writeVarintField(body, 3, Math.max(0, Math.trunc(offset)));
+    writeVarintField(body, 10, scope);
+    return encodeOidbPkg(0x924d, 1, Uint8Array.from(body), { isUid: true });
+}
+
+export interface DecodedGroupBlacklistItem {
+    uin: string;
+    nickname: string;
+    addedAt: number;
+    operatorUin: string;
+    sourceType?: number;
+}
+
+export interface DecodedGroupBlacklistListRsp {
+    items: DecodedGroupBlacklistItem[];
+    nextOffset: number;
+    isEnd: boolean;
+}
+
+export function decodeGroupBlacklistListRsp(
+    body: Uint8Array,
+): DecodedGroupBlacklistListRsp {
+    if (!body || body.length === 0) {
+        return { items: [], nextOffset: 0, isEnd: true };
+    }
+    const root = parseProtoFields(body);
+    if (!root) {
+        return { items: [], nextOffset: 0, isEnd: true };
+    }
+
+    const items: DecodedGroupBlacklistItem[] = [];
+    let nextOffset = 0;
+    let isEnd = true;
+
+    for (const f of root) {
+        if (f.field === 2 && f.bytes) {
+            const sub = parseProtoFields(f.bytes);
+            if (!sub) {
+                continue;
+            }
+            let uin = "";
+            let nickname = "";
+            let addedAt = 0;
+            let operatorUin = "";
+            let sourceType: number | undefined;
+            for (const sf of sub) {
+                if (sf.field === 1 && sf.varint !== undefined) {
+                    uin = sf.varint.toString();
+                }
+                else if (sf.field === 2 && sf.bytes) {
+                    nickname = bytesToUtf8(sf.bytes).trim();
+                }
+                else if (sf.field === 3 && sf.varint !== undefined) {
+                    addedAt = Number(sf.varint);
+                }
+                else if (sf.field === 4 && sf.varint !== undefined) {
+                    operatorUin = sf.varint.toString();
+                }
+                else if (sf.field === 5 && sf.varint !== undefined) {
+                    sourceType = Number(sf.varint);
+                }
+            }
+            if (uin && uin !== "0") {
+                items.push({
+                    uin,
+                    nickname: nickname || uin,
+                    addedAt: Number.isFinite(addedAt) ? addedAt : 0,
+                    operatorUin,
+                    sourceType,
+                });
+            }
+        }
+        else if (f.field === 3 && f.varint !== undefined) {
+            nextOffset = Number(f.varint);
+        }
+        else if (f.field === 4 && f.varint !== undefined) {
+            isEnd = f.varint !== 0n;
+        }
+    }
+
+    return { items, nextOffset, isEnd };
+}
+
+/**
+ * 编码添加群黑名单 / 通用黑名单请求：OidbSvcTrpcTcp.0x9e95_1
+ * body: f1 = groupCode (通用为 0 或群号), repeated f2 = targetUin, f10 = scope (0=本群, 1=通用)
+ */
+export function encodeGroupBlacklistAddReq(
+    groupCode: bigint,
+    targetUins: bigint[],
+    scope: GroupBlacklistScopeCode,
+): Uint8Array {
+    const body: number[] = [];
+    writeVarintField(body, 1, groupCode);
+    for (const uin of targetUins) {
+        writeVarintField(body, 2, uin);
+    }
+    writeVarintField(body, 10, scope);
+    return encodeOidbPkg(0x9e95, 1, Uint8Array.from(body), { isUid: true });
+}
+
+/**
+ * 编码移出群黑名单 / 通用黑名单请求：OidbSvcTrpcTcp.0x924e_1
+ * body: f1 = groupCode (通用为 0 或群号), repeated f2 = targetUin, f10 = scope (0=本群, 1=通用)
+ */
+export function encodeGroupBlacklistRemoveReq(
+    groupCode: bigint,
+    targetUins: bigint[],
+    scope: GroupBlacklistScopeCode,
+): Uint8Array {
+    const body: number[] = [];
+    writeVarintField(body, 1, groupCode);
+    for (const uin of targetUins) {
+        writeVarintField(body, 2, uin);
+    }
+    writeVarintField(body, 10, scope);
+    return encodeOidbPkg(0x924e, 1, Uint8Array.from(body), { isUid: true });
+}
+
+/**
+ * 编码黑名单联动同步包：OidbSvcTrpcTcp.0x9ec4_0
+ * f1 = op (1=本群黑名单同步, 2=通用黑名单同步), f2 = targetUin, f3 = groupCode (通用可为 0 或来源群号)
+ */
+export function encodeGroupBlacklistSyncReq(
+    op: 1 | 2,
+    targetUin: bigint,
+    groupCode: bigint,
+): Uint8Array {
+    const body: number[] = [];
+    writeVarintField(body, 1, op);
+    writeVarintField(body, 2, targetUin);
+    writeVarintField(body, 3, groupCode);
+    return encodeOidbPkg(0x9ec4, 0, Uint8Array.from(body), { isUid: true });
+}

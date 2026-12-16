@@ -20,6 +20,8 @@ import { MessageInspectorRendererFeature } from "./features/message-inspector";
 import { ProfileLikeRendererFeature } from "./features/profile-like";
 import { QzoneRecomRendererFeature } from "./features/qzone-recom";
 import { SpecialTitleRendererFeature } from "./features/special-title";
+import { SynthIdRendererFeature } from "./features/synthid";
+import { applyDockConfig, disposeDockManager } from "./ui/dockable-dialog";
 import { installMessageContextObserver } from "./ui/message-target";
 import { registerSiToolsSettingsPage } from "./ui/settings-page";
 
@@ -88,6 +90,7 @@ export function initRenderer(): () => void {
     const keywordAlertFeature = new KeywordAlertRendererFeature();
     const qzoneRecomFeature = new QzoneRecomRendererFeature();
     const linkCardsFeature = new LinkCardsRendererFeature();
+    const synthIdFeature = new SynthIdRendererFeature();
     const isLikelyNonChatPool = initialPage.kind === "other" && isPooledOrForwardWindow(initialPage);
     if (!isLikelyNonChatPool) {
         marketEmojiFeature.installHooks();
@@ -109,6 +112,7 @@ export function initRenderer(): () => void {
         keywordAlertFeature,
         qzoneRecomFeature,
         linkCardsFeature,
+        synthIdFeature,
     ];
     let activeFeatures: RendererFeature[] = [];
     let currentConfig: SiToolsConfig = structuredClone(DEFAULT_CONFIG);
@@ -143,6 +147,7 @@ export function initRenderer(): () => void {
             }
             catch {}
         }
+        disposeDockManager();
         stopEarlyCtxObserver();
     };
 
@@ -191,6 +196,8 @@ export function initRenderer(): () => void {
         if (disposed) {
             return;
         }
+
+        applyDockConfig(currentConfig.floatingUi);
 
         if (isFullChatWindow) {
             sharedMenuStyle = dom.injectStyle(SHARED_MENU_CSS, {
@@ -241,6 +248,7 @@ export function initRenderer(): () => void {
                 }
                 const prev = currentConfig;
                 currentConfig = next;
+                applyDockConfig(next.floatingUi);
                 for (const feature of activeFeatures) {
                     try {
                         feature.onConfigChange(next, prev);

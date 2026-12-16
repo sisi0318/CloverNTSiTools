@@ -1,15 +1,20 @@
 import type {
     DeepPartial,
+    FloatingDockEdge,
+    FloatingWindowPlacement,
     GitHubLinkSettings,
     MarketEmojiClickMode,
     MarketEmojiPlatformMode,
     PluginStatus,
     SiToolsConfig,
+    SynthIdSettingsStatus,
 } from "../../shared";
 
 import { ui } from "clover:renderer";
-import { PLUGIN_NAME, PLUGIN_VERSION } from "../../shared";
+import { PLUGIN_NAME, PLUGIN_VERSION, SYNTHID_BROWSER_EXTRACT_SNIPPET } from "../../shared";
 import { rendererLog, siToolsApi } from "../bridge-client";
+import { isLinkPreviewProviderEnabled, LINK_PREVIEW_PROVIDERS } from "../link-preview";
+import { closeSynthIdDialog, openSynthIdDialog } from "./synthid-dialog";
 
 const { alert, button, group, input, numberInput, row, select, tag, toggle } = ui.components;
 
@@ -54,7 +59,23 @@ export function registerSiToolsSettingsPage(): () => void {
             let ghTokenDraft = "";
             let ghTestedToken = "";
             let ghProxyDraft = "";
+            let sharedProxyDraft = cfg.linkCards.proxyAddress;
+            let sharedProxyBusy = false;
             let ghNotice: { text: string; tone: "info" | "error" } | null = null;
+            let synthIdStatus: SynthIdSettingsStatus = {
+                configured: false,
+                userId: "",
+                pushFilenamePreview: "",
+                hasRefreshToken: false,
+                hasBgToken: false,
+                tokenValid: false,
+                proxyAddress: cfg.synthId.proxyAddress,
+                cacheCount: 0,
+            };
+            let synthIdJsonDraft = "";
+            let synthIdProxyDraft = cfg.synthId.proxyAddress;
+            let synthIdBusy = false;
+            let synthIdNotice: { text: string; tone: "info" | "error" } | null = null;
 
             const loadStatus = async (): Promise<void> => {
                 try {
@@ -77,7 +98,17 @@ export function registerSiToolsSettingsPage(): () => void {
                 }
             };
 
-            await Promise.all([loadStatus(), loadGithubSettings()]);
+            const loadSynthIdStatus = async (): Promise<void> => {
+                try {
+                    synthIdStatus = await siToolsApi.getSynthIdSettings();
+                    synthIdProxyDraft = synthIdStatus.proxyAddress;
+                }
+                catch (err) {
+                    rendererLog.warn(`Failed to load SynthID status: ${String(err)}`);
+                }
+            };
+
+            await Promise.all([loadStatus(), loadGithubSettings(), loadSynthIdStatus()]);
             if (disposed) {
                 return;
             }
@@ -139,7 +170,7 @@ export function registerSiToolsSettingsPage(): () => void {
                         alert({
                             tone: "warn",
                             block: true,
-                            text: "Packet 接口未解锁，请在 CloverNT 开发者选项中解锁后使用修改群头衔、群 AI 语音、群打卡与待办、文件直链等功能。",
+                            text: "Packet 未解锁，部分群管理与文件直链功能需在开发者选项中解锁。",
                         }),
                     );
                 }
@@ -395,7 +426,7 @@ export function registerSiToolsSettingsPage(): () => void {
                     }),
                 ]);
 
-                const groupToolsGroup = group("群工具箱（打卡 / 待办 / 禁言 / 荣誉）", [
+                const groupToolsGroup = group("群工具箱", [
                     row({
                         title: "启用群工具箱",
                         tail: toggle({
@@ -408,7 +439,49 @@ export function registerSiToolsSettingsPage(): () => void {
                         }),
                     }),
                     row({
-                        title: "群聊右上角显示「群打卡」按钮",
+                        title: "群数据中心",
+                        tip: "成员趋势、活跃分层与群画像",
+                        disabled: !gt.enabled,
+                        tail: toggle({
+                            checked: gt.dataCenter,
+                            disabled: !gt.enabled,
+                            onChange: dataCenter => {
+                                void applyPatch({
+                                    groupTools: { dataCenter },
+                                });
+                            },
+                        }),
+                    }),
+                    row({
+                        title: "黑名单管理",
+                        tip: "管理本群与通用黑名单",
+                        disabled: !gt.enabled,
+                        tail: toggle({
+                            checked: gt.universalBlacklist,
+                            disabled: !gt.enabled,
+                            onChange: universalBlacklist => {
+                                void applyPatch({
+                                    groupTools: { universalBlacklist },
+                                });
+                            },
+                        }),
+                    }),
+                    row({
+                        title: "右键头像加入黑名单",
+                        tip: "二次确认后加入本群或通用黑名单",
+                        disabled: !gt.enabled || !gt.universalBlacklist,
+                        tail: toggle({
+                            checked: gt.contextMenuBlacklist,
+                            disabled: !gt.enabled || !gt.universalBlacklist,
+                            onChange: contextMenuBlacklist => {
+                                void applyPatch({
+                                    groupTools: { contextMenuBlacklist },
+                                });
+                            },
+                        }),
+                    }),
+                    row({
+                        title: "右上角「群打卡」按钮",
                         disabled: !gt.enabled,
                         tail: toggle({
                             checked: gt.headerClockInButton,
@@ -421,7 +494,7 @@ export function registerSiToolsSettingsPage(): () => void {
                         }),
                     }),
                     row({
-                        title: "群聊顶部悬浮显示「群待办」横幅",
+                        title: "顶部悬浮「群待办」横幅",
                         disabled: !gt.enabled,
                         tail: toggle({
                             checked: gt.floatingTodoBanner,
@@ -434,7 +507,7 @@ export function registerSiToolsSettingsPage(): () => void {
                         }),
                     }),
                     row({
-                        title: "聊天工具栏显示「群工具箱」按钮",
+                        title: "工具栏「群工具箱」按钮",
                         disabled: !gt.enabled,
                         tail: toggle({
                             checked: gt.toolbarButton,
@@ -447,7 +520,7 @@ export function registerSiToolsSettingsPage(): () => void {
                         }),
                     }),
                     row({
-                        title: "右键群消息显示「设为群待办」",
+                        title: "右键消息「设为群待办」",
                         disabled: !gt.enabled,
                         tail: toggle({
                             checked: gt.contextMenuSetTodo,
@@ -463,8 +536,8 @@ export function registerSiToolsSettingsPage(): () => void {
 
                 const mediaToolsGroup = group("文件直链 & 语音工具", [
                     row({
-                        title: "右键文件消息显示「复制文件直链」",
-                        tip: "支持群文件与私聊文件直链，便于外部下载器高速下载",
+                        title: "右键文件「复制文件直链」",
+                        tip: "支持群文件与私聊文件",
                         tail: toggle({
                             checked: mt.enabled && mt.contextMenuFileUrl,
                             onChange: contextMenuFileUrl => {
@@ -478,7 +551,7 @@ export function registerSiToolsSettingsPage(): () => void {
                         }),
                     }),
                     row({
-                        title: "右键语音消息显示「语音转文字 / 保存语音音频」",
+                        title: "右键语音「转文字 / 保存音频」",
                         tail: toggle({
                             checked: mt.enabled && mt.contextMenuVoiceTools,
                             onChange: contextMenuVoiceTools => {
@@ -495,7 +568,7 @@ export function registerSiToolsSettingsPage(): () => void {
 
                 const forwardBuilderGroup = group("合并转发增强", [
                     row({
-                        title: "聊天工具栏显示「构造合并转发」按钮",
+                        title: "工具栏「构造合并转发」按钮",
                         tail: toggle({
                             checked: fb.enabled,
                             onChange: enabled => {
@@ -506,8 +579,8 @@ export function registerSiToolsSettingsPage(): () => void {
                         }),
                     }),
                     row({
-                        title: "修复合并转发中的企鹅默认头像",
-                        tip: "优先加载消息体 multiTransInfo.fromFaceUrl 携带的真实发送者头像",
+                        title: "修复合并转发默认企鹅头像",
+                        tip: "加载转发消息中的真实头像",
                         tail: toggle({
                             checked: fb.fixForwardAvatar,
                             onChange: fixForwardAvatar => {
@@ -521,7 +594,7 @@ export function registerSiToolsSettingsPage(): () => void {
 
                 const messageInspectorGroup = group("消息原始信息", [
                     row({
-                        title: "右键消息显示「查看原始信息」",
+                        title: "右键消息「查看原始信息」",
                         tail: toggle({
                             checked: mi.enabled,
                             onChange: enabled => {
@@ -533,7 +606,7 @@ export function registerSiToolsSettingsPage(): () => void {
                     }),
                 ]);
 
-                const keywordAlertGroup = group("免打扰群关键词 & 特别关注提醒", [
+                const keywordAlertGroup = group("关键词 & 特别关注提醒", [
                     row({
                         title: "启用关键词 / 特别关注提醒",
                         tail: toggle({
@@ -547,7 +620,7 @@ export function registerSiToolsSettingsPage(): () => void {
                     }),
                     row({
                         title: "命中关键词",
-                        tip: "逗号分隔；支持 /正则/i 语法",
+                        tip: "逗号分隔，支持 /正则/i",
                         disabled: !ka.enabled,
                         tail: input({
                             value: ka.keywords.join(", "),
@@ -563,7 +636,7 @@ export function registerSiToolsSettingsPage(): () => void {
                     }),
                     row({
                         title: "特别关注 QQ 号",
-                        tip: "逗号分隔，群内发言即触发提醒",
+                        tip: "逗号分隔，群内发言即提醒",
                         disabled: !ka.enabled,
                         tail: input({
                             value: ka.watchUins.join(", "),
@@ -579,11 +652,11 @@ export function registerSiToolsSettingsPage(): () => void {
                     }),
                     row({
                         title: "限定监听群号",
-                        tip: "留空则监听全部群聊，填写则仅监听指定群",
+                        tip: "留空监听全部群",
                         disabled: !ka.enabled,
                         tail: input({
                             value: ka.groupIds.join(", "),
-                            placeholder: "留空=全部群，或逗号分隔群号",
+                            placeholder: "留空=全部群，逗号分隔",
                             disabled: !ka.enabled,
                             width: "220px",
                             onChange: val => {
@@ -652,10 +725,10 @@ export function registerSiToolsSettingsPage(): () => void {
                     }),
                 ]);
 
-                const qzoneRecomGroup = group("空友爱看（空间推荐流）", [
+                const qzoneRecomGroup = group("空友爱看", [
                     row({
-                        title: "启用「空友爱看」功能",
-                        tip: "通过 QzoneV4Service 直接在 PC QQNT 浏览空友爱看动态、查看详情评论、点赞与评论（快捷键 Alt+Q）",
+                        title: "启用空友爱看",
+                        tip: "空间推荐流浏览与互动（快捷键 Alt+Q）",
                         tail: toggle({
                             checked: qr.enabled,
                             onChange: enabled => {
@@ -664,8 +737,7 @@ export function registerSiToolsSettingsPage(): () => void {
                         }),
                     }),
                     row({
-                        title: "左侧导航栏显示「空友爱看」入口",
-                        tip: "在主窗口左侧导航栏挂载入口按钮，同时兼容原生与 QQ_Telegram 文件夹轨道",
+                        title: "左侧导航栏显示入口",
                         disabled: !qr.enabled,
                         tail: toggle({
                             checked: qr.sidebarButton,
@@ -677,7 +749,6 @@ export function registerSiToolsSettingsPage(): () => void {
                     }),
                     row({
                         title: "自动过滤推荐流广告",
-                        tip: "自动隐藏推荐流中的商业推广卡片",
                         disabled: !qr.enabled,
                         tail: toggle({
                             checked: qr.filterAds,
@@ -688,7 +759,7 @@ export function registerSiToolsSettingsPage(): () => void {
                         }),
                     }),
                     row({
-                        title: "滚动到底部自动加载更多",
+                        title: "触底自动加载更多",
                         disabled: !qr.enabled,
                         tail: toggle({
                             checked: qr.autoLoadMore,
@@ -700,10 +771,16 @@ export function registerSiToolsSettingsPage(): () => void {
                     }),
                 ]);
 
+                const ghProviderEnabled = isLinkPreviewProviderEnabled(lc, {
+                    id: "github",
+                    defaultEnabled: true,
+                });
+                const ghActive = lc.enabled && ghProviderEnabled;
+
                 const ghTokenInput = input({
                     value: ghTokenDraft,
-                    placeholder: "粘贴 GitHub Personal Access Token",
-                    disabled: !lc.enabled || ghBusy,
+                    placeholder: "GitHub Personal Access Token",
+                    disabled: !ghActive || ghBusy,
                     width: "240px",
                     onChange: val => {
                         ghTokenDraft = val;
@@ -718,7 +795,7 @@ export function registerSiToolsSettingsPage(): () => void {
 
                 const ghSaveTokenBtn = button("保存 Token", {
                     variant: "primary",
-                    disabled: !lc.enabled || ghBusy || !(ghTokenDraft.trim().length > 0 && ghTokenDraft.trim() === ghTestedToken),
+                    disabled: !ghActive || ghBusy || !(ghTokenDraft.trim().length > 0 && ghTokenDraft.trim() === ghTestedToken),
                     onClick: () => {
                         void runGithubBusy(async () => {
                             const candidate = ghTokenDraft.trim();
@@ -745,7 +822,7 @@ export function registerSiToolsSettingsPage(): () => void {
                     if (ghTokenDraft.trim() !== ghTestedToken) {
                         ghTestedToken = "";
                     }
-                    const canSave = lc.enabled && !ghBusy && ghTokenDraft.trim().length > 0 && ghTokenDraft.trim() === ghTestedToken;
+                    const canSave = ghActive && !ghBusy && ghTokenDraft.trim().length > 0 && ghTokenDraft.trim() === ghTestedToken;
                     ghSaveTokenBtn.disabled = !canSave;
                     ghSaveTokenBtn.setAttribute("aria-disabled", String(!canSave));
                 });
@@ -755,7 +832,7 @@ export function registerSiToolsSettingsPage(): () => void {
                 ghTokenActions.append(
                     button("测试 Token", {
                         variant: "secondary",
-                        disabled: !lc.enabled || ghBusy,
+                        disabled: !ghActive || ghBusy,
                         onClick: () => {
                             void runGithubBusy(async () => {
                                 const candidate = ghTokenDraft.trim();
@@ -775,7 +852,7 @@ export function registerSiToolsSettingsPage(): () => void {
                     ghSaveTokenBtn,
                     button("清除 Token", {
                         variant: "secondary",
-                        disabled: !lc.enabled || ghBusy || !ghSettings.hasToken,
+                        disabled: !ghActive || ghBusy || !ghSettings.hasToken,
                         onClick: () => {
                             void runGithubBusy(async () => {
                                 ghSettings = await siToolsApi.clearGithubToken();
@@ -792,8 +869,8 @@ export function registerSiToolsSettingsPage(): () => void {
 
                 const ghProxyInput = input({
                     value: ghProxyDraft,
-                    placeholder: "例如 127.0.0.1:7890 或 socks5://127.0.0.1:1080",
-                    disabled: !lc.enabled || ghBusy,
+                    placeholder: "127.0.0.1:7890 或 socks5://...",
+                    disabled: !ghActive || ghBusy,
                     width: "240px",
                     onChange: val => {
                         ghProxyDraft = val;
@@ -810,7 +887,7 @@ export function registerSiToolsSettingsPage(): () => void {
                 ghProxyActions.append(
                     button("保存代理", {
                         variant: "primary",
-                        disabled: !lc.enabled || ghBusy,
+                        disabled: !ghActive || ghBusy,
                         onClick: () => {
                             void runGithubBusy(async () => {
                                 const res = await siToolsApi.setGithubProxy(ghProxyDraft);
@@ -826,7 +903,7 @@ export function registerSiToolsSettingsPage(): () => void {
                     }),
                     button("清除代理", {
                         variant: "secondary",
-                        disabled: !lc.enabled || ghBusy || !ghSettings.proxyAddress,
+                        disabled: !ghActive || ghBusy || !ghSettings.proxyAddress,
                         onClick: () => {
                             void runGithubBusy(async () => {
                                 const res = await siToolsApi.setGithubProxy("");
@@ -848,17 +925,105 @@ export function registerSiToolsSettingsPage(): () => void {
                         ? tag("已保存", "ok")
                         : tag("未保存", "grey");
                 const ghStatusTip = !ghLoaded
-                    ? "无法读取当前 GitHub 预览配置，请重试"
+                    ? "读取配置失败，请重试"
                     : ghSettings.rateLimitedUntil && ghSettings.rateLimitedUntil > Date.now()
-                        ? "GitHub API 暂时限流，普通链接仍可直接打开"
+                        ? "API 限流中，普通链接仍可直接打开"
                         : ghSettings.hasToken
-                            ? "Token 已通过系统安全存储加密保存在本地（含 Token 时不落盘预览缓存）"
-                            : "普通 GitHub HTTPS 链接无需 Token；配置 Token 可提高 API 限额并启用增强识别";
+                            ? "已本地加密保存（含 Token 时不落盘缓存）"
+                            : "可选，用于提高限额与启用增强识别";
+
+                const sharedProxyInput = input({
+                    value: sharedProxyDraft,
+                    placeholder: "127.0.0.1:7890 或 socks5://...",
+                    disabled: !lc.enabled || sharedProxyBusy,
+                    width: "240px",
+                    onChange: val => {
+                        sharedProxyDraft = val;
+                    },
+                });
+                sharedProxyInput.autocomplete = "off";
+                sharedProxyInput.spellcheck = false;
+                sharedProxyInput.addEventListener("input", () => {
+                    sharedProxyDraft = sharedProxyInput.value;
+                });
+
+                const runSharedProxyAction = async (address: string): Promise<void> => {
+                    if (disposed || sharedProxyBusy) {
+                        return;
+                    }
+                    sharedProxyBusy = true;
+                    renderContent();
+                    try {
+                        const res = await siToolsApi.setLinkPreviewProxy(address);
+                        if (disposed) {
+                            return;
+                        }
+                        ghNotice = { text: res.message, tone: res.ok ? "info" : "error" };
+                        if (res.ok) {
+                            cfg = await siToolsApi.getConfig();
+                            sharedProxyDraft = cfg.linkCards.proxyAddress;
+                        }
+                    }
+                    catch (err) {
+                        rendererLog.warn(`setLinkPreviewProxy failed: ${String(err)}`);
+                        if (!disposed) {
+                            ghNotice = { text: "保存通用代理失败，请稍后重试", tone: "error" };
+                        }
+                    }
+                    finally {
+                        if (!disposed) {
+                            sharedProxyBusy = false;
+                            renderContent();
+                        }
+                    }
+                };
+
+                const sharedProxyActions = document.createElement("div");
+                sharedProxyActions.style.cssText = "display:flex;align-items:center;gap:8px;flex-wrap:wrap;padding:8px 14px";
+                sharedProxyActions.append(
+                    button("保存通用代理", {
+                        variant: "primary",
+                        disabled: !lc.enabled || sharedProxyBusy,
+                        onClick: () => {
+                            void runSharedProxyAction(sharedProxyDraft);
+                        },
+                    }),
+                    button("清除通用代理", {
+                        variant: "secondary",
+                        disabled: !lc.enabled || sharedProxyBusy || !lc.proxyAddress,
+                        onClick: () => {
+                            void runSharedProxyAction("");
+                        },
+                    }),
+                );
+
+                const providerToggleRows = LINK_PREVIEW_PROVIDERS.map(provider => {
+                    const providerChecked = isLinkPreviewProviderEnabled(lc, provider);
+                    return row({
+                        title: [
+                            provider.name,
+                            tag(provider.id, "grey"),
+                        ],
+                        tip: provider.description,
+                        disabled: !lc.enabled,
+                        tail: toggle({
+                            checked: providerChecked,
+                            disabled: !lc.enabled,
+                            onChange: enabled => {
+                                void applyPatch({
+                                    linkCards: {
+                                        providers: { [provider.id]: enabled },
+                                    },
+                                });
+                            },
+                        }),
+                    });
+                });
 
                 const linkCardsBody: HTMLElement[] = [
                     row({
-                        title: "启用 GitHub 链接预览卡片",
-                        tip: "在聊天消息下方自动展示 GitHub 仓库、Issue、PR、Commit、Release 与用户资料预览卡片（多链接支持滚轮与圆点切换）",
+                        title: "启用链接预览卡片",
+                        tip: "支持普通链接、Markdown 与小程序分享卡片",
                         tail: toggle({
                             checked: lc.enabled,
                             onChange: enabled => {
@@ -867,8 +1032,8 @@ export function registerSiToolsSettingsPage(): () => void {
                         }),
                     }),
                     row({
-                        title: "隐藏 QQ 原生 GitHub 链接预览",
-                        tip: "接管 GitHub 链接后自动隐藏气泡内 QQ 自带的 .link-info 预览块（不影响 B 站等其他网站链接预览）",
+                        title: "隐藏 QQ 原生链接预览",
+                        tip: "仅隐藏已接管链接的原生预览块",
                         disabled: !lc.enabled,
                         tail: toggle({
                             checked: lc.hideNativePreview,
@@ -879,27 +1044,32 @@ export function registerSiToolsSettingsPage(): () => void {
                         }),
                     }),
                     row({
-                        title: ["本地 Token 状态", ghStatusTag],
+                        title: "通用代理",
+                        tip: "海外平台共用，留空走系统网络",
+                        disabled: !lc.enabled || sharedProxyBusy,
+                        tail: sharedProxyInput,
+                    }),
+                    sharedProxyActions,
+                    ...providerToggleRows,
+                    row({
+                        title: ["GitHub Token 状态", ghStatusTag],
                         tip: ghStatusTip,
-                        wrapTip: true,
-                        disabled: !lc.enabled,
+                        disabled: !ghActive,
                     }),
                     row({
                         title: "GitHub Token",
-                        tip: "需先点击「测试 Token」通过后再保存；仅用于 GitHub API 请求",
-                        wrapTip: true,
-                        disabled: !lc.enabled || ghBusy,
+                        tip: "需先测试通过后再保存",
+                        disabled: !ghActive || ghBusy,
                         tail: ghTokenInput,
                     }),
                     ghTokenActions,
                     row({
-                        title: "增强链接识别",
-                        tip: "识别裸域名 github.com/...、owner/repo、owner/repo#编号 和 owner/repo@SHA（需先保存有效 Token）",
-                        wrapTip: true,
-                        disabled: !lc.enabled || ghBusy || !ghSettings.hasToken,
+                        title: "GitHub 增强识别",
+                        tip: "识别裸域名、owner/repo、#编号、@SHA",
+                        disabled: !ghActive || ghBusy || !ghSettings.hasToken,
                         tail: toggle({
                             checked: ghSettings.enhanced,
-                            disabled: !lc.enabled || ghBusy || !ghSettings.hasToken,
+                            disabled: !ghActive || ghBusy || !ghSettings.hasToken,
                             onChange: enabled => {
                                 void runGithubBusy(async () => {
                                     ghSettings = await siToolsApi.setGithubEnhanced(enabled);
@@ -914,17 +1084,16 @@ export function registerSiToolsSettingsPage(): () => void {
                         }),
                     }),
                     row({
-                        title: "GitHub 请求代理",
-                        tip: "仅代理本插件的 GitHub API 请求，留空则沿用 QQ 默认网络（支持 host:port / HTTP(S) / SOCKS4/5）",
-                        wrapTip: true,
-                        disabled: !lc.enabled || ghBusy,
+                        title: "GitHub 专属代理",
+                        tip: "可选覆盖，留空沿用通用代理",
+                        disabled: !ghActive || ghBusy,
                         tail: ghProxyInput,
                     }),
                     ghProxyActions,
                 ];
                 if (ghNotice) {
                     linkCardsBody.splice(
-                        1,
+                        2,
                         0,
                         alert({
                             text: ghNotice.text,
@@ -934,14 +1103,363 @@ export function registerSiToolsSettingsPage(): () => void {
                     );
                 }
 
-                const linkCardsGroup = group("GitHub 链接预览卡片", linkCardsBody, {
-                    note: "移植自 clover-link-cards：本地安全存储 Token、独立代理 Session、纯 DOM 安全 Markdown 渲染。若同时启用独立版 clover-link-cards 请禁用其一避免重复卡片。",
+                const linkCardsGroup = group("链接预览卡片", linkCardsBody, {
+                    note: "若同时启用了 clover-link-cards，请禁用其一避免重复。",
+                    extra: tag(`${LINK_PREVIEW_PROVIDERS.length} 个平台`, "blue"),
+                });
+
+                const runSynthIdBusy = async (action: () => Promise<void>): Promise<void> => {
+                    if (disposed || synthIdBusy) {
+                        return;
+                    }
+                    synthIdBusy = true;
+                    renderContent();
+                    try {
+                        await action();
+                    }
+                    catch (err) {
+                        rendererLog.warn(`SynthID action failed: ${String(err)}`);
+                        if (!disposed) {
+                            synthIdNotice = { text: "操作失败，请检查网络或代理后重试", tone: "error" };
+                        }
+                    }
+                    finally {
+                        if (!disposed) {
+                            synthIdBusy = false;
+                            renderContent();
+                        }
+                    }
+                };
+
+                const sid = cfg.synthId;
+                const sidJsonTextarea = document.createElement("textarea");
+                sidJsonTextarea.rows = 4;
+                sidJsonTextarea.value = synthIdJsonDraft;
+                sidJsonTextarea.disabled = !sid.enabled || synthIdBusy;
+                sidJsonTextarea.placeholder = "{\"refresh_token\":\"...\",\"push_filename\":\"users/.../files/...\",\"bg_token\":\"!...\"}";
+                sidJsonTextarea.spellcheck = false;
+                sidJsonTextarea.autocomplete = "off";
+                sidJsonTextarea.style.cssText = "width:100%;min-height:84px;resize:vertical;padding:8px 10px;border-radius:8px;border:1px solid var(--border_dark,rgba(128,128,128,.24));background:var(--fill_standard_secondary,rgba(128,128,128,.06));color:var(--text_primary,#222);font-family:Consolas,monospace;font-size:11.5px;line-height:1.45;box-sizing:border-box";
+                sidJsonTextarea.addEventListener("input", () => {
+                    synthIdJsonDraft = sidJsonTextarea.value;
+                });
+
+                const sidJsonWrap = document.createElement("div");
+                sidJsonWrap.style.cssText = "padding:6px 14px 4px";
+                sidJsonWrap.append(sidJsonTextarea);
+
+                const sidCredActions = document.createElement("div");
+                sidCredActions.style.cssText = "display:flex;align-items:center;gap:8px;flex-wrap:wrap;padding:6px 14px 10px";
+                sidCredActions.append(
+                    button("验证并加密保存", {
+                        variant: "primary",
+                        disabled: !sid.enabled || synthIdBusy,
+                        onClick: () => {
+                            void runSynthIdBusy(async () => {
+                                const raw = synthIdJsonDraft.trim();
+                                if (!raw) {
+                                    synthIdNotice = { text: "请先粘贴浏览器 F12 控制台输出的 JSON 配置", tone: "error" };
+                                    return;
+                                }
+                                const res = await siToolsApi.saveSynthIdCredentials({ rawJson: raw });
+                                if (disposed) {
+                                    return;
+                                }
+                                synthIdNotice = { text: res.message, tone: res.ok ? "info" : "error" };
+                                if (res.ok) {
+                                    synthIdJsonDraft = "";
+                                    if (res.status) {
+                                        synthIdStatus = res.status;
+                                    }
+                                    else {
+                                        await loadSynthIdStatus();
+                                    }
+                                }
+                            });
+                        },
+                    }),
+                    button("复制 F12 提取脚本", {
+                        variant: "secondary",
+                        disabled: !sid.enabled || synthIdBusy,
+                        onClick: () => {
+                            void navigator.clipboard.writeText(SYNTHID_BROWSER_EXTRACT_SNIPPET)
+                                .then(() => ui.toast("已复制 F12 提取脚本，请登录 synthid.com 后粘贴到控制台运行", "success"))
+                                .catch(() => ui.toast("复制脚本失败", "error"));
+                        },
+                    }),
+                    button("打开 synthid.com", {
+                        variant: "secondary",
+                        disabled: synthIdBusy,
+                        onClick: () => {
+                            void siToolsApi.openExternalUrl("https://synthid.com/");
+                        },
+                    }),
+                    button("刷新 Token", {
+                        variant: "secondary",
+                        disabled: !sid.enabled || synthIdBusy || !synthIdStatus.configured,
+                        onClick: () => {
+                            void runSynthIdBusy(async () => {
+                                const res = await siToolsApi.refreshSynthIdToken();
+                                if (disposed) {
+                                    return;
+                                }
+                                synthIdNotice = { text: res.message, tone: res.ok ? "info" : "error" };
+                                if (res.status) {
+                                    synthIdStatus = res.status;
+                                }
+                                else {
+                                    await loadSynthIdStatus();
+                                }
+                            });
+                        },
+                    }),
+                    button("检测本地文件", {
+                        variant: "secondary",
+                        disabled: !sid.enabled || synthIdBusy || (!synthIdStatus.configured && synthIdStatus.cacheCount === 0),
+                        onClick: () => {
+                            const runLocal = (filePath?: string, forceRefresh = false): void => {
+                                openSynthIdDialog({
+                                    loading: true,
+                                    loadingLabel: filePath
+                                        ? "正在强制重新检测本地文件…"
+                                        : "请选择本地媒体文件并等待 SynthID 检测…",
+                                });
+                                void siToolsApi.detectSynthIdLocalFile({ filePath, forceRefresh })
+                                    .then(res => {
+                                        if (res.cancelled) {
+                                            closeSynthIdDialog();
+                                            return;
+                                        }
+                                        if (res.ok && res.data) {
+                                            const targetPath = res.localFilePath || filePath;
+                                            openSynthIdDialog({
+                                                data: res.data,
+                                                onForceRefresh: targetPath
+                                                    ? () => runLocal(targetPath, true)
+                                                    : undefined,
+                                            });
+                                            void loadSynthIdStatus().then(() => {
+                                                if (!disposed) {
+                                                    renderContent();
+                                                }
+                                            });
+                                        }
+                                        else {
+                                            openSynthIdDialog({
+                                                error: res.error || "SynthID 检测失败",
+                                                notConfigured: res.notConfigured,
+                                            });
+                                        }
+                                    })
+                                    .catch(() => openSynthIdDialog({ error: "本地文件检测失败" }));
+                            };
+                            runLocal();
+                        },
+                    }),
+                    button(`清空缓存 (${synthIdStatus.cacheCount})`, {
+                        variant: "secondary",
+                        disabled: !sid.enabled || synthIdBusy || synthIdStatus.cacheCount === 0,
+                        onClick: () => {
+                            void runSynthIdBusy(async () => {
+                                const res = await siToolsApi.clearSynthIdCache();
+                                if (disposed) {
+                                    return;
+                                }
+                                synthIdNotice = { text: res.message, tone: res.ok ? "info" : "error" };
+                                if (res.status) {
+                                    synthIdStatus = res.status;
+                                }
+                                else {
+                                    await loadSynthIdStatus();
+                                }
+                            });
+                        },
+                    }),
+                    button("清除凭证", {
+                        variant: "secondary",
+                        disabled: !sid.enabled || synthIdBusy || !synthIdStatus.configured,
+                        onClick: () => {
+                            void runSynthIdBusy(async () => {
+                                const res = await siToolsApi.clearSynthIdCredentials();
+                                if (disposed) {
+                                    return;
+                                }
+                                synthIdJsonDraft = "";
+                                synthIdNotice = { text: res.message, tone: res.ok ? "info" : "error" };
+                                if (res.status) {
+                                    synthIdStatus = res.status;
+                                }
+                                else {
+                                    await loadSynthIdStatus();
+                                }
+                            });
+                        },
+                    }),
+                );
+
+                const sidProxyInput = input({
+                    value: synthIdProxyDraft,
+                    placeholder: "留空沿用通用代理",
+                    disabled: !sid.enabled || synthIdBusy,
+                    width: "240px",
+                    onChange: val => {
+                        synthIdProxyDraft = val;
+                    },
+                });
+                sidProxyInput.autocomplete = "off";
+                sidProxyInput.spellcheck = false;
+                sidProxyInput.addEventListener("input", () => {
+                    synthIdProxyDraft = sidProxyInput.value;
+                });
+
+                const sidProxyActions = document.createElement("div");
+                sidProxyActions.style.cssText = "display:flex;align-items:center;gap:8px;flex-wrap:wrap;padding:8px 14px";
+                sidProxyActions.append(
+                    button("保存代理", {
+                        variant: "primary",
+                        disabled: !sid.enabled || synthIdBusy,
+                        onClick: () => {
+                            void runSynthIdBusy(async () => {
+                                const res = await siToolsApi.setSynthIdProxy(synthIdProxyDraft);
+                                if (disposed) {
+                                    return;
+                                }
+                                synthIdNotice = { text: res.message, tone: res.ok ? "info" : "error" };
+                                if (res.ok) {
+                                    cfg = await siToolsApi.getConfig();
+                                    await loadSynthIdStatus();
+                                }
+                            });
+                        },
+                    }),
+                    button("清除代理", {
+                        variant: "secondary",
+                        disabled: !sid.enabled || synthIdBusy || !sid.proxyAddress,
+                        onClick: () => {
+                            void runSynthIdBusy(async () => {
+                                const res = await siToolsApi.setSynthIdProxy("");
+                                if (disposed) {
+                                    return;
+                                }
+                                synthIdNotice = { text: res.message, tone: res.ok ? "info" : "error" };
+                                if (res.ok) {
+                                    cfg = await siToolsApi.getConfig();
+                                    await loadSynthIdStatus();
+                                }
+                            });
+                        },
+                    }),
+                );
+
+                const sidExpiryText = synthIdStatus.tokenExpiresAt
+                    ? `Token 至 ${new Date(synthIdStatus.tokenExpiresAt).toLocaleTimeString()}`
+                    : "首次检测自动刷新";
+                const sidCredTip = synthIdStatus.configured
+                    ? `${synthIdStatus.pushFilenamePreview || "已加密保存"} · ${sidExpiryText} · 缓存 ${synthIdStatus.cacheCount} 条`
+                    : `复制 F12 脚本 → 在 synthid.com 运行并上传任意图 → 粘贴 JSON 保存（缓存 ${synthIdStatus.cacheCount} 条）`;
+
+                const synthIdBody: HTMLElement[] = [
+                    row({
+                        title: "启用 SynthID 水印检测",
+                        tip: "检测图片/音视频 AI 水印及空间热力图",
+                        tail: toggle({
+                            checked: sid.enabled,
+                            onChange: enabled => {
+                                void applyPatch({ synthId: { enabled } });
+                            },
+                        }),
+                    }),
+                    row({
+                        title: "右键媒体菜单检测",
+                        tip: "支持图片、视频、语音、文件与卡片封面",
+                        disabled: !sid.enabled,
+                        tail: toggle({
+                            checked: sid.contextMenuDetect,
+                            disabled: !sid.enabled,
+                            onChange: contextMenuDetect => {
+                                void applyPatch({ synthId: { contextMenuDetect } });
+                            },
+                        }),
+                    }),
+                    row({
+                        title: [
+                            "账号凭证",
+                            synthIdStatus.configured ? tag("已配置", "ok") : tag("未配置", "grey"),
+                            synthIdStatus.configured
+                                ? tag(synthIdStatus.tokenValid ? "Token 有效" : "自动续期", synthIdStatus.tokenValid ? "blue" : "grey")
+                                : null,
+                        ],
+                        tip: sidCredTip,
+                        wrapTip: true,
+                        disabled: !sid.enabled,
+                    }),
+                    sidJsonWrap,
+                    sidCredActions,
+                    row({
+                        title: "SynthID 专属代理",
+                        tip: "留空沿用通用代理或系统网络",
+                        disabled: !sid.enabled || synthIdBusy,
+                        tail: sidProxyInput,
+                    }),
+                    sidProxyActions,
+                ];
+                if (synthIdNotice) {
+                    synthIdBody.splice(
+                        2,
+                        0,
+                        alert({
+                            text: synthIdNotice.text,
+                            tone: synthIdNotice.tone === "error" ? "error" : undefined,
+                            block: true,
+                        }),
+                    );
+                }
+
+                const synthIdGroup = group("SynthID AI 水印检测", synthIdBody, {
+                    note: "凭证本地加密保存，建议仅用测试小号，检测结果仅供参考。",
                     extra: tag("本地加密", "ok"),
                 });
 
+                const fui = cfg.floatingUi;
+                const floatingUiGroup = group("浮窗与收折", [
+                    row({
+                        title: "收折停靠位置",
+                        tip: "收折后的胶囊也可直接按住拖动到任意位置",
+                        tail: select<FloatingDockEdge>({
+                            value: fui.dockEdge,
+                            options: [
+                                { value: "bottom-right", label: "右下角" },
+                                { value: "right", label: "窗口右侧" },
+                                { value: "left", label: "窗口左侧" },
+                            ],
+                            onChange: dockEdge => {
+                                void applyPatch({ floatingUi: { dockEdge } });
+                            },
+                        }),
+                    }),
+                    row({
+                        title: "弹窗默认位置",
+                        tip: "修改后会重置各弹窗的默认展开位置",
+                        tail: select<FloatingWindowPlacement>({
+                            value: fui.defaultPlacement,
+                            options: [
+                                { value: "center", label: "居中" },
+                                { value: "right", label: "贴右侧" },
+                                { value: "left", label: "贴左侧" },
+                                { value: "bottom-right", label: "右下角" },
+                            ],
+                            onChange: defaultPlacement => {
+                                void applyPatch({ floatingUi: { defaultPlacement } });
+                            },
+                        }),
+                    }),
+                ]);
+
                 nodes.push(
+                    floatingUiGroup,
                     qzoneRecomGroup,
                     linkCardsGroup,
+                    synthIdGroup,
                     specialTitleGroup,
                     marketEmojiGroup,
                     aiVoiceGroup,

@@ -5,9 +5,11 @@ import type {
     QzoneRecomFeedItem,
     QzoneRecomMediaItem,
 } from "../../shared";
+import type { DockableWindowHandle } from "./dockable-dialog";
 
 import { dom, ui } from "clover:renderer";
 import { rendererLog, siToolsApi } from "../bridge-client";
+import { createDockableWindow } from "./dockable-dialog";
 
 const STYLE_ID = "clovernt-sitools-qzone-recom-styles";
 
@@ -1234,6 +1236,7 @@ function releaseMediaNodes(root: ParentNode | null): void {
 export class QzoneRecomDialog {
     private styleHandle: CloverStyleHandle | null = null;
     private dialogEl: HTMLDialogElement | null = null;
+    private dockHandle: DockableWindowHandle | null = null;
     private shellEl: HTMLDivElement | null = null;
     private scrollEl: HTMLDivElement | null = null;
     private feedListEl: HTMLDivElement | null = null;
@@ -1303,8 +1306,9 @@ export class QzoneRecomDialog {
     open(): void {
         this.ensureStyle();
         const dlg = this.ensureDialog();
-        if (!dlg.open) {
-            dlg.showModal();
+        const wasOpen = dlg.open;
+        this.dockHandle?.open();
+        if (!wasOpen) {
             this.onOpenChange?.(true);
         }
         this.render();
@@ -1322,6 +1326,10 @@ export class QzoneRecomDialog {
     }
 
     toggle(): void {
+        if (this.dockHandle?.isMinimized()) {
+            this.dockHandle.restore();
+            return;
+        }
         if (this.isOpen()) {
             this.close();
         }
@@ -1339,6 +1347,8 @@ export class QzoneRecomDialog {
         this.feedIds.clear();
         this.detailFeed = null;
         this.detailComments = [];
+        this.dockHandle?.destroy();
+        this.dockHandle = null;
         if (this.dialogEl) {
             if (this.dialogEl.open) {
                 this.dialogEl.close();
@@ -1395,6 +1405,7 @@ export class QzoneRecomDialog {
             }
         });
         dlg.addEventListener("close", () => {
+            this.dockHandle?.notifyClosed();
             this.closeContextMenu();
             this.closeLightbox();
             this.clearShellDom();
@@ -1416,6 +1427,30 @@ export class QzoneRecomDialog {
         document.body.append(dlg);
         this.dialogEl = dlg;
         this.shellEl = shell;
+        this.dockHandle = createDockableWindow({
+            id: "qzone-recom",
+            title: "空友爱看",
+            iconSvg: ICON_BADGE_STAR,
+            element: dlg,
+            sideWidth: "540px",
+            cornerWidth: "460px",
+            onClose: () => this.close(),
+            onEscape: () => {
+                if (this.lightboxEl) {
+                    this.closeLightbox();
+                    return;
+                }
+                if (this.activeMenuEl) {
+                    this.closeContextMenu();
+                    return;
+                }
+                if (this.viewMode === "detail") {
+                    this.backToList();
+                    return;
+                }
+                this.close();
+            },
+        });
         return dlg;
     }
 
@@ -2497,6 +2532,11 @@ export class QzoneRecomDialog {
 
         actions.append(refreshBtn, closeBtn);
         topbar.append(left, actions);
+        this.dockHandle?.mountControls({
+            container: actions,
+            before: closeBtn,
+            dragHandle: topbar,
+        });
         this.shellEl.append(topbar);
         this.refreshBtnEl = refreshBtn;
 

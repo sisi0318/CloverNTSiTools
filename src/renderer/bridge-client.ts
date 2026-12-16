@@ -8,10 +8,17 @@ import type {
     DownloadLocalMarketEmojiResult,
     ExportVoiceAudioRequest,
     ExportVoiceAudioResult,
+    GenericLinkPreviewCardData,
     GetAiCharactersRequest,
     GetAiCharactersResult,
+    GetBlacklistRequest,
     GetFileDownloadUrlRequest,
     GetFileDownloadUrlResult,
+    GetGroupDataCenterGroupsResult,
+    GetGroupDataCenterStatsRequest,
+    GetGroupDataCenterStatsResult,
+    GetGroupMemberOptionsRequest,
+    GetGroupMemberOptionsResult,
     GetGroupOverviewRequest,
     GetGroupOverviewResult,
     GetGroupTodoRequest,
@@ -22,10 +29,9 @@ import type {
     GetQzoneFeedDetailResult,
     GetQzoneRecomFeedsRequest,
     GetQzoneRecomFeedsResult,
+    GetUniversalBlacklistResult,
     GitHubActionResult,
     GitHubLinkSettings,
-    GitHubLinkTarget,
-    GitHubPreviewResult,
     GroupAdminActionResult,
     GroupAdminMuteRequest,
     GroupClockInRequest,
@@ -37,9 +43,16 @@ import type {
     KeywordAlertEventPayload,
     LikeQzoneFeedRequest,
     LikeQzoneFeedResult,
+    LinkPreviewActionResult,
+    LinkPreviewFetchResult,
+    LinkPreviewProviderMeta,
+    LinkPreviewRequest,
     LocalMarketEmojiPack,
+    MutateUniversalBlacklistRequest,
+    MutateUniversalBlacklistResult,
     OwnedMarketEmojiListResult,
     PluginStatus,
+    PromoteGroupBlacklistRequest,
     RemoveLocalMarketEmojiRequest,
     RemoveLocalMarketEmojiResult,
     RemoveMarketEmojiRequest,
@@ -58,6 +71,12 @@ import type {
     SiToolsConfig,
     SpecialTitleMemberContext,
     SpecialTitleMemberRequest,
+    SynthIdActionResult,
+    SynthIdDetectLocalFileRequest,
+    SynthIdDetectMessageRequest,
+    SynthIdDetectResult,
+    SynthIdSaveCredentialsRequest,
+    SynthIdSettingsStatus,
     TranslateVoiceRequest,
     TranslateVoiceResult,
 } from "../shared";
@@ -312,6 +331,66 @@ export const siToolsApi = {
         );
     },
 
+    getGroupDataCenterGroups(): Promise<GetGroupDataCenterGroupsResult> {
+        return pluginBridge.call<GetGroupDataCenterGroupsResult>(
+            BRIDGE_RPC.GET_GROUP_DATA_CENTER_GROUPS,
+        );
+    },
+
+    getGroupDataCenterStats(
+        req?: GetGroupDataCenterStatsRequest,
+    ): Promise<GetGroupDataCenterStatsResult> {
+        return pluginBridge.call<GetGroupDataCenterStatsResult>(
+            BRIDGE_RPC.GET_GROUP_DATA_CENTER_STATS,
+            req ?? {},
+        );
+    },
+
+    getUniversalBlacklist(
+        req?: GetBlacklistRequest,
+    ): Promise<GetUniversalBlacklistResult> {
+        return pluginBridge.call<GetUniversalBlacklistResult>(
+            BRIDGE_RPC.GET_UNIVERSAL_BLACKLIST,
+            req ?? {},
+        );
+    },
+
+    addUniversalBlacklist(
+        req: MutateUniversalBlacklistRequest,
+    ): Promise<MutateUniversalBlacklistResult> {
+        return pluginBridge.call<MutateUniversalBlacklistResult>(
+            BRIDGE_RPC.ADD_UNIVERSAL_BLACKLIST,
+            req,
+        );
+    },
+
+    removeUniversalBlacklist(
+        req: MutateUniversalBlacklistRequest,
+    ): Promise<MutateUniversalBlacklistResult> {
+        return pluginBridge.call<MutateUniversalBlacklistResult>(
+            BRIDGE_RPC.REMOVE_UNIVERSAL_BLACKLIST,
+            req,
+        );
+    },
+
+    promoteGroupBlacklistToUniversal(
+        req: PromoteGroupBlacklistRequest,
+    ): Promise<MutateUniversalBlacklistResult> {
+        return pluginBridge.call<MutateUniversalBlacklistResult>(
+            BRIDGE_RPC.PROMOTE_GROUP_BLACKLIST_TO_UNIVERSAL,
+            req,
+        );
+    },
+
+    getGroupMemberOptions(
+        req: GetGroupMemberOptionsRequest,
+    ): Promise<GetGroupMemberOptionsResult> {
+        return pluginBridge.call<GetGroupMemberOptionsResult>(
+            BRIDGE_RPC.GET_GROUP_MEMBER_OPTIONS,
+            req,
+        );
+    },
+
     testKeywordAlert(): Promise<{ ok: boolean; error?: string }> {
         return pluginBridge.call<{ ok: boolean; error?: string }>(
             BRIDGE_RPC.TEST_KEYWORD_ALERT,
@@ -361,33 +440,31 @@ export const siToolsApi = {
         );
     },
 
+    listLinkPreviewProviders(): Promise<LinkPreviewProviderMeta[]> {
+        return pluginBridge.call<LinkPreviewProviderMeta[]>(
+            BRIDGE_RPC.LIST_LINK_PREVIEW_PROVIDERS,
+        );
+    },
+
+    previewLink(
+        req: LinkPreviewRequest,
+    ): Promise<LinkPreviewFetchResult<GenericLinkPreviewCardData>> {
+        return pluginBridge.call<LinkPreviewFetchResult<GenericLinkPreviewCardData>>(
+            BRIDGE_RPC.PREVIEW_LINK,
+            req,
+        );
+    },
+
+    setLinkPreviewProxy(address: string): Promise<LinkPreviewActionResult> {
+        return pluginBridge.call<LinkPreviewActionResult>(
+            BRIDGE_RPC.SET_LINK_PREVIEW_PROXY,
+            address,
+        );
+    },
+
     getGithubLinkSettings(): Promise<GitHubLinkSettings> {
         return pluginBridge.call<GitHubLinkSettings>(
             BRIDGE_RPC.GET_GITHUB_LINK_SETTINGS,
-        );
-    },
-
-    previewGithubLink(
-        target: GitHubLinkTarget,
-        url: string,
-        options?: { forceRefresh?: boolean },
-    ): Promise<GitHubPreviewResult> {
-        return pluginBridge.call<GitHubPreviewResult>(
-            BRIDGE_RPC.PREVIEW_GITHUB_LINK,
-            target,
-            url,
-            options ?? {},
-        );
-    },
-
-    refreshGithubLink(
-        target: GitHubLinkTarget,
-        url: string,
-    ): Promise<GitHubPreviewResult> {
-        return pluginBridge.call<GitHubPreviewResult>(
-            BRIDGE_RPC.REFRESH_GITHUB_LINK,
-            target,
-            url,
         );
     },
 
@@ -422,6 +499,64 @@ export const siToolsApi = {
         return pluginBridge.call<GitHubActionResult>(
             BRIDGE_RPC.SET_GITHUB_PROXY,
             address,
+        );
+    },
+
+    getSynthIdSettings(): Promise<SynthIdSettingsStatus> {
+        return pluginBridge.call<SynthIdSettingsStatus>(
+            BRIDGE_RPC.GET_SYNTHID_SETTINGS,
+        );
+    },
+
+    saveSynthIdCredentials(
+        req: SynthIdSaveCredentialsRequest,
+    ): Promise<SynthIdActionResult> {
+        return pluginBridge.call<SynthIdActionResult>(
+            BRIDGE_RPC.SAVE_SYNTHID_CREDENTIALS,
+            req,
+        );
+    },
+
+    clearSynthIdCredentials(): Promise<SynthIdActionResult> {
+        return pluginBridge.call<SynthIdActionResult>(
+            BRIDGE_RPC.CLEAR_SYNTHID_CREDENTIALS,
+        );
+    },
+
+    refreshSynthIdToken(): Promise<SynthIdActionResult> {
+        return pluginBridge.call<SynthIdActionResult>(
+            BRIDGE_RPC.REFRESH_SYNTHID_TOKEN,
+        );
+    },
+
+    setSynthIdProxy(address: string): Promise<SynthIdActionResult> {
+        return pluginBridge.call<SynthIdActionResult>(
+            BRIDGE_RPC.SET_SYNTHID_PROXY,
+            address,
+        );
+    },
+
+    clearSynthIdCache(): Promise<SynthIdActionResult> {
+        return pluginBridge.call<SynthIdActionResult>(
+            BRIDGE_RPC.CLEAR_SYNTHID_CACHE,
+        );
+    },
+
+    detectSynthIdMessage(
+        req: SynthIdDetectMessageRequest,
+    ): Promise<SynthIdDetectResult> {
+        return pluginBridge.call<SynthIdDetectResult>(
+            BRIDGE_RPC.DETECT_SYNTHID_MESSAGE,
+            req,
+        );
+    },
+
+    detectSynthIdLocalFile(
+        req?: SynthIdDetectLocalFileRequest,
+    ): Promise<SynthIdDetectResult> {
+        return pluginBridge.call<SynthIdDetectResult>(
+            BRIDGE_RPC.DETECT_SYNTHID_LOCAL_FILE,
+            req ?? {},
         );
     },
 

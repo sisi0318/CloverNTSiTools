@@ -12,3 +12,4 @@ CloverCore-Dev-Guide.md
 .idea/
 .DS_Store
 Thumbs.db
+*.har

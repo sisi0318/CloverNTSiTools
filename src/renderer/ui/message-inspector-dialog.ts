@@ -1,5 +1,6 @@
 import type { CloverStyleHandle } from "clover:renderer";
 import type { InspectMessageRequest, InspectMessageResult } from "../../shared";
+import type { DockableWindowHandle } from "./dockable-dialog";
 
 import { dom } from "clover:renderer";
 import { rendererLog, siToolsApi } from "../bridge-client";
@@ -8,11 +9,13 @@ import {
     COPY_CONTROL_CSS,
     createCopyControl,
 } from "./copy-control";
+import { createDockableWindow } from "./dockable-dialog";
 import { openMarketEmojiDetailDialog } from "./market-emoji-dialog";
 
 const STYLE_ID = "clovernt-sitools-message-inspector-dialog-styles";
 
 const CLOSE_ICON_SVG = `<svg viewBox="0 0 16 16" fill="none" xmlns="http://www.w3.org/2000/svg" aria-hidden="true"><path d="M3.75 3.75L12.25 12.25M12.25 3.75L3.75 12.25" stroke="currentColor" stroke-width="1.25" stroke-linecap="round"/></svg>`;
+const INSPECTOR_DOCK_ICON_SVG = `<svg viewBox="0 0 16 16" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5.5 4.5 2.5 8l3 3.5M10.5 4.5l3 3.5-3 3.5M9 3.2 7 12.8"/></svg>`;
 
 const IMAGE_PLACEHOLDER_SVG = `<svg viewBox="0 0 24 24" width="22" height="22" fill="none" xmlns="http://www.w3.org/2000/svg" aria-hidden="true"><rect x="3" y="4.5" width="18" height="15" rx="2.5" stroke="currentColor" stroke-width="1.5"/><circle cx="8.5" cy="9.5" r="1.5" fill="currentColor"/><path d="M4.5 17.5L9.5 12.5L13 15.8L15.8 13.2L19.5 17.5" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>`;
 
@@ -631,6 +634,7 @@ class MessageInspectorDialogHost {
     private styleHandle: CloverStyleHandle | null = null;
     private releaseCopyHandler: (() => void) | null = null;
     private dialogEl: HTMLDialogElement | null = null;
+    private dockHandle: DockableWindowHandle | null = null;
     private bodyEl: HTMLElement | null = null;
     private loadSeq = 0;
 
@@ -647,9 +651,7 @@ class MessageInspectorDialogHost {
         );
         this.renderResult(initial, undefined, isHydrating);
 
-        if (!dialog.open) {
-            dialog.showModal();
-        }
+        this.dockHandle?.open();
 
         if (!enrichReq) {
             return;
@@ -748,6 +750,8 @@ class MessageInspectorDialogHost {
     }
 
     dispose(): void {
+        this.dockHandle?.destroy();
+        this.dockHandle = null;
         this.dialogEl?.close();
         this.dialogEl?.remove();
         this.dialogEl = null;
@@ -826,6 +830,24 @@ class MessageInspectorDialogHost {
         document.body.append(dialog);
         this.dialogEl = dialog;
         this.bodyEl = body;
+        this.dockHandle = createDockableWindow({
+            id: "message-inspector",
+            title: "消息原始信息",
+            iconSvg: INSPECTOR_DOCK_ICON_SVG,
+            element: dialog,
+            sideWidth: "520px",
+            cornerWidth: "450px",
+            onClose: () => dialog.close(),
+        });
+        this.dockHandle.mountControls({
+            floatingIn: card,
+            dragHandle: head,
+            rightOffset: 42,
+            topOffset: 12,
+        });
+        dialog.addEventListener("close", () => {
+            this.dockHandle?.notifyClosed();
+        });
     }
 
     private renderResult(

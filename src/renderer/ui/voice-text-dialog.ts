@@ -1,4 +1,5 @@
 import type { CloverStyleHandle } from "clover:renderer";
+import type { DockableWindowHandle } from "./dockable-dialog";
 
 import { dom } from "clover:renderer";
 import {
@@ -6,9 +7,11 @@ import {
     COPY_CONTROL_CSS,
     createCopyControl,
 } from "./copy-control";
+import { createDockableWindow } from "./dockable-dialog";
 
 const STYLE_ID = "clovernt-sitools-voice-text-dialog-styles";
 const CLOSE_ICON_SVG = `<svg viewBox="0 0 16 16" fill="none" xmlns="http://www.w3.org/2000/svg" aria-hidden="true"><path d="M3.75 3.75L12.25 12.25M12.25 3.75L3.75 12.25" stroke="currentColor" stroke-width="1.25" stroke-linecap="round"/></svg>`;
+const VOICE_DOCK_ICON_SVG = `<svg viewBox="0 0 16 16" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="6" y="2.2" width="4" height="7" rx="2"/><path d="M3.5 7.6a4.5 4.5 0 0 0 9 0M8 12.1V14"/></svg>`;
 
 const DIALOG_CSS = `
 ${COPY_CONTROL_CSS}
@@ -132,6 +135,7 @@ body[q-theme="dark"] .sitools-voice__content {
 let styleHandle: CloverStyleHandle | null = null;
 let releaseCopy: (() => void) | null = null;
 let dialogEl: HTMLDialogElement | null = null;
+let dockHandle: DockableWindowHandle | null = null;
 let contentEl: HTMLDivElement | null = null;
 let footerEl: HTMLDivElement | null = null;
 
@@ -206,6 +210,25 @@ function ensureMounted(): void {
     dialogEl = dialog;
     contentEl = content;
     footerEl = footer;
+    dockHandle = createDockableWindow({
+        id: "voice-text",
+        title: "语音转文字",
+        iconSvg: VOICE_DOCK_ICON_SVG,
+        element: dialog,
+        sideWidth: "400px",
+        cornerWidth: "380px",
+        compact: true,
+        onClose: () => dialog.close(),
+    });
+    dockHandle.mountControls({
+        floatingIn: card,
+        dragHandle: head,
+        rightOffset: 42,
+        topOffset: 12,
+    });
+    dialog.addEventListener("close", () => {
+        dockHandle?.notifyClosed();
+    });
 }
 
 export function openVoiceTextDialog(state: {
@@ -214,7 +237,6 @@ export function openVoiceTextDialog(state: {
     error?: string;
 }): void {
     ensureMounted();
-    const dialog = dialogEl!;
     const content = contentEl!;
     const footer = footerEl!;
 
@@ -222,10 +244,16 @@ export function openVoiceTextDialog(state: {
     if (state.loading) {
         content.textContent = "正在识别语音文字…";
         footer.replaceChildren();
+        dockHandle?.setBadge("识别中…", "loading");
+        dockHandle?.open();
     }
     else if (state.error) {
         content.textContent = state.error;
         footer.replaceChildren();
+        dockHandle?.setBadge("识别失败", "error");
+        if (!dockHandle?.isMinimized()) {
+            dockHandle?.open();
+        }
     }
     else {
         content.textContent = state.text || "";
@@ -235,14 +263,16 @@ export function openVoiceTextDialog(state: {
                 visibleText: "复制文字",
             }),
         );
-    }
-
-    if (!dialog.open) {
-        dialog.showModal();
+        dockHandle?.setBadge("识别完成", "success");
+        if (!dockHandle?.isMinimized()) {
+            dockHandle?.open();
+        }
     }
 }
 
 export function disposeVoiceTextDialogHost(): void {
+    dockHandle?.destroy();
+    dockHandle = null;
     dialogEl?.close();
     dialogEl?.remove();
     dialogEl = null;

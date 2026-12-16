@@ -35,20 +35,36 @@ export const BRIDGE_RPC = {
     SEND_FORWARD_NODES: "sendForwardNodes",
     GET_GROUP_OVERVIEW: "getGroupOverview",
     GROUP_ADMIN_MUTE: "groupAdminMute",
+    GET_GROUP_DATA_CENTER_GROUPS: "getGroupDataCenterGroups",
+    GET_GROUP_DATA_CENTER_STATS: "getGroupDataCenterStats",
+    GET_UNIVERSAL_BLACKLIST: "getUniversalBlacklist",
+    ADD_UNIVERSAL_BLACKLIST: "addUniversalBlacklist",
+    REMOVE_UNIVERSAL_BLACKLIST: "removeUniversalBlacklist",
+    PROMOTE_GROUP_BLACKLIST_TO_UNIVERSAL: "promoteGroupBlacklistToUniversal",
+    GET_GROUP_MEMBER_OPTIONS: "getGroupMemberOptions",
     TEST_KEYWORD_ALERT: "testKeywordAlert",
     GET_QZONE_RECOM_FEEDS: "getQzoneRecomFeeds",
     GET_QZONE_FEED_DETAIL: "getQzoneFeedDetail",
     LIKE_QZONE_FEED: "likeQzoneFeed",
     COMMENT_QZONE_FEED: "commentQzoneFeed",
     OPEN_EXTERNAL_URL: "openExternalUrl",
+    PREVIEW_LINK: "previewLink",
+    LIST_LINK_PREVIEW_PROVIDERS: "listLinkPreviewProviders",
+    SET_LINK_PREVIEW_PROXY: "setLinkPreviewProxy",
     GET_GITHUB_LINK_SETTINGS: "getGithubLinkSettings",
-    PREVIEW_GITHUB_LINK: "previewGithubLink",
-    REFRESH_GITHUB_LINK: "refreshGithubLink",
     TEST_GITHUB_TOKEN: "testGithubToken",
     SAVE_GITHUB_TOKEN: "saveGithubToken",
     CLEAR_GITHUB_TOKEN: "clearGithubToken",
     SET_GITHUB_ENHANCED: "setGithubEnhanced",
     SET_GITHUB_PROXY: "setGithubProxy",
+    GET_SYNTHID_SETTINGS: "getSynthIdSettings",
+    SAVE_SYNTHID_CREDENTIALS: "saveSynthIdCredentials",
+    CLEAR_SYNTHID_CREDENTIALS: "clearSynthIdCredentials",
+    REFRESH_SYNTHID_TOKEN: "refreshSynthIdToken",
+    SET_SYNTHID_PROXY: "setSynthIdProxy",
+    CLEAR_SYNTHID_CACHE: "clearSynthIdCache",
+    DETECT_SYNTHID_MESSAGE: "detectSynthIdMessage",
+    DETECT_SYNTHID_LOCAL_FILE: "detectSynthIdLocalFile",
 } as const;
 
 export const BRIDGE_STREAM = {
@@ -578,6 +594,163 @@ export interface GroupAdminActionResult {
     error?: string;
 }
 
+export interface GroupDataCenterGroupItem {
+    groupCode: string;
+    groupName: string;
+    memberCount: number;
+}
+
+export interface GetGroupDataCenterGroupsResult {
+    ok: boolean;
+    groups: GroupDataCenterGroupItem[];
+    packetLocked?: boolean;
+    error?: string;
+}
+
+export type GroupDataCenterPeriodId = 1 | 2 | 3;
+
+export interface GroupDataCenterMetric {
+    value: number;
+    changeRate: string;
+    changeRateNum: number;
+}
+
+export interface GroupDataCenterDailyPoint {
+    date: number;
+    dateLabel: string;
+    value: number;
+}
+
+export interface GroupDataCenterMemberPeriod {
+    period: GroupDataCenterPeriodId;
+    label: string;
+    totalMember: GroupDataCenterMetric;
+    newMember: GroupDataCenterMetric;
+    leaveMember: GroupDataCenterMetric;
+    activityRate: GroupDataCenterMetric;
+}
+
+export interface GroupDataCenterMessagePeriod {
+    period: GroupDataCenterPeriodId;
+    label: string;
+    speakerCount: GroupDataCenterMetric;
+    messageCount: GroupDataCenterMetric;
+}
+
+export interface GroupDataCenterActivityLevel {
+    level: number;
+    label: string;
+    subLabel: string;
+    memberCount: number;
+    ratio: string;
+    ratioNum: number;
+}
+
+export interface GroupDataCenterRatioItem {
+    key: string;
+    label: string;
+    count: number;
+    ratio: string;
+    ratioNum: number;
+}
+
+export interface GroupDataCenterStats {
+    statDate: number;
+    statDateLabel: string;
+    groupCount: number;
+    memberPeriods: GroupDataCenterMemberPeriod[];
+    dailyTotalMember: GroupDataCenterDailyPoint[];
+    dailyNewMember: GroupDataCenterDailyPoint[];
+    dailyLeaveMember: GroupDataCenterDailyPoint[];
+    dailyActivityRate: GroupDataCenterDailyPoint[];
+    messagePeriods: GroupDataCenterMessagePeriod[];
+    dailySpeaker: GroupDataCenterDailyPoint[];
+    dailyMessage: GroupDataCenterDailyPoint[];
+    activityLevels: GroupDataCenterActivityLevel[];
+    genderRatios: GroupDataCenterRatioItem[];
+    loginLocations: GroupDataCenterRatioItem[];
+    joinSources: GroupDataCenterRatioItem[];
+}
+
+export interface GetGroupDataCenterStatsRequest {
+    groupCodes?: string[];
+}
+
+export interface GetGroupDataCenterStatsResult {
+    ok: boolean;
+    groupCodes: string[];
+    stats?: GroupDataCenterStats;
+    packetLocked?: boolean;
+    error?: string;
+}
+
+export type GroupBlacklistScope = "group" | "universal";
+
+export interface UniversalBlacklistEntry {
+    uin: string;
+    nickname: string;
+    addedAt: number;
+    operatorUin: string;
+    sourceType?: number;
+}
+
+export interface GetBlacklistRequest {
+    scope?: GroupBlacklistScope;
+    groupId?: string;
+}
+
+export interface GetUniversalBlacklistResult {
+    ok: boolean;
+    scope: GroupBlacklistScope;
+    groupId?: string;
+    entries: UniversalBlacklistEntry[];
+    noPermission?: boolean;
+    packetLocked?: boolean;
+    error?: string;
+}
+
+export interface MutateUniversalBlacklistRequest {
+    uins: string[];
+    scope?: GroupBlacklistScope;
+    groupId?: string;
+}
+
+export interface PromoteGroupBlacklistRequest {
+    groupId: string;
+    uins: string[];
+}
+
+export interface MutateUniversalBlacklistResult {
+    ok: boolean;
+    scope: GroupBlacklistScope;
+    groupId?: string;
+    uins: string[];
+    succeededUins: string[];
+    failedUins: { uin: string; error: string }[];
+    message?: string;
+    packetLocked?: boolean;
+    error?: string;
+}
+
+export interface GroupMemberOptionItem {
+    uin: string;
+    uid: string;
+    displayName: string;
+    role: string;
+}
+
+export interface GetGroupMemberOptionsRequest {
+    groupId: string;
+}
+
+export interface GetGroupMemberOptionsResult {
+    ok: boolean;
+    groupId: string;
+    groupName: string;
+    members: GroupMemberOptionItem[];
+    error?: string;
+}
+
 export interface KeywordAlertEventPayload {
     groupId: string;
     groupName: string;
@@ -716,78 +889,6 @@ export interface CommentQzoneFeedResult {
     commentId?: string;
     message?: string;
     error?: string;
-}
-
-export type GitHubPreviewKind =
-    | "repo"
-    | "issue"
-    | "pull"
-    | "release"
-    | "commit"
-    | "profile";
-
-export type GitHubLinkTarget =
-    | { kind: "repo"; owner: string; repo: string }
-    | { kind: "issue"; owner: string; repo: string; number: number }
-    | { kind: "pull"; owner: string; repo: string; number: number }
-    | { kind: "release"; owner: string; repo: string; tag?: string }
-    | { kind: "commit"; owner: string; repo: string; sha: string }
-    | { kind: "profile"; login: string };
-
-export interface GitHubLanguageShare {
-    name: string;
-    bytes: number;
-}
-
-export interface GitHubPreviewDetails {
-    author?: string;
-    date?: string;
-    tag?: string;
-    sha?: string;
-    issueReason?: string;
-    stars?: number;
-    forks?: number;
-    publicRepos?: number;
-    followers?: number;
-    comments?: number;
-    additions?: number;
-    deletions?: number;
-    changedFiles?: number;
-    labels?: string[];
-    languages?: GitHubLanguageShare[];
-    isOrg?: boolean;
-    latest?: boolean;
-}
-
-export interface GitHubPreviewData {
-    kind: GitHubPreviewKind;
-    title: string;
-    subtitle: string;
-    description: string;
-    url: string;
-    status: string;
-    avatarUrl: string;
-    stats: string;
-    details?: GitHubPreviewDetails;
-}
-
-export type GitHubPreviewResult =
-    | { status: "ok"; data: GitHubPreviewData }
-    | { status: "not-found" }
-    | { status: "rate-limited"; resetAt?: number }
-    | { status: "skipped" }
-    | { status: "error" };
-
-export interface GitHubLinkSettings {
-    hasToken: boolean;
-    enhanced: boolean;
-    proxyAddress: string;
-    rateLimitedUntil: number | null;
-}
-
-export interface GitHubActionResult {
-    ok: boolean;
-    message: string;
 }
 
 const textEncoder = new TextEncoder();

@@ -11,6 +11,7 @@ import {
 import { ConfigStore } from "./config-store";
 import { AiVoiceFeature } from "./features/ai-voice";
 import { ForwardBuilderFeature } from "./features/forward-builder";
+import { GroupExtFeature } from "./features/group-ext";
 import { GroupToolsFeature } from "./features/group-tools";
 import { KeywordAlertFeature } from "./features/keyword-alert";
 import { LinkCardsFeature } from "./features/link-cards";
@@ -20,6 +21,7 @@ import { MessageInspectorFeature } from "./features/message-inspector";
 import { ProfileLikeFeature } from "./features/profile-like";
 import { QzoneRecomFeature } from "./features/qzone-recom";
 import { SpecialTitleFeature } from "./features/special-title";
+import { SynthIdFeature } from "./features/synthid";
 
 export function initMain(ctx: CloverContext): void {
     const log = ctx.logger;
@@ -59,24 +61,28 @@ export function initMain(ctx: CloverContext): void {
     const aiVoiceFeature = new AiVoiceFeature();
     const profileLikeFeature = new ProfileLikeFeature();
     const groupToolsFeature = new GroupToolsFeature();
+    const groupExtFeature = new GroupExtFeature();
     const messageInspectorFeature = new MessageInspectorFeature();
     const mediaToolsFeature = new MediaToolsFeature();
     const forwardBuilderFeature = new ForwardBuilderFeature();
     const keywordAlertFeature = new KeywordAlertFeature();
     const qzoneRecomFeature = new QzoneRecomFeature();
     const linkCardsFeature = new LinkCardsFeature();
+    const synthIdFeature = new SynthIdFeature();
     const features: MainFeature[] = [
         specialTitleFeature,
         marketEmojiFeature,
         aiVoiceFeature,
         profileLikeFeature,
         groupToolsFeature,
+        groupExtFeature,
         messageInspectorFeature,
         mediaToolsFeature,
         forwardBuilderFeature,
         keywordAlertFeature,
         qzoneRecomFeature,
         linkCardsFeature,
+        synthIdFeature,
     ];
 
     const env: MainFeatureEnv = {

@@ -32,6 +32,9 @@ export interface GroupToolsConfig {
     headerClockInButton: boolean;
     floatingTodoBanner: boolean;
     contextMenuSetTodo: boolean;
+    dataCenter: boolean;
+    universalBlacklist: boolean;
+    contextMenuBlacklist: boolean;
 }
 
 export interface MessageInspectorConfig {
@@ -69,6 +72,27 @@ export interface QzoneRecomConfig {
 export interface LinkCardsConfig {
     enabled: boolean;
     hideNativePreview: boolean;
+    /** 跨平台共享代理地址（如 127.0.0.1:7890 / socks5://127.0.0.1:1080），留空则沿用系统网络 */
+    proxyAddress: string;
+    /** 按平台 ID 独立开关（未列出的平台按默认启用状态处理） */
+    providers: Record<string, boolean>;
+}
+
+export interface SynthIdConfig {
+    enabled: boolean;
+    contextMenuDetect: boolean;
+    /** SynthID 专属代理覆盖（留空则自动沿用链接预览通用代理或系统网络） */
+    proxyAddress: string;
+}
+
+export type FloatingDockEdge = "bottom-right" | "right" | "left";
+export type FloatingWindowPlacement = "center" | "right" | "left" | "bottom-right";
+
+export interface FloatingUiConfig {
+    /** 弹窗收折后的默认停靠位置（胶囊也可随时自由拖动） */
+    dockEdge: FloatingDockEdge;
+    /** 弹窗默认展开位置 */
+    defaultPlacement: FloatingWindowPlacement;
 }
 
 export interface SiToolsConfig {
@@ -83,6 +107,8 @@ export interface SiToolsConfig {
     keywordAlert: KeywordAlertConfig;
     qzoneRecom: QzoneRecomConfig;
     linkCards: LinkCardsConfig;
+    synthId: SynthIdConfig;
+    floatingUi: FloatingUiConfig;
 }
 
 export type DeepPartial<T> = {
@@ -122,6 +148,9 @@ export const DEFAULT_CONFIG: SiToolsConfig = {
         headerClockInButton: true,
         floatingTodoBanner: true,
         contextMenuSetTodo: true,
+        dataCenter: true,
+        universalBlacklist: true,
+        contextMenuBlacklist: true,
     },
     messageInspector: {
         enabled: true,
@@ -153,6 +182,19 @@ export const DEFAULT_CONFIG: SiToolsConfig = {
     linkCards: {
         enabled: true,
         hideNativePreview: true,
+        proxyAddress: "",
+        providers: {
+            github: true,
+        },
+    },
+    synthId: {
+        enabled: true,
+        contextMenuDetect: true,
+        proxyAddress: "",
+    },
+    floatingUi: {
+        dockEdge: "bottom-right",
+        defaultPlacement: "center",
     },
 };
 
@@ -234,6 +276,38 @@ function asClampedInt(
     return Math.max(min, Math.min(max, Math.trunc(n)));
 }
 
+function asBooleanRecord(
+    value: unknown,
+    fallback: Record<string, boolean>,
+): Record<string, boolean> {
+    const out: Record<string, boolean> = { ...fallback };
+    if (!isRecord(value)) {
+        return out;
+    }
+    for (const [k, v] of Object.entries(value)) {
+        const key = k.trim();
+        if (key && typeof v === "boolean") {
+            out[key] = v;
+        }
+    }
+    return out;
+}
+
+function asDockEdge(value: unknown, fallback: FloatingDockEdge): FloatingDockEdge {
+    return value === "bottom-right" || value === "right" || value === "left"
+        ? value
+        : fallback;
+}
+
+function asWindowPlacement(
+    value: unknown,
+    fallback: FloatingWindowPlacement,
+): FloatingWindowPlacement {
+    return value === "center" || value === "right" || value === "left" || value === "bottom-right"
+        ? value
+        : fallback;
+}
+
 export function normalizeConfig(
     input: unknown,
     base: SiToolsConfig = DEFAULT_CONFIG,
@@ -250,6 +324,8 @@ export function normalizeConfig(
     const ka = isRecord(root.keywordAlert) ? root.keywordAlert : {};
     const qr = isRecord(root.qzoneRecom) ? root.qzoneRecom : {};
     const lc = isRecord(root.linkCards) ? root.linkCards : {};
+    const sid = isRecord(root.synthId) ? root.synthId : {};
+    const fui = isRecord(root.floatingUi) ? root.floatingUi : {};
 
     return {
         specialTitle: {
@@ -314,6 +390,15 @@ export function normalizeConfig(
                 gt.contextMenuSetTodo,
                 base.groupTools.contextMenuSetTodo,
             ),
+            dataCenter: asBool(gt.dataCenter, base.groupTools.dataCenter),
+            universalBlacklist: asBool(
+                gt.universalBlacklist,
+                base.groupTools.universalBlacklist,
+            ),
+            contextMenuBlacklist: asBool(
+                gt.contextMenuBlacklist,
+                base.groupTools.contextMenuBlacklist,
+            ),
         },
         messageInspector: {
             enabled: asBool(mi.enabled, base.messageInspector.enabled),
@@ -368,6 +453,27 @@ export function normalizeConfig(
             hideNativePreview: asBool(
                 lc.hideNativePreview,
                 base.linkCards.hideNativePreview,
+            ),
+            proxyAddress: typeof lc.proxyAddress === "string"
+                ? lc.proxyAddress.trim()
+                : base.linkCards.proxyAddress,
+            providers: asBooleanRecord(lc.providers, base.linkCards.providers),
+        },
+        synthId: {
+            enabled: asBool(sid.enabled, base.synthId.enabled),
+            contextMenuDetect: asBool(
+                sid.contextMenuDetect,
+                base.synthId.contextMenuDetect,
+            ),
+            proxyAddress: typeof sid.proxyAddress === "string"
+                ? sid.proxyAddress.trim()
+                : base.synthId.proxyAddress,
+        },
+        floatingUi: {
+            dockEdge: asDockEdge(fui.dockEdge, base.floatingUi.dockEdge),
+            defaultPlacement: asWindowPlacement(
+                fui.defaultPlacement,
+                base.floatingUi.defaultPlacement,
             ),
         },
     };

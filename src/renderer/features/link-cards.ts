@@ -1,23 +1,28 @@
 import type { CloverStyleHandle } from "clover:renderer";
-import type { GitHubLinkSettings, SiToolsConfig } from "../../shared";
-import type { LinkPreviewCardDescriptor, LinkPreviewCarousel } from "../ui/github-link-cards";
+import type { LinkCardsConfig, SiToolsConfig } from "../../shared";
+import type { CollectedLinkCard, LinkPreviewCarousel } from "../link-preview";
 import type { RendererFeature } from "./types";
 
 import { chat, dom, page } from "clover:renderer";
-import { siToolsApi } from "../bridge-client";
 import {
     appendCardsToMessage,
-    collectLinkPreviewCards,
+    collectExtractedLinks,
+    createLinkPreviewCard,
     createLinkPreviewCarousel,
-    defaultLinkPreviewProviders,
+    extractExplicitUrls,
+    getActiveLinkPreviewProviders,
     LINK_CARD_HEIGHT,
     LINK_PREVIEW_CARD_STYLES,
-    parseGitHubUrl,
-} from "../ui/github-link-cards";
+    LINK_PREVIEW_PROVIDERS,
+    suppressNativeLinkPreviews,
+} from "../link-preview";
 
 const STYLE_ID = "clovernt-sitools-link-cards-styles";
 const MAX_FORWARD_SCAN_DEPTH = 6;
+const MAX_CARDS_PER_MESSAGE = 6;
 const NESTED_SEGMENT_KEYS = ["segments", "elements", "children"] as const;
+const EXCLUDED_TEXT_ANCESTOR_SELECTOR
+    = ".link-info, [data-sitools-link-cards], [data-clover-link-cards], .reply-element, .reply-message";
 
 interface ActiveMessageEntry {
     refresh: () => void;
@@ -86,9 +91,6 @@ function isForwardMessageContainer(el: HTMLElement, message: Record<string, unkn
     return isForwardMessage(message) || el.querySelector(".forward-msg") !== null;
 }
 
-const EXCLUDED_TEXT_ANCESTOR_SELECTOR
-    = ".link-info, [data-sitools-link-cards], [data-clover-link-cards], .reply-element, .reply-message";
-
 function extractTextFromRecord(message: Record<string, unknown>): string {
     if (typeof message.rawText === "string" && message.rawText.trim()) {
         return message.rawText;
@@ -148,118 +150,273 @@ function extractCleanDomText(contentEl: HTMLElement): string {
     return parts.join("");
 }
 
-function getMessageText(message: Record<string, unknown>, contentEl: HTMLElement): string {
+const ARK_PRIMARY_URL_KEYS = new Set([
+    "qqdocurl",
+    "jumpurl",
+    "jump_url",
+    "pcjumpurl",
+    "pc_jump_url",
+    "targeturl",
+    "target_url",
+    "shareurl",
+    "share_url",
+    "docurl",
+    "weburl",
+    "web_url",
+]);
+
+const ARK_SECONDARY_URL_KEYS = new Set([
+    "link",
+    "url",
+    "href",
+]);
+
+const ARK_IGNORED_MEDIA_KEYS = new Set([
+    "preview",
+    "icon",
+    "pic",
+    "cover",
+    "coverurl",
+    "cover_url",
+    "avatar",
+    "img",
+    "imgurl",
+    "img_url",
+    "image",
+    "imageurl",
+    "image_url",
+    "thumb",
+    "thumbnail",
+    "logo",
+    "banner",
+    "bg",
+    "photo",
+    "poster",
+]);
+
+function normalizeArkLinkUrl(raw: unknown): string {
+    if (typeof raw !== "string") {
+        return "";
+    }
+    const s = raw.trim();
+    if (!s || /\s/.test(s)) {
+        return "";
+    }
+    if (/^https?:\/\//i.test(s)) {
+        return s;
+    }
+    if (s.startsWith("//") && s.length > 4) {
+        return `https:${s}`;
+    }
+    if (/^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]*[a-z0-9])?)+(?::\d+)?\//i.test(s)) {
+        return `https://${s}`;
+    }
+    return "";
+}
+
+function collectArkUrlsFromJson(
+    node: unknown,
+    primary: string[],
+    secondary: string[],
+    depth = 0,
+): void {
+    if (depth > 4 || !isRecord(node)) {
+        return;
+    }
+    for (const [key, value] of Object.entries(node)) {
+        const lowerKey = key.toLowerCase();
+        if (ARK_IGNORED_MEDIA_KEYS.has(lowerKey)) {
+            continue;
+        }
+        if (typeof value === "string") {
+            if (ARK_PRIMARY_URL_KEYS.has(lowerKey)) {
+                const url = normalizeArkLinkUrl(value);
+                if (url) {
+                    primary.push(url);
+                }
+            }
+            else if (ARK_SECONDARY_URL_KEYS.has(lowerKey)) {
+                const url = normalizeArkLinkUrl(value);
+                if (url) {
+                    secondary.push(url);
+                }
+            }
+        }
+        else if (isRecord(value)) {
+            collectArkUrlsFromJson(value, primary, secondary, depth + 1);
+        }
+    }
+}
+
+function extractArkUrlsFromBytesData(bytesData: string): string[] {
+    let parsed: unknown;
+    try {
+        parsed = JSON.parse(bytesData);
+    }
+    catch {
+        return [];
+    }
+    if (!isRecord(parsed) || parsed.app === "com.tencent.multimsg") {
+        return [];
+    }
+    const primary: string[] = [];
+    const secondary: string[] = [];
+    if (isRecord(parsed.meta)) {
+        collectArkUrlsFromJson(parsed.meta, primary, secondary, 0);
+    }
+    collectArkUrlsFromJson(parsed, primary, secondary, 3);
+
+    const out: string[] = [];
+    const seen = new Set<string>();
+    for (const url of [...primary, ...secondary]) {
+        if (!seen.has(url)) {
+            seen.add(url);
+            out.push(url);
+        }
+    }
+    return out;
+}
+
+function extractArkDataFromRecord(message: Record<string, unknown>): {
+    hasArk: boolean;
+    urls: string[];
+} {
+    let hasArk = false;
+    const urls: string[] = [];
+    const seen = new Set<string>();
+    const addUrl = (candidate: string): void => {
+        const normalized = normalizeArkLinkUrl(candidate);
+        if (normalized && !seen.has(normalized)) {
+            seen.add(normalized);
+            urls.push(normalized);
+        }
+    };
+
+    const elements = Array.isArray(message.elements) ? message.elements : [];
+    for (const rawEl of elements) {
+        if (!isRecord(rawEl)) {
+            continue;
+        }
+        const arkEl = isRecord(rawEl.arkElement) ? rawEl.arkElement : null;
+        if (!arkEl) {
+            continue;
+        }
+        hasArk = true;
+        if (typeof arkEl.bytesData === "string" && arkEl.bytesData.trim()) {
+            for (const url of extractArkUrlsFromBytesData(arkEl.bytesData)) {
+                addUrl(url);
+            }
+        }
+        if (isRecord(arkEl.linkInfo) && typeof arkEl.linkInfo.url === "string") {
+            addUrl(arkEl.linkInfo.url);
+        }
+    }
+
+    const segments = Array.isArray(message.segments) ? message.segments : [];
+    for (const seg of segments) {
+        if (!isRecord(seg)) {
+            continue;
+        }
+        const t = typeof seg.type === "string" ? seg.type.toLowerCase() : "";
+        if (t !== "ark" && t !== "json") {
+            continue;
+        }
+        hasArk = true;
+        const extra = isRecord(seg.extra) ? seg.extra : null;
+        const rawJson = typeof seg.text === "string"
+            ? seg.text
+            : typeof extra?.bytesData === "string"
+                ? extra.bytesData
+                : typeof extra?.data === "string"
+                    ? extra.data
+                    : "";
+        if (rawJson.trim()) {
+            for (const url of extractArkUrlsFromBytesData(rawJson)) {
+                addUrl(url);
+            }
+        }
+        if (typeof seg.url === "string") {
+            addUrl(seg.url);
+        }
+    }
+
+    return { hasArk, urls };
+}
+
+function getMessageText(
+    message: Record<string, unknown>,
+    contentEl: HTMLElement,
+    hasArk: boolean,
+): string {
     const fromRecord = extractTextFromRecord(message);
     if (fromRecord) {
         return fromRecord;
     }
+    // Ark 小程序/分享卡片本身不含正文，避免把卡片 DOM 文案当作普通文本误触发增强规则
+    if (hasArk) {
+        return "";
+    }
     return extractCleanDomText(contentEl);
 }
 
-const EXPLICIT_URL_RE = /https?:\/\/[^\s<>{}\[\]"']+/gi;
-const TRAILING_URL_PUNCT_RE = /[.,!?;:，。！？；：]+$/;
-
-function cleanUrlCandidate(raw: string): string {
-    let result = raw.replace(TRAILING_URL_PUNCT_RE, "");
-    while (
-        result.endsWith(")")
-        && (result.match(/\(/g)?.length ?? 0) < (result.match(/\)/g)?.length ?? 0)
-    ) {
-        result = result.slice(0, -1);
-    }
-    return result;
+function serializeProviderFlags(providers: Record<string, boolean>): string {
+    return Object.entries(providers)
+        .sort(([a], [b]) => a.localeCompare(b))
+        .map(([k, v]) => `${k}:${v ? 1 : 0}`)
+        .join(",");
 }
 
-function suppressNativeGitHubPreviews(
-    contentEl: HTMLElement,
-    body: string,
-    anchors: string[],
-    enhanced: boolean,
-): () => void {
-    const marked: HTMLElement[] = [];
-    const mark = (el: HTMLElement): void => {
-        if (el.dataset.sitoolsHideNativePreview === "1") {
-            return;
-        }
-        el.dataset.sitoolsHideNativePreview = "1";
-        marked.push(el);
-    };
-
-    const allUrls: string[] = [];
-    for (const href of anchors) {
-        if (/^https?:\/\//i.test(href)) {
-            allUrls.push(cleanUrlCandidate(href));
-        }
-    }
-    for (const match of body.matchAll(EXPLICIT_URL_RE)) {
-        allUrls.push(cleanUrlCandidate(match[0]));
-    }
-
-    const hasNonGitHubUrl = allUrls.some(url => parseGitHubUrl(url, enhanced) === null);
-    if (!hasNonGitHubUrl) {
-        // 消息里所有显式链接都由 GitHub 卡片接管，直接屏蔽整条消息内的 QQ 原生 .link-info（含异步加载态）
-        mark(contentEl);
-    }
-    else {
-        // 混合消息（同时包含 GitHub 与其他站点链接）：仅隐藏 GitHub 对应的 .text-element 内原生预览
-        for (const textEl of contentEl.querySelectorAll<HTMLElement>(".text-element")) {
-            const links = [
-                ...textEl.querySelectorAll<HTMLAnchorElement>("a[href]").values(),
-            ].map(a => a.href);
-            for (const linkEl of textEl.querySelectorAll<HTMLElement>(".text-link")) {
-                const txt = (linkEl.textContent ?? "").trim();
-                if (txt) {
-                    links.push(cleanUrlCandidate(txt));
-                }
-            }
-            if (links.length === 0) {
-                continue;
-            }
-            const hasGh = links.some(u => parseGitHubUrl(u, enhanced) !== null);
-            const hasOther = links.some(
-                u => /^https?:\/\//i.test(u) && parseGitHubUrl(u, enhanced) === null,
-            );
-            if (hasGh && !hasOther) {
-                mark(textEl);
-            }
-        }
-    }
-
-    return () => {
-        for (const el of marked) {
-            delete el.dataset.sitoolsHideNativePreview;
-        }
-    };
-}
-
+/**
+ * 平台无关的链接预览渲染编排器：
+ * - 从 `LINK_PREVIEW_PROVIDERS` 注册表按配置筛选启用平台
+ * - 统一完成消息文本抽取、卡片挂载、轮播切换与 QQ 原生 `.link-info` 预览屏蔽
+ */
 export class LinkCardsRendererFeature implements RendererFeature {
     readonly id = "link-cards";
 
     private enabled = false;
-    private hideNativePreview = true;
+    private linkCardsConfig: LinkCardsConfig = {
+        enabled: false,
+        hideNativePreview: true,
+        proxyAddress: "",
+        providers: {},
+    };
     private disposed = false;
     private styleHandle: CloverStyleHandle | null = null;
     private stopMessages: (() => void) | null = null;
-    private stopSettingsSub: (() => void) | null = null;
-    private settingsCache: GitHubLinkSettings | null = null;
-    private settingsCacheTime = 0;
+    private stopProviderSubs: Array<() => void> = [];
     private readonly activeMessages = new Map<HTMLElement, ActiveMessageEntry>();
 
     init(config: SiToolsConfig): void {
         this.disposed = false;
-        this.hideNativePreview = config.linkCards.hideNativePreview;
+        this.linkCardsConfig = {
+            enabled: config.linkCards.enabled,
+            hideNativePreview: config.linkCards.hideNativePreview,
+            proxyAddress: config.linkCards.proxyAddress,
+            providers: { ...config.linkCards.providers },
+        };
         this.syncEnabled(config.linkCards.enabled);
     }
 
     onConfigChange(next: SiToolsConfig): void {
-        const hideChanged = this.hideNativePreview !== next.linkCards.hideNativePreview;
-        this.hideNativePreview = next.linkCards.hideNativePreview;
+        const prev = this.linkCardsConfig;
+        const hideChanged = prev.hideNativePreview !== next.linkCards.hideNativePreview;
+        const proxyChanged = prev.proxyAddress !== next.linkCards.proxyAddress;
+        const providersChanged
+            = serializeProviderFlags(prev.providers)
+                !== serializeProviderFlags(next.linkCards.providers);
+
+        this.linkCardsConfig = {
+            enabled: next.linkCards.enabled,
+            hideNativePreview: next.linkCards.hideNativePreview,
+            proxyAddress: next.linkCards.proxyAddress,
+            providers: { ...next.linkCards.providers },
+        };
+
         const wasEnabled = this.enabled;
         this.syncEnabled(next.linkCards.enabled);
-        if (wasEnabled && this.enabled && hideChanged) {
-            for (const active of this.activeMessages.values()) {
-                active.refresh();
-            }
+        if (wasEnabled && this.enabled && (hideChanged || proxyChanged || providersChanged)) {
+            this.refreshAllActiveMessages();
         }
     }
 
@@ -284,13 +441,10 @@ export class LinkCardsRendererFeature implements RendererFeature {
         }
     }
 
-    private async getSettings(): Promise<GitHubLinkSettings> {
-        if (this.settingsCache && Date.now() - this.settingsCacheTime < 2_000) {
-            return this.settingsCache;
+    private refreshAllActiveMessages(): void {
+        for (const active of this.activeMessages.values()) {
+            active.refresh();
         }
-        this.settingsCache = await siToolsApi.getGithubLinkSettings();
-        this.settingsCacheTime = Date.now();
-        return this.settingsCache;
     }
 
     private start(): void {
@@ -301,32 +455,37 @@ export class LinkCardsRendererFeature implements RendererFeature {
             });
         }
 
-        if (!this.stopSettingsSub) {
-            void siToolsApi.subscribeGithubLinkSettings(latest => {
-                if (this.disposed || !this.enabled) {
-                    return;
+        if (this.stopProviderSubs.length === 0) {
+            for (const provider of LINK_PREVIEW_PROVIDERS) {
+                if (!provider.subscribeChanges) {
+                    continue;
                 }
-                this.settingsCache = latest;
-                this.settingsCacheTime = Date.now();
-                for (const active of this.activeMessages.values()) {
-                    active.refresh();
-                }
-            }).then(stop => {
-                if (this.disposed || !this.enabled) {
-                    stop();
-                }
-                else {
-                    this.stopSettingsSub = stop;
-                }
-            }).catch(() => undefined);
+                void provider.subscribeChanges(() => {
+                    if (!this.disposed && this.enabled) {
+                        this.refreshAllActiveMessages();
+                    }
+                }).then(stop => {
+                    if (this.disposed || !this.enabled) {
+                        stop();
+                    }
+                    else {
+                        this.stopProviderSubs.push(stop);
+                    }
+                }).catch(() => undefined);
+            }
         }
 
         if (!this.stopMessages) {
             this.stopMessages = chat.onMessage(context => {
-                if (!this.enabled || this.disposed || !context.contentEl || !context.message) {
+                if (!this.enabled || this.disposed || !context.message) {
                     return;
                 }
-                const { contentEl, message, el } = context;
+                const { message, el } = context;
+                const contentEl = context.contentEl
+                    ?? el.querySelector<HTMLElement>(".message-content__wrapper");
+                if (!contentEl) {
+                    return;
+                }
                 const windowKind = page.info().kind;
                 if (
                     (windowKind === "main" || windowKind === "chat")
@@ -352,11 +511,21 @@ export class LinkCardsRendererFeature implements RendererFeature {
                     carousel?.dispose();
                     carousel = null;
 
+                    const activeProviders = getActiveLinkPreviewProviders(this.linkCardsConfig);
+                    if (activeProviders.length === 0) {
+                        return;
+                    }
+
                     const generation = ++renderGeneration;
-                    const body = getMessageText(message, contentEl);
+                    const arkData = extractArkDataFromRecord(message);
+                    const body = getMessageText(message, contentEl, arkData.hasArk);
                     const anchors = [...contentEl.querySelectorAll<HTMLAnchorElement>("a[href]")]
                         .filter(anchor => !anchor.closest(EXCLUDED_TEXT_ANCESTOR_SELECTOR))
                         .map(anchor => anchor.href);
+                    const allHrefs = arkData.urls.length > 0 ? [...anchors, ...arkData.urls] : anchors;
+                    const explicitUrls = extractExplicitUrls(body, allHrefs);
+                    const baseScanCtx = { text: body, hrefs: allHrefs, explicitUrls };
+
                     const container = document.createElement("div");
                     container.dataset.sitoolsLinkCards = "true";
 
@@ -367,25 +536,20 @@ export class LinkCardsRendererFeature implements RendererFeature {
                         && contentEl.isConnected;
                     const isLive = (): boolean => isCurrent() && container.isConnected;
 
-                    const standardCards = collectLinkPreviewCards(defaultLinkPreviewProviders, {
-                        text: body,
-                        hrefs: anchors,
-                        enhanced: false,
-                    });
-                    const enhancedCards = collectLinkPreviewCards(defaultLinkPreviewProviders, {
-                        text: body,
-                        hrefs: anchors,
-                        enhanced: true,
-                    });
+                    const mountedKeys = new Set<string>();
+                    const emptyOptions = new Map<string, Record<string, unknown>>();
 
-                    const mountContainer = (enhancedActive: boolean): void => {
-                        if (this.hideNativePreview) {
+                    const mountContainer = (
+                        optionsMap: ReadonlyMap<string, Record<string, unknown>>,
+                    ): void => {
+                        if (this.linkCardsConfig.hideNativePreview && (body.length > 0 || anchors.length > 0)) {
                             restoreNativePreview?.();
-                            restoreNativePreview = suppressNativeGitHubPreviews(
+                            restoreNativePreview = suppressNativeLinkPreviews(
                                 contentEl,
                                 body,
                                 anchors,
-                                enhancedActive,
+                                activeProviders,
+                                optionsMap,
                             );
                         }
                         if (removeCards) {
@@ -399,38 +563,67 @@ export class LinkCardsRendererFeature implements RendererFeature {
                         });
                     };
 
-                    const appendCards = (cards: LinkPreviewCardDescriptor[], enhancedActive: boolean): void => {
-                        if (cards.length === 0) {
+                    const appendCards = (
+                        cards: CollectedLinkCard[],
+                        optionsMap: ReadonlyMap<string, Record<string, unknown>>,
+                    ): void => {
+                        const fresh = cards.filter(card => {
+                            if (mountedKeys.size >= MAX_CARDS_PER_MESSAGE || mountedKeys.has(card.compositeKey)) {
+                                return false;
+                            }
+                            mountedKeys.add(card.compositeKey);
+                            return true;
+                        });
+                        if (fresh.length === 0) {
                             return;
                         }
-                        mountContainer(enhancedActive);
+                        mountContainer(optionsMap);
                         carousel ??= createLinkPreviewCarousel(container);
-                        for (const card of cards) {
-                            carousel.add(card.render(isLive));
+                        for (const card of fresh) {
+                            carousel.add(createLinkPreviewCard(card.item, card.provider, isLive));
                         }
                     };
 
-                    appendCards(standardCards, false);
+                    // 第一轮：同步提取标准显式链接，零延迟渲染卡片
+                    const standardCards = collectExtractedLinks(
+                        activeProviders,
+                        baseScanCtx,
+                        emptyOptions,
+                        MAX_CARDS_PER_MESSAGE,
+                    );
+                    appendCards(standardCards, emptyOptions);
 
-                    void this.getSettings()
-                        .then(settings => {
-                            if (!isCurrent() || !settings.enhanced) {
-                                return;
+                    // 第二轮：异步拉取需要运行时选项的平台（例如 GitHub 增强识别）
+                    const providersWithOptions = activeProviders.filter(p => Boolean(p.getRuntimeOptions));
+                    if (providersWithOptions.length === 0) {
+                        return;
+                    }
+
+                    void Promise.all(
+                        providersWithOptions.map(async provider => {
+                            try {
+                                const opts = await provider.getRuntimeOptions!();
+                                return [provider.id, opts] as const;
                             }
-                            const known = new Set(standardCards.map(c => c.key));
-                            const additionalCards = enhancedCards.filter(c => {
-                                if (known.has(c.key)) {
-                                    return false;
-                                }
-                                known.add(c.key);
-                                return true;
-                            });
-                            if (additionalCards.length === 0) {
-                                return;
+                            catch {
+                                return [provider.id, {}] as const;
                             }
-                            appendCards(additionalCards, true);
-                        })
-                        .catch(() => undefined);
+                        }),
+                    ).then(entries => {
+                        if (!isCurrent()) {
+                            return;
+                        }
+                        const resolvedOptions = new Map<string, Record<string, unknown>>(entries);
+                        const additionalCards = collectExtractedLinks(
+                            providersWithOptions,
+                            baseScanCtx,
+                            resolvedOptions,
+                            MAX_CARDS_PER_MESSAGE,
+                        );
+                        if (additionalCards.length > 0) {
+                            appendCards(additionalCards, resolvedOptions);
+                        }
+                    }).catch(() => undefined);
                 };
 
                 const disposeEntry = (): void => {
@@ -456,8 +649,13 @@ export class LinkCardsRendererFeature implements RendererFeature {
     }
 
     private stop(): void {
-        this.stopSettingsSub?.();
-        this.stopSettingsSub = null;
+        for (const stop of this.stopProviderSubs) {
+            try {
+                stop();
+            }
+            catch {}
+        }
+        this.stopProviderSubs = [];
         this.stopMessages?.();
         this.stopMessages = null;
         for (const active of this.activeMessages.values()) {
@@ -466,7 +664,5 @@ export class LinkCardsRendererFeature implements RendererFeature {
         this.activeMessages.clear();
         this.styleHandle?.();
         this.styleHandle = null;
-        this.settingsCache = null;
-        this.settingsCacheTime = 0;
     }
 }

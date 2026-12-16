@@ -1,13 +1,16 @@
 import type { CloverStyleHandle } from "clover:renderer";
 import type { SpecialTitleMemberContext } from "../../shared";
+import type { DockableWindowHandle } from "./dockable-dialog";
 
 import { dom, ui } from "clover:renderer";
 import { SPECIAL_TITLE_MAX_UTF8_BYTES, utf8ByteLength } from "../../shared";
 import { rendererLog, siToolsApi } from "../bridge-client";
+import { createDockableWindow } from "./dockable-dialog";
 
 const STYLE_ID = "clovernt-sitools-special-title-dialog-styles";
 
 const CLOSE_ICON_SVG = `<svg viewBox="0 0 16 16" fill="none" xmlns="http://www.w3.org/2000/svg" aria-hidden="true"><path d="M3.75 3.75L12.25 12.25M12.25 3.75L3.75 12.25" stroke="currentColor" stroke-width="1.25" stroke-linecap="round"/></svg>`;
+const TITLE_DOCK_ICON_SVG = `<svg viewBox="0 0 16 16" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2.2 11.2 3.6 5.2l3 2.5L8 4l1.4 3.7 3-2.5 1.4 6H2.2Z"/></svg>`;
 
 const DIALOG_CSS = `
 dialog.sitools-dialog {
@@ -638,8 +641,26 @@ export function openSpecialTitleDialog(target: SpecialTitleDialogTarget): void {
         void submitTitle(input.value);
     });
 
+    const dockHandle: DockableWindowHandle = createDockableWindow({
+        id: "special-title",
+        title: "修改群头衔",
+        iconSvg: TITLE_DOCK_ICON_SVG,
+        element: dialog,
+        sideWidth: "380px",
+        cornerWidth: "376px",
+        compact: true,
+        onClose: () => dialog.close(),
+    });
+    dockHandle.mountControls({
+        floatingIn: card,
+        dragHandle: header,
+        rightOffset: 42,
+        topOffset: 12,
+    });
+
     dialog.addEventListener("close", () => {
         closed = true;
+        dockHandle.destroy();
         dialog.returnValue = "";
         dialog.remove();
         if (activeDialog === dialog) {
@@ -649,7 +670,7 @@ export function openSpecialTitleDialog(target: SpecialTitleDialogTarget): void {
 
     document.body.append(dialog);
     activeDialog = dialog;
-    dialog.showModal();
+    dockHandle.open();
     syncInputValidation();
 
     // 异步拉取成员最新头衔、群主身份与 Packet 锁状态

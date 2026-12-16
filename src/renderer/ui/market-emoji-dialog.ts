@@ -4,14 +4,17 @@ import type {
     MarketEmojiPackDetail,
     MarketEmojiStickerItem,
 } from "../../shared";
+import type { DockableWindowHandle } from "./dockable-dialog";
 
 import { dom, ui } from "clover:renderer";
 import { rendererLog, siToolsApi } from "../bridge-client";
 import { resolveCurrentChatPeer } from "./current-peer";
+import { createDockableWindow } from "./dockable-dialog";
 
 const STYLE_ID = "clovernt-sitools-market-emoji-dialog-styles";
 
 const CLOSE_ICON_SVG = `<svg viewBox="0 0 16 16" fill="none" xmlns="http://www.w3.org/2000/svg" aria-hidden="true"><path d="M3.75 3.75L12.25 12.25M12.25 3.75L3.75 12.25" stroke="currentColor" stroke-width="1.25" stroke-linecap="round"/></svg>`;
+const EMOJI_DOCK_ICON_SVG = `<svg viewBox="0 0 16 16" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="8" cy="8" r="6"/><path d="M5.5 9.3c.6 1.1 1.5 1.7 2.5 1.7s1.9-.6 2.5-1.7"/><circle cx="6" cy="6.6" r="0.7" fill="currentColor" stroke="none"/><circle cx="10" cy="6.6" r="0.7" fill="currentColor" stroke="none"/></svg>`;
 
 const DIALOG_CSS = `
 dialog.sitools-emoji-dialog {
@@ -1047,8 +1050,25 @@ export function openMarketEmojiDetailDialog(target: MarketEmojiDialogTarget): vo
             });
     });
 
+    const dockHandle: DockableWindowHandle = createDockableWindow({
+        id: "market-emoji",
+        title: target.faceName || "表情详情",
+        iconSvg: EMOJI_DOCK_ICON_SVG,
+        element: dialog,
+        sideWidth: "448px",
+        cornerWidth: "420px",
+        onClose: () => dialog.close(),
+    });
+    dockHandle.mountControls({
+        floatingIn: card,
+        dragHandle: topbar,
+        rightOffset: 42,
+        topOffset: 12,
+    });
+
     dialog.addEventListener("close", () => {
         closed = true;
+        dockHandle.destroy();
         dialog.returnValue = "";
         dialog.remove();
         if (activeDialog === dialog) {
@@ -1060,7 +1080,7 @@ export function openMarketEmojiDetailDialog(target: MarketEmojiDialogTarget): vo
     renderSkeleton();
     document.body.append(dialog);
     activeDialog = dialog;
-    dialog.showModal();
+    dockHandle.open();
 
     void loadDetail(false);
 }

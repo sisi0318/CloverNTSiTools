@@ -1,9 +1,11 @@
 import type { Cleanup, CloverStyleHandle } from "clover:renderer";
 import type { ForwardNodeDraft } from "../../shared";
+import type { DockableWindowHandle } from "./dockable-dialog";
 
 import { dom, ui } from "clover:renderer";
 import { rendererLog, siToolsApi } from "../bridge-client";
 import { resolveCurrentChatPeer } from "./current-peer";
+import { createDockableWindow } from "./dockable-dialog";
 
 const STYLE_ID = "clovernt-sitools-forward-builder-styles";
 
@@ -409,6 +411,7 @@ export class ToolbarForwardBuilderController {
     private stopObserve: Cleanup | null = null;
     private readonly slots = new Set<MountedForwardSlot>();
     private dialogEl: HTMLDialogElement | null = null;
+    private dockHandle: DockableWindowHandle | null = null;
     private selfUin = "";
     private selfNickname = "";
 
@@ -428,6 +431,8 @@ export class ToolbarForwardBuilderController {
     dispose(): void {
         this.enabled = false;
         this.stop();
+        this.dockHandle?.destroy();
+        this.dockHandle = null;
         this.dialogEl?.close();
         this.dialogEl?.remove();
         this.dialogEl = null;
@@ -510,6 +515,11 @@ export class ToolbarForwardBuilderController {
     }
 
     private openDialog(): void {
+        if (this.dialogEl?.open && this.dialogEl.isConnected && this.dockHandle) {
+            this.dockHandle.restore();
+            return;
+        }
+
         const peer = resolveCurrentChatPeer();
         if (!peer) {
             ui.toast("未检测到当前聊天会话", "error");
@@ -517,6 +527,8 @@ export class ToolbarForwardBuilderController {
         }
 
         this.ensureStyle();
+        this.dockHandle?.destroy();
+        this.dockHandle = null;
         this.dialogEl?.close();
         this.dialogEl?.remove();
 
@@ -821,6 +833,28 @@ export class ToolbarForwardBuilderController {
         renderNodes();
         document.body.append(dialog);
         this.dialogEl = dialog;
-        dialog.showModal();
+        const dockHandle = createDockableWindow({
+            id: "forward-builder",
+            title: "构造合并转发",
+            iconSvg: FORWARD_TOOLBAR_SVG,
+            element: dialog,
+            sideWidth: "500px",
+            cornerWidth: "440px",
+            onClose: () => dialog.close(),
+        });
+        dockHandle.mountControls({
+            floatingIn: card,
+            dragHandle: head,
+            rightOffset: 42,
+            topOffset: 12,
+        });
+        dialog.addEventListener("close", () => {
+            dockHandle.destroy();
+            if (this.dockHandle === dockHandle) {
+                this.dockHandle = null;
+            }
+        });
+        this.dockHandle = dockHandle;
+        dockHandle.open();
     }
 }
