@@ -12,6 +12,7 @@ import { tiktokLinkPreviewProvider } from "./providers/tiktok";
 import { twitterLinkPreviewProvider } from "./providers/twitter";
 import { weixinLinkPreviewProvider } from "./providers/weixin";
 import { xiaoheiheLinkPreviewProvider } from "./providers/xiaoheihe";
+import { xiaohongshuLinkPreviewProvider } from "./providers/xiaohongshu";
 import { youtubeLinkPreviewProvider } from "./providers/youtube";
 import { zuiyouLinkPreviewProvider } from "./providers/zuiyou";
 
@@ -43,6 +44,7 @@ export const LINK_PREVIEW_PROVIDERS: readonly RendererLinkPreviewProvider[] = [
     githubLinkPreviewProvider,
     bilibiliLinkPreviewProvider,
     douyinLinkPreviewProvider,
+    xiaohongshuLinkPreviewProvider,
     twitterLinkPreviewProvider,
     youtubeLinkPreviewProvider,
     weixinLinkPreviewProvider,

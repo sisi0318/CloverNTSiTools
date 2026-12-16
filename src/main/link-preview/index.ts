@@ -11,6 +11,7 @@ import { TikTokLinkPreviewProvider } from "./providers/tiktok";
 import { TwitterLinkPreviewProvider } from "./providers/twitter";
 import { WeixinLinkPreviewProvider } from "./providers/weixin";
 import { XiaoheiheLinkPreviewProvider } from "./providers/xiaoheihe";
+import { XiaohongshuLinkPreviewProvider } from "./providers/xiaohongshu";
 import { YouTubeLinkPreviewProvider } from "./providers/youtube";
 import { ZuiyouLinkPreviewProvider } from "./providers/zuiyou";
 
@@ -32,6 +33,7 @@ export function createMainLinkPreviewProviders(): MainLinkPreviewProvider[] {
         new GitHubLinkPreviewProvider(),
         new BilibiliLinkPreviewProvider(),
         new DouyinLinkPreviewProvider(),
+        new XiaohongshuLinkPreviewProvider(),
         new TwitterLinkPreviewProvider(),
         new YouTubeLinkPreviewProvider(),
         new WeixinLinkPreviewProvider(),

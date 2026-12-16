@@ -122,6 +122,9 @@ function resolveImageReferer(rawUrl: string): string | undefined {
     if (hostMatches(rawUrl, ["coolapk.com"])) {
         return "https://www.coolapk.com/";
     }
+    if (hostMatches(rawUrl, ["xhscdn.com"])) {
+        return "https://www.xiaohongshu.com/";
+    }
     return undefined;
 }
 
@@ -289,7 +292,7 @@ export class LinkCardsFeature implements MainFeature {
                     : "";
                 const referer = resolveImageReferer(url);
                 const headers: Record<string, string> = {
-                    "Accept": "image/avif,image/webp,image/apng,image/*,*/*;q=0.8",
+                    "Accept": "image/webp,image/apng,image/jpeg,image/png,image/*;q=0.8",
                     ...(referer ? { Referer: referer } : {}),
                 };
 

@@ -7,6 +7,7 @@ export type LinkPreviewProviderId =
     | "weixin"
     | "tieba"
     | "douyin"
+    | "xiaohongshu"
     | "tiktok"
     | "xiaoheihe"
     | "kuaishou"
