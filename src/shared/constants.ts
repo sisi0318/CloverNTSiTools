@@ -49,6 +49,7 @@ export const BRIDGE_RPC = {
     COMMENT_QZONE_FEED: "commentQzoneFeed",
     OPEN_EXTERNAL_URL: "openExternalUrl",
     PREVIEW_LINK: "previewLink",
+    FETCH_LINK_PREVIEW_IMAGE: "fetchLinkPreviewImage",
     LIST_LINK_PREVIEW_PROVIDERS: "listLinkPreviewProviders",
     SET_LINK_PREVIEW_PROXY: "setLinkPreviewProxy",
     GET_GITHUB_LINK_SETTINGS: "getGithubLinkSettings",

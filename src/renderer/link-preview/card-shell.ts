@@ -2,6 +2,7 @@ import type {
     GenericLinkPreviewCardData,
     LinkPreviewBadgeTone,
     LinkPreviewIconName,
+    LinkPreviewProviderId,
 } from "../../shared";
 import type {
     ExtractedLinkItem,
@@ -792,6 +793,76 @@ export function addDescription(
     parent.append(description);
 }
 
+const MAIN_IMAGE_PROXY_HOST_SUFFIXES = [
+    "hdslb.com",
+    "qpic.cn",
+    "baidu.com",
+    "bdstatic.com",
+    "coolapk.com",
+] as const;
+
+function shouldPreferMainImageFetch(rawUrl: string): boolean {
+    try {
+        const host = new URL(rawUrl).hostname.toLowerCase();
+        return MAIN_IMAGE_PROXY_HOST_SUFFIXES.some(
+            suffix => host === suffix || host.endsWith(`.${suffix}`),
+        );
+    }
+    catch {
+        return false;
+    }
+}
+
+function attachCardImageLoader(
+    img: HTMLImageElement,
+    url: string,
+    providerId: LinkPreviewProviderId | undefined,
+    onFinalError: () => void,
+): void {
+    img.referrerPolicy = "no-referrer";
+    let triedMainFallback = false;
+
+    const loadViaMain = (): void => {
+        if (triedMainFallback) {
+            onFinalError();
+            return;
+        }
+        triedMainFallback = true;
+        void siToolsApi.fetchLinkPreviewImage({ url, providerId })
+            .then(res => {
+                if (!img.isConnected) {
+                    return;
+                }
+                if (res.ok && res.dataUrl) {
+                    img.src = res.dataUrl;
+                    return;
+                }
+                onFinalError();
+            })
+            .catch(() => {
+                if (img.isConnected) {
+                    onFinalError();
+                }
+            });
+    };
+
+    img.addEventListener("error", () => {
+        if (!triedMainFallback) {
+            loadViaMain();
+        }
+        else {
+            onFinalError();
+        }
+    });
+
+    if (shouldPreferMainImageFetch(url)) {
+        loadViaMain();
+    }
+    else {
+        img.src = url;
+    }
+}
+
 export function appendSafeAvatar(
     parent: HTMLElement,
     url: string | undefined,
@@ -805,23 +876,30 @@ export function appendSafeAvatar(
             ? " sitools-link-card__avatar--circle"
             : "";
 
-    if (!url || !isSafeUrl(url)) {
+    const createFallback = (): HTMLSpanElement => {
         const fallback = createEl(
             "span",
             `sitools-link-card__avatar-fallback${shapeClass}`,
             fallbackText.slice(0, 1).toUpperCase(),
         );
         fallback.setAttribute("aria-hidden", "true");
-        parent.append(fallback);
+        return fallback;
+    };
+
+    if (!url || !isSafeUrl(url)) {
+        parent.append(createFallback());
         return;
     }
 
     const avatar = createEl("img", `sitools-link-card__avatar${shapeClass}`);
-    avatar.src = url;
     avatar.alt = "";
     avatar.loading = "lazy";
-    avatar.referrerPolicy = "no-referrer";
     parent.append(avatar);
+    attachCardImageLoader(avatar, url, undefined, () => {
+        if (avatar.isConnected) {
+            avatar.replaceWith(createFallback());
+        }
+    });
 }
 
 export const CARD_RENDER_HELPERS: LinkCardRenderHelpers = {
@@ -936,15 +1014,16 @@ export function renderGenericLinkCardContent(
     }
 
     const identityText = helpers.createEl("div", "sitools-link-card__identity-text");
+    let headingEl: HTMLDivElement | null = null;
     if (sourceLabel || headerBadge) {
-        const heading = helpers.createEl("div", "sitools-link-card__heading");
+        headingEl = helpers.createEl("div", "sitools-link-card__heading");
         if (sourceLabel) {
-            heading.append(helpers.makeSourceLine(sourceLabel, data.sourceIcon ?? "link"));
+            headingEl.append(helpers.makeSourceLine(sourceLabel, data.sourceIcon ?? "link"));
         }
         if (headerBadge) {
-            heading.append(helpers.makeBadge(headerBadge.label, headerBadge.tone ?? "neutral"));
+            headingEl.append(helpers.makeBadge(headerBadge.label, headerBadge.tone ?? "neutral"));
         }
-        identityText.append(heading);
+        identityText.append(headingEl);
     }
 
     const titleEl = helpers.addLinkedTitle(
@@ -970,14 +1049,8 @@ export function renderGenericLinkCardContent(
     if (hasThumb && data.thumbnailUrl) {
         const thumbWrap = helpers.createEl("div", "sitools-link-card__thumb-wrap");
         const img = helpers.createEl("img", "sitools-link-card__thumb");
-        img.src = data.thumbnailUrl;
         img.alt = "";
         img.loading = "lazy";
-        img.referrerPolicy = "no-referrer";
-        img.addEventListener("error", () => {
-            thumbWrap.remove();
-            body.classList.remove("sitools-link-card__body--media");
-        }, { once: true });
         thumbWrap.append(img);
         if (thumbOverlay) {
             const overlay = helpers.createEl("span", "sitools-link-card__thumb-badge");
@@ -994,6 +1067,13 @@ export function renderGenericLinkCardContent(
             thumbWrap.append(overlay);
         }
         body.append(main, thumbWrap);
+        attachCardImageLoader(img, data.thumbnailUrl, data.providerId, () => {
+            thumbWrap.remove();
+            body.classList.remove("sitools-link-card__body--media");
+            if (!headerBadge && data.badge && headingEl) {
+                headingEl.append(helpers.makeBadge(data.badge.label, data.badge.tone ?? "neutral"));
+            }
+        });
     }
 
     card.append(body);

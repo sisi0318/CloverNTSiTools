@@ -45,6 +45,8 @@ import type {
     LikeQzoneFeedResult,
     LinkPreviewActionResult,
     LinkPreviewFetchResult,
+    LinkPreviewImageRequest,
+    LinkPreviewImageResult,
     LinkPreviewProviderMeta,
     LinkPreviewRequest,
     LocalMarketEmojiPack,
@@ -451,6 +453,15 @@ export const siToolsApi = {
     ): Promise<LinkPreviewFetchResult<GenericLinkPreviewCardData>> {
         return pluginBridge.call<LinkPreviewFetchResult<GenericLinkPreviewCardData>>(
             BRIDGE_RPC.PREVIEW_LINK,
+            req,
+        );
+    },
+
+    fetchLinkPreviewImage(
+        req: LinkPreviewImageRequest,
+    ): Promise<LinkPreviewImageResult> {
+        return pluginBridge.call<LinkPreviewImageResult>(
+            BRIDGE_RPC.FETCH_LINK_PREVIEW_IMAGE,
             req,
         );
     },

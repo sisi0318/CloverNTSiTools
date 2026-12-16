@@ -106,6 +106,16 @@ export interface LinkPreviewRequest {
     forceRefresh?: boolean;
 }
 
+export interface LinkPreviewImageRequest {
+    url: string;
+    providerId?: LinkPreviewProviderId;
+}
+
+export interface LinkPreviewImageResult {
+    ok: boolean;
+    dataUrl?: string;
+}
+
 export interface LinkPreviewProviderMeta {
     id: LinkPreviewProviderId;
     name: string;

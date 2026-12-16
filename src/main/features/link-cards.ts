@@ -2,6 +2,8 @@ import type {
     GenericLinkPreviewCardData,
     LinkPreviewActionResult,
     LinkPreviewFetchResult,
+    LinkPreviewImageRequest,
+    LinkPreviewImageResult,
     LinkPreviewProviderId,
     LinkPreviewProviderMeta,
     LinkPreviewRequest,
@@ -12,6 +14,7 @@ import type { MainFeature, MainFeatureEnv } from "./types";
 import { BRIDGE_RPC } from "../../shared";
 import {
     createMainLinkPreviewProviders,
+    hostMatches,
     LinkPreviewCache,
     LinkPreviewHttpClient,
     normalizeProxyAddress,
@@ -20,9 +23,106 @@ import {
 
 const DEFAULT_OK_TTL_MS = 15 * 60_000;
 const DEFAULT_NOT_FOUND_TTL_MS = 30_000;
+const IMAGE_CACHE_TTL_MS = 20 * 60_000;
+const MAX_IMAGE_CACHE_ENTRIES = 120;
+const MAX_IMAGE_CACHE_BYTES = 12 * 1024 * 1024;
+const MAX_SINGLE_IMAGE_BYTES = 3 * 1024 * 1024;
+
+const OVERSEAS_IMAGE_HOSTS = [
+    "twimg.com",
+    "ytimg.com",
+    "ggpht.com",
+    "tiktokcdn.com",
+    "tiktokcdn-us.com",
+    "tiktokcdn-eu.com",
+    "githubusercontent.com",
+] as const;
+
+interface CachedImageEntry {
+    dataUrl: string;
+    bytes: number;
+    expiresAt: number;
+}
 
 function isRecord(value: unknown): value is Record<string, unknown> {
     return value !== null && typeof value === "object" && !Array.isArray(value);
+}
+
+function isSafePublicHttpsUrl(rawUrl: string): boolean {
+    try {
+        const parsed = new URL(rawUrl);
+        if (parsed.protocol !== "https:") {
+            return false;
+        }
+        const host = parsed.hostname.toLowerCase();
+        if (
+            !host
+            || host === "localhost"
+            || host.endsWith(".localhost")
+            || host.endsWith(".local")
+            || host === "0.0.0.0"
+            || host === "[::1]"
+            || host.startsWith("127.")
+            || host.startsWith("10.")
+            || host.startsWith("192.168.")
+            || host.startsWith("169.254.")
+            || /^172\.(?:1[6-9]|2\d|3[01])\./.test(host)
+            || host.startsWith("[fc")
+            || host.startsWith("[fd")
+            || host.startsWith("[fe80:")
+        ) {
+            return false;
+        }
+        return true;
+    }
+    catch {
+        return false;
+    }
+}
+
+function detectImageMime(buf: Buffer, headerContentType: string | null): string | null {
+    if (buf.byteLength < 12) {
+        return null;
+    }
+    if (buf[0] === 0xFF && buf[1] === 0xD8 && buf[2] === 0xFF) {
+        return "image/jpeg";
+    }
+    if (buf[0] === 0x89 && buf[1] === 0x50 && buf[2] === 0x4E && buf[3] === 0x47) {
+        return "image/png";
+    }
+    if (buf[0] === 0x47 && buf[1] === 0x49 && buf[2] === 0x46 && buf[3] === 0x38) {
+        return "image/gif";
+    }
+    if (
+        buf[0] === 0x52 && buf[1] === 0x49 && buf[2] === 0x46 && buf[3] === 0x46
+        && buf[8] === 0x57 && buf[9] === 0x45 && buf[10] === 0x42 && buf[11] === 0x50
+    ) {
+        return "image/webp";
+    }
+    if (buf.subarray(4, 8).toString("ascii") === "ftyp") {
+        const brand = buf.subarray(8, 12).toString("ascii");
+        if (brand === "avif" || brand === "avis" || brand === "mif1") {
+            return "image/avif";
+        }
+    }
+    const ct = (headerContentType ?? "").split(";")[0]?.trim().toLowerCase() ?? "";
+    if (ct.startsWith("image/") && ct !== "image/svg+xml") {
+        return ct;
+    }
+    return null;
+}
+
+function resolveImageReferer(rawUrl: string): string | undefined {
+    if (hostMatches(rawUrl, ["hdslb.com"])) {
+        return "https://www.bilibili.com/";
+    }
+    if (hostMatches(rawUrl, ["baidu.com", "bdstatic.com"])) {
+        return "https://tieba.baidu.com/";
+    }
+    if (hostMatches(rawUrl, ["coolapk.com"])) {
+        return "https://www.coolapk.com/";
+    }
+    return undefined;
 }
 
 /**
@@ -37,6 +137,9 @@ export class LinkCardsFeature implements MainFeature {
     private http!: LinkPreviewHttpClient;
     private cache!: LinkPreviewCache;
     private readonly providers = new Map<LinkPreviewProviderId, MainLinkPreviewProvider>();
+    private readonly imageCache = new Map<string, CachedImageEntry>();
+    private readonly imageInFlight = new Map<string, Promise<LinkPreviewImageResult>>();
+    private imageCacheBytes = 0;
 
     init(env: MainFeatureEnv): void {
         this.env = env;
@@ -77,6 +180,13 @@ export class LinkCardsFeature implements MainFeature {
         );
 
         ctx.bridge.handle(
+            BRIDGE_RPC.FETCH_LINK_PREVIEW_IMAGE,
+            (req: LinkPreviewImageRequest): Promise<LinkPreviewImageResult> =>
+                this.handleFetchPreviewImage(req),
+            { exposure: "renderer" },
+        );
+
+        ctx.bridge.handle(
             BRIDGE_RPC.SET_LINK_PREVIEW_PROXY,
             (address: string): Promise<LinkPreviewActionResult> => this.setSharedProxy(address),
             { exposure: "renderer" },
@@ -91,8 +201,132 @@ export class LinkCardsFeature implements MainFeature {
             catch {}
         }
         this.providers.clear();
+        this.imageCache.clear();
+        this.imageInFlight.clear();
+        this.imageCacheBytes = 0;
         this.cache?.dispose();
         this.http?.dispose();
+    }
+
+    private getCachedImage(url: string, now: number): string | null {
+        const entry = this.imageCache.get(url);
+        if (!entry) {
+            return null;
+        }
+        if (entry.expiresAt <= now) {
+            this.imageCache.delete(url);
+            this.imageCacheBytes = Math.max(0, this.imageCacheBytes - entry.bytes);
+            return null;
+        }
+        // Touch LRU order
+        this.imageCache.delete(url);
+        this.imageCache.set(url, entry);
+        return entry.dataUrl;
+    }
+
+    private setCachedImage(url: string, dataUrl: string, bytes: number, now: number): void {
+        const existing = this.imageCache.get(url);
+        if (existing) {
+            this.imageCache.delete(url);
+            this.imageCacheBytes = Math.max(0, this.imageCacheBytes - existing.bytes);
+        }
+        this.imageCache.set(url, {
+            dataUrl,
+            bytes,
+            expiresAt: now + IMAGE_CACHE_TTL_MS,
+        });
+        this.imageCacheBytes += bytes;
+
+        while (
+            this.imageCache.size > MAX_IMAGE_CACHE_ENTRIES
+            || this.imageCacheBytes > MAX_IMAGE_CACHE_BYTES
+        ) {
+            const oldestKey = this.imageCache.keys().next().value;
+            if (!oldestKey) {
+                break;
+            }
+            const oldest = this.imageCache.get(oldestKey);
+            this.imageCache.delete(oldestKey);
+            if (oldest) {
+                this.imageCacheBytes = Math.max(0, this.imageCacheBytes - oldest.bytes);
+            }
+        }
+    }
+
+    private async handleFetchPreviewImage(
+        req: LinkPreviewImageRequest,
+    ): Promise<LinkPreviewImageResult> {
+        if (!isRecord(req) || typeof req.url !== "string") {
+            return { ok: false };
+        }
+        const url = req.url.trim();
+        if (!isSafePublicHttpsUrl(url)) {
+            return { ok: false };
+        }
+
+        const now = Date.now();
+        const cached = this.getCachedImage(url, now);
+        if (cached) {
+            return { ok: true, dataUrl: cached };
+        }
+
+        const existingTask = this.imageInFlight.get(url);
+        if (existingTask) {
+            return existingTask;
+        }
+
+        const task = (async (): Promise<LinkPreviewImageResult> => {
+            try {
+                const provider = typeof req.providerId === "string"
+                    ? this.providers.get(req.providerId)
+                    : undefined;
+                const useProxy = Boolean(
+                    provider?.meta.supportsProxy
+                    || hostMatches(url, OVERSEAS_IMAGE_HOSTS),
+                );
+                const sharedProxy = useProxy
+                    ? (normalizeProxyAddress(this.env.config.get().linkCards.proxyAddress) ?? "")
+                    : "";
+                const referer = resolveImageReferer(url);
+                const headers: Record<string, string> = {
+                    "Accept": "image/avif,image/webp,image/apng,image/*,*/*;q=0.8",
+                    ...(referer ? { Referer: referer } : {}),
+                };
+
+                const res = await this.http.requestBuffer(url, {
+                    headers,
+                    proxyPartition: sharedProxy ? SHARED_PROXY_PARTITION : undefined,
+                    proxyAddress: sharedProxy || undefined,
+                    timeoutMs: 10_000,
+                    retries: 1,
+                    maxRedirects: 3,
+                    allowedRedirectOrigins: next => isSafePublicHttpsUrl(next.href),
+                    maxBytes: MAX_SINGLE_IMAGE_BYTES,
+                });
+
+                if (!res.ok || !res.data || res.data.byteLength === 0) {
+                    return { ok: false };
+                }
+
+                const mime = detectImageMime(res.data, res.headers?.get("content-type") ?? null);
+                if (!mime) {
+                    return { ok: false };
+                }
+
+                const dataUrl = `data:${mime};base64,${res.data.toString("base64")}`;
+                this.setCachedImage(url, dataUrl, res.data.byteLength, Date.now());
+                return { ok: true, dataUrl };
+            }
+            catch {
+                return { ok: false };
+            }
+            finally {
+                this.imageInFlight.delete(url);
+            }
+        })();
+
+        this.imageInFlight.set(url, task);
+        return task;
     }
 
     private isProviderEnabled(provider: MainLinkPreviewProvider): boolean {

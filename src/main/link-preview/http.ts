@@ -61,7 +61,7 @@ interface RawHopResponse {
     status: number;
     headers: Headers;
     redirectUrl: string | null;
-    bodyText: string | null;
+    bodyBuffer: Buffer | null;
 }
 
 export function hostMatches(rawUrl: string, domains: readonly string[]): boolean {
@@ -218,6 +218,14 @@ export class LinkPreviewHttpClient {
     ): Promise<LinkPreviewHttpResponse<string>> {
         const res = await this.requestWithRetries(url, "text", options);
         return res as LinkPreviewHttpResponse<string>;
+    }
+
+    async requestBuffer(
+        url: string,
+        options: LinkPreviewHttpRequestOptions = {},
+    ): Promise<LinkPreviewHttpResponse<Buffer>> {
+        const res = await this.requestWithRetries(url, "buffer", options);
+        return res as LinkPreviewHttpResponse<Buffer>;
     }
 
     async postJson<T = Record<string, unknown>>(
@@ -383,7 +391,7 @@ export class LinkPreviewHttpClient {
                     status: 0,
                     headers: new Headers(),
                     redirectUrl: null,
-                    bodyText: null,
+                    bodyBuffer: null,
                 });
             }, opts.timeoutMs);
 
@@ -398,7 +406,7 @@ export class LinkPreviewHttpClient {
                     status: statusCode,
                     headers,
                     redirectUrl: location,
-                    bodyText: null,
+                    bodyBuffer: null,
                 });
             });
 
@@ -416,7 +424,7 @@ export class LinkPreviewHttpClient {
                         status,
                         headers,
                         redirectUrl: location,
-                        bodyText: null,
+                        bodyBuffer: null,
                     });
                     return;
                 }
@@ -431,7 +439,7 @@ export class LinkPreviewHttpClient {
                         status,
                         headers,
                         redirectUrl: null,
-                        bodyText: null,
+                        bodyBuffer: null,
                     });
                     return;
                 }
@@ -446,7 +454,7 @@ export class LinkPreviewHttpClient {
                         status,
                         headers,
                         redirectUrl: null,
-                        bodyText: null,
+                        bodyBuffer: null,
                     });
                     return;
                 }
@@ -472,7 +480,7 @@ export class LinkPreviewHttpClient {
                             status,
                             headers,
                             redirectUrl: null,
-                            bodyText: Buffer.concat(chunks, totalSize).toString("utf8"),
+                            bodyBuffer: Buffer.concat(chunks, totalSize),
                         });
                         return;
                     }
@@ -486,7 +494,7 @@ export class LinkPreviewHttpClient {
                             status,
                             headers,
                             redirectUrl: null,
-                            bodyText: null,
+                            bodyBuffer: null,
                         });
                         return;
                     }
@@ -498,7 +506,7 @@ export class LinkPreviewHttpClient {
                         status,
                         headers,
                         redirectUrl: null,
-                        bodyText: Buffer.concat(chunks, totalSize).toString("utf8"),
+                        bodyBuffer: Buffer.concat(chunks, totalSize),
                     });
                 });
 
@@ -507,7 +515,7 @@ export class LinkPreviewHttpClient {
                         status: 0,
                         headers,
                         redirectUrl: null,
-                        bodyText: null,
+                        bodyBuffer: null,
                     });
                 });
             });
@@ -517,7 +525,7 @@ export class LinkPreviewHttpClient {
                     status: 0,
                     headers: new Headers(),
                     redirectUrl: null,
-                    bodyText: null,
+                    bodyBuffer: null,
                 });
             });
 
@@ -530,7 +538,7 @@ export class LinkPreviewHttpClient {
 
     private async requestWithRetries(
         url: string,
-        mode: "json" | "text",
+        mode: "json" | "text" | "buffer",
         options: LinkPreviewHttpRequestOptions,
     ): Promise<LinkPreviewHttpResponse<unknown>> {
         const retries = options.retries ?? 1;
@@ -570,7 +578,7 @@ export class LinkPreviewHttpClient {
 
     private async requestOnce(
         url: string,
-        mode: "json" | "text",
+        mode: "json" | "text" | "buffer",
         options: LinkPreviewHttpRequestOptions,
     ): Promise<LinkPreviewHttpResponse<unknown>> {
         let currentUrl: URL;
@@ -652,7 +660,7 @@ export class LinkPreviewHttpClient {
             }
 
             const ok = hopRes.status >= 200 && hopRes.status < 300;
-            if (!ok || hopRes.bodyText === null) {
+            if (!ok || hopRes.bodyBuffer === null) {
                 return {
                     status: hopRes.status,
                     ok,
@@ -662,18 +670,29 @@ export class LinkPreviewHttpClient {
                 };
             }
 
+            if (mode === "buffer") {
+                return {
+                    status: hopRes.status,
+                    ok: true,
+                    headers: hopRes.headers,
+                    data: hopRes.bodyBuffer,
+                    finalUrl: currentUrl.href,
+                };
+            }
+
+            const bodyText = hopRes.bodyBuffer.toString("utf8");
             if (mode === "text") {
                 return {
                     status: hopRes.status,
                     ok: true,
                     headers: hopRes.headers,
-                    data: hopRes.bodyText,
+                    data: bodyText,
                     finalUrl: currentUrl.href,
                 };
             }
 
             try {
-                const parsed: unknown = JSON.parse(hopRes.bodyText);
+                const parsed: unknown = JSON.parse(bodyText);
                 return {
                     status: hopRes.status,
                     ok: true,
