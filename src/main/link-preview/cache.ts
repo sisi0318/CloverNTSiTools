@@ -280,6 +280,7 @@ export class LinkPreviewCache {
             else {
                 storage.set(key, undefined);
             }
+            storage.flush?.();
         }
         catch {}
     }
@@ -313,6 +314,7 @@ export class LinkPreviewCache {
                 version: CACHE_SCHEMA_VERSION,
                 entries,
             } satisfies PersistedCacheEnvelope);
+            this.ctx.storage.flush?.();
         }
         catch {
             this.ctx.logger.warn("链接预览缓存保存失败");

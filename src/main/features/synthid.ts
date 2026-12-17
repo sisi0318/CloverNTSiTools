@@ -145,6 +145,9 @@ export class SynthIdFeature implements MainFeature {
     private detectChain: Promise<unknown> = Promise.resolve();
     /** 按资源 32 位小写 MD5 索引的本地 LRU 检测结果缓存 */
     private readonly resultCache = new Map<string, StoredSynthIdCacheEntry>();
+    /** 冷启动阶段 safeStorage 尚未就绪时暂存密文，待 app ready 或首次访问时自动解密 */
+    private pendingEncryptedBlob = "";
+    private stopAppReady: (() => void) | null = null;
 
     init(env: MainFeatureEnv): void {
         this.env = env;
@@ -152,6 +155,15 @@ export class SynthIdFeature implements MainFeature {
 
         this.loadCredentials();
         this.hydrateCache();
+
+        if (this.pendingEncryptedBlob) {
+            this.stopAppReady = ctx.app.on("ready", () => {
+                this.tryDecryptPendingCredentials();
+            });
+            ctx.onReady(() => {
+                this.tryDecryptPendingCredentials();
+            });
+        }
 
         ctx.bridge.handle(
             BRIDGE_RPC.GET_SYNTHID_SETTINGS,
@@ -206,6 +218,9 @@ export class SynthIdFeature implements MainFeature {
     }
 
     dispose(): void {
+        this.stopAppReady?.();
+        this.stopAppReady = null;
+        this.pendingEncryptedBlob = "";
         void this.proxySession?.closeAllConnections().catch(() => undefined);
         this.proxySession = null;
         this.appliedProxyAddress = null;
@@ -234,18 +249,38 @@ export class SynthIdFeature implements MainFeature {
     }
 
     private loadCredentials(): void {
-        const { storage, electron, logger } = this.env.ctx;
+        const { storage } = this.env.ctx;
         try {
             const raw = asRecord(storage.get(STORAGE_KEY_CREDS));
             const encryptedBlob = asStr(raw.encryptedBlob);
             if (!encryptedBlob || !/^[A-Za-z0-9+/]+={0,2}$/.test(encryptedBlob)) {
+                this.pendingEncryptedBlob = "";
                 return;
             }
-            if (!this.secureStorageAvailable()) {
-                return;
-            }
+            this.pendingEncryptedBlob = encryptedBlob;
+            this.tryDecryptPendingCredentials();
+        }
+        catch {
+            this.pendingEncryptedBlob = "";
+        }
+    }
+
+    private tryDecryptPendingCredentials(): void {
+        if (!this.pendingEncryptedBlob) {
+            return;
+        }
+        if (!this.secureStorageAvailable()) {
+            return;
+        }
+        const blob = this.pendingEncryptedBlob;
+        this.pendingEncryptedBlob = "";
+        this.stopAppReady?.();
+        this.stopAppReady = null;
+
+        const { electron, logger } = this.env.ctx;
+        try {
             const decrypted = electron.safeStorage.decryptString(
-                Buffer.from(encryptedBlob, "base64"),
+                Buffer.from(blob, "base64"),
             );
             const parsed = asRecord(JSON.parse(decrypted));
             this.creds = {
@@ -274,6 +309,7 @@ export class SynthIdFeature implements MainFeature {
                 else {
                     storage.set(STORAGE_KEY_CREDS, undefined);
                 }
+                storage.flush?.();
             }
             catch {}
             return true;
@@ -286,6 +322,7 @@ export class SynthIdFeature implements MainFeature {
             storage.set(STORAGE_KEY_CREDS, {
                 encryptedBlob: Buffer.from(encrypted).toString("base64"),
             });
+            storage.flush?.();
             return true;
         }
         catch (err) {
@@ -295,6 +332,7 @@ export class SynthIdFeature implements MainFeature {
     }
 
     private isConfigured(): boolean {
+        this.tryDecryptPendingCredentials();
         return Boolean(
             this.creds.refreshToken
             && this.creds.pushFilename
@@ -310,6 +348,7 @@ export class SynthIdFeature implements MainFeature {
     }
 
     private getSettingsStatus(): SynthIdSettingsStatus {
+        this.tryDecryptPendingCredentials();
         const cfg = this.env.config.get();
         const expiresAt = getJwtExpiresAtMs(this.creds.idToken);
         return {
@@ -384,6 +423,7 @@ export class SynthIdFeature implements MainFeature {
                 else {
                     storage.set(STORAGE_KEY_CACHE, undefined);
                 }
+                storage.flush?.();
                 return;
             }
             const envelope: StoredSynthIdCacheEnvelope = {
@@ -391,6 +431,7 @@ export class SynthIdFeature implements MainFeature {
                 entries: [...this.resultCache.values()],
             };
             storage.set(STORAGE_KEY_CACHE, envelope);
+            storage.flush?.();
         }
         catch (err) {
             logger.warn(`SynthID 本地结果缓存写入失败: ${String(err)}`);
@@ -724,6 +765,9 @@ export class SynthIdFeature implements MainFeature {
             };
         }
 
+        this.pendingEncryptedBlob = "";
+        this.stopAppReady?.();
+        this.stopAppReady = null;
         this.creds = candidate;
         if (!this.persistCredentials()) {
             return { ok: false, message: "系统加密存储写入失败" };
@@ -737,6 +781,9 @@ export class SynthIdFeature implements MainFeature {
     }
 
     private clearCredentials(): SynthIdActionResult {
+        this.pendingEncryptedBlob = "";
+        this.stopAppReady?.();
+        this.stopAppReady = null;
         this.creds = {
             refreshToken: "",
             pushFilename: "",

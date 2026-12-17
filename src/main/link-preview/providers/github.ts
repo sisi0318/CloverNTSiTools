@@ -571,12 +571,24 @@ export class GitHubLinkPreviewProvider implements MainLinkPreviewProvider {
     };
     private token = "";
     private rateLimitedUntil: number | null = null;
+    /** 冷启动阶段 safeStorage 尚未就绪时延后解密，待 app ready 或首次访问时自动完成 */
+    private pendingTokenDecrypt = false;
+    private stopAppReady: (() => void) | null = null;
 
     init(providerCtx: MainLinkPreviewProviderContext): void {
         this.providerCtx = providerCtx;
         const { ctx } = providerCtx.env;
 
         this.loadAuthSettings();
+
+        if (this.pendingTokenDecrypt) {
+            this.stopAppReady = ctx.app.on("ready", () => {
+                this.tryDecryptPendingToken(true);
+            });
+            ctx.onReady(() => {
+                this.tryDecryptPendingToken(true);
+            });
+        }
 
         ctx.bridge.createStream(BRIDGE_STREAM.GITHUB_LINK_SETTINGS_CHANGED, {
             exposure: "renderer",
@@ -643,6 +655,9 @@ export class GitHubLinkPreviewProvider implements MainLinkPreviewProvider {
     }
 
     dispose(): void {
+        this.stopAppReady?.();
+        this.stopAppReady = null;
+        this.pendingTokenDecrypt = false;
         try {
             this.providerCtx?.env.ctx.bridge.closeStream(
                 BRIDGE_STREAM.GITHUB_LINK_SETTINGS_CHANGED,
@@ -663,8 +678,9 @@ export class GitHubLinkPreviewProvider implements MainLinkPreviewProvider {
     }
 
     allowDiskCache(): boolean {
-        // 含 Token 时不落盘缓存，避免私有仓库信息写入本地磁盘
-        return this.token.length === 0;
+        this.tryDecryptPendingToken(false);
+        // 含 Token（含冷启动待解密的已存 Token）时不落盘缓存，避免私有仓库信息写入本地磁盘
+        return this.token.length === 0 && !this.storedSettings.encryptedToken;
     }
 
     getCacheTtlMs(
@@ -686,6 +702,7 @@ export class GitHubLinkPreviewProvider implements MainLinkPreviewProvider {
         originalUrl: string,
         reqCtx: MainLinkPreviewFetchContext,
     ): Promise<LinkPreviewFetchResult<GenericLinkPreviewCardData>> {
+        this.tryDecryptPendingToken(false);
         const target = parseGitHubTarget(rawTarget);
         if (!target) {
             return { status: "skipped" };
@@ -723,22 +740,48 @@ export class GitHubLinkPreviewProvider implements MainLinkPreviewProvider {
     }
 
     private loadAuthSettings(): void {
-        const { storage, logger, electron } = this.providerCtx.env.ctx;
+        const { storage } = this.providerCtx.env.ctx;
         try {
             const raw = asRecord(storage.get(STORAGE_KEY_SETTINGS));
             const encryptedToken = typeof raw.encryptedToken === "string" ? raw.encryptedToken : "";
             const enhanced = raw.enhanced === true;
             const proxyAddress = normalizeProxyAddress(raw.proxyAddress) ?? "";
             this.storedSettings = { encryptedToken, enhanced, proxyAddress };
+            this.pendingTokenDecrypt = Boolean(
+                encryptedToken && /^[A-Za-z0-9+/]+={0,2}$/.test(encryptedToken),
+            );
+            this.tryDecryptPendingToken(false);
+        }
+        catch {
+            this.token = "";
+            this.pendingTokenDecrypt = false;
+        }
+    }
 
-            if (
-                encryptedToken
-                && /^[A-Za-z0-9+/]+={0,2}$/.test(encryptedToken)
-                && this.secureStorageAvailable()
-            ) {
-                this.token = electron.safeStorage.decryptString(
-                    Buffer.from(encryptedToken, "base64"),
-                );
+    private tryDecryptPendingToken(notify: boolean): void {
+        if (!this.pendingTokenDecrypt) {
+            return;
+        }
+        const encryptedToken = this.storedSettings.encryptedToken;
+        if (!encryptedToken || !/^[A-Za-z0-9+/]+={0,2}$/.test(encryptedToken)) {
+            this.pendingTokenDecrypt = false;
+            return;
+        }
+        if (!this.secureStorageAvailable()) {
+            return;
+        }
+        this.pendingTokenDecrypt = false;
+        this.stopAppReady?.();
+        this.stopAppReady = null;
+
+        const { logger, electron } = this.providerCtx.env.ctx;
+        try {
+            this.token = electron.safeStorage.decryptString(
+                Buffer.from(encryptedToken, "base64"),
+            );
+            if (notify && this.token.length > 0) {
+                this.providerCtx.invalidateProviderCache(this.id);
+                this.publishSettings();
             }
         }
         catch {
@@ -749,7 +792,9 @@ export class GitHubLinkPreviewProvider implements MainLinkPreviewProvider {
 
     private saveAuthSettings(): void {
         try {
-            this.providerCtx.env.ctx.storage.set(STORAGE_KEY_SETTINGS, this.storedSettings);
+            const { storage } = this.providerCtx.env.ctx;
+            storage.set(STORAGE_KEY_SETTINGS, this.storedSettings);
+            storage.flush?.();
         }
         catch {
             this.providerCtx.env.ctx.logger.warn("GitHub 链接卡片设置保存失败");
@@ -767,6 +812,7 @@ export class GitHubLinkPreviewProvider implements MainLinkPreviewProvider {
     }
 
     private getSettings(): GitHubLinkSettings {
+        this.tryDecryptPendingToken(false);
         const now = Date.now();
         return {
             hasToken: this.token.length > 0,
@@ -874,6 +920,9 @@ export class GitHubLinkPreviewProvider implements MainLinkPreviewProvider {
         }
         try {
             const encrypted = this.providerCtx.env.ctx.electron.safeStorage.encryptString(clean);
+            this.pendingTokenDecrypt = false;
+            this.stopAppReady?.();
+            this.stopAppReady = null;
             this.storedSettings.encryptedToken = Buffer.from(encrypted).toString("base64");
             this.token = clean;
             this.rateLimitedUntil = null;
@@ -887,6 +936,9 @@ export class GitHubLinkPreviewProvider implements MainLinkPreviewProvider {
     }
 
     private clearToken(): GitHubLinkSettings {
+        this.pendingTokenDecrypt = false;
+        this.stopAppReady?.();
+        this.stopAppReady = null;
         this.token = "";
         this.storedSettings.encryptedToken = "";
         this.storedSettings.enhanced = false;
@@ -897,6 +949,7 @@ export class GitHubLinkPreviewProvider implements MainLinkPreviewProvider {
     }
 
     private setEnhanced(enabled: boolean): GitHubLinkSettings {
+        this.tryDecryptPendingToken(false);
         this.storedSettings.enhanced = Boolean(enabled) && this.token.length > 0;
         this.saveAuthSettings();
         return this.getSettings();
