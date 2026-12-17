@@ -306,6 +306,12 @@ export const siToolsApi = {
         );
     },
 
+    bypassShortVideoOnce(): Promise<{ ok: boolean }> {
+        return pluginBridge.call<{ ok: boolean }>(
+            BRIDGE_RPC.BYPASS_SHORT_VIDEO_ONCE,
+        );
+    },
+
     sendForwardNodes(
         req: SendForwardNodesRequest,
     ): Promise<SendForwardNodesResult> {

@@ -534,7 +534,44 @@ export function registerSiToolsSettingsPage(): () => void {
                     }),
                 ]);
 
-                const mediaToolsGroup = group("文件直链 & 语音工具", [
+                const mediaToolsGroup = group("文件直链、语音与视频工具", [
+                    row({
+                        title: "发视频优先转为小视频",
+                        tip: "兼容 MP4 视频自动以小视频发送，超大或不兼容格式自动回退文件；按住 Shift 点击发送可临时走文件",
+                        wrapTip: true,
+                        tail: toggle({
+                            checked: mt.enabled && mt.preferShortVideo,
+                            onChange: preferShortVideo => {
+                                void applyPatch({
+                                    mediaTools: {
+                                        enabled:
+                                            mt.contextMenuFileUrl
+                                            || mt.contextMenuVoiceTools
+                                            || preferShortVideo,
+                                        preferShortVideo,
+                                    },
+                                });
+                            },
+                        }),
+                    }),
+                    row({
+                        title: "小视频体积上限 (MB)",
+                        tip: "超过该体积的视频保持以文件发送（默认 100 MB）",
+                        disabled: !(mt.enabled && mt.preferShortVideo),
+                        tail: numberInput({
+                            value: mt.shortVideoMaxSizeMB,
+                            min: 5,
+                            max: 500,
+                            step: 5,
+                            width: "96px",
+                            disabled: !(mt.enabled && mt.preferShortVideo),
+                            onChange: shortVideoMaxSizeMB => {
+                                void applyPatch({
+                                    mediaTools: { shortVideoMaxSizeMB },
+                                });
+                            },
+                        }),
+                    }),
                     row({
                         title: "右键文件「复制文件直链」",
                         tip: "支持群文件与私聊文件",
@@ -543,7 +580,10 @@ export function registerSiToolsSettingsPage(): () => void {
                             onChange: contextMenuFileUrl => {
                                 void applyPatch({
                                     mediaTools: {
-                                        enabled: contextMenuFileUrl || mt.contextMenuVoiceTools,
+                                        enabled:
+                                            contextMenuFileUrl
+                                            || mt.contextMenuVoiceTools
+                                            || mt.preferShortVideo,
                                         contextMenuFileUrl,
                                     },
                                 });
@@ -557,7 +597,10 @@ export function registerSiToolsSettingsPage(): () => void {
                             onChange: contextMenuVoiceTools => {
                                 void applyPatch({
                                     mediaTools: {
-                                        enabled: mt.contextMenuFileUrl || contextMenuVoiceTools,
+                                        enabled:
+                                            mt.contextMenuFileUrl
+                                            || contextMenuVoiceTools
+                                            || mt.preferShortVideo,
                                         contextMenuVoiceTools,
                                     },
                                 });

@@ -6,7 +6,9 @@ import { coolapkLinkPreviewProvider } from "./providers/coolapk";
 import { douyinLinkPreviewProvider } from "./providers/douyin";
 import { githubLinkPreviewProvider } from "./providers/github";
 import { kuaishouLinkPreviewProvider } from "./providers/kuaishou";
+import { neteaseLinkPreviewProvider } from "./providers/netease";
 import { pipixiaLinkPreviewProvider } from "./providers/pipixia";
+import { qqMusicLinkPreviewProvider } from "./providers/qqmusic";
 import { tiebaLinkPreviewProvider } from "./providers/tieba";
 import { tiktokLinkPreviewProvider } from "./providers/tiktok";
 import { twitterLinkPreviewProvider } from "./providers/twitter";
@@ -55,6 +57,8 @@ export const LINK_PREVIEW_PROVIDERS: readonly RendererLinkPreviewProvider[] = [
     pipixiaLinkPreviewProvider,
     zuiyouLinkPreviewProvider,
     coolapkLinkPreviewProvider,
+    qqMusicLinkPreviewProvider,
+    neteaseLinkPreviewProvider,
 ];
 
 export function isLinkPreviewProviderEnabled(

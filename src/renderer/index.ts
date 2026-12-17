@@ -19,6 +19,7 @@ import { MediaToolsRendererFeature } from "./features/media-tools";
 import { MessageInspectorRendererFeature } from "./features/message-inspector";
 import { ProfileLikeRendererFeature } from "./features/profile-like";
 import { QzoneRecomRendererFeature } from "./features/qzone-recom";
+import { ShortVideoRendererFeature } from "./features/short-video";
 import { SpecialTitleRendererFeature } from "./features/special-title";
 import { SynthIdRendererFeature } from "./features/synthid";
 import { applyDockConfig, disposeDockManager } from "./ui/dockable-dialog";
@@ -85,6 +86,7 @@ export function initRenderer(): () => void {
     const groupToolsFeature = new GroupToolsRendererFeature();
     const messageInspectorFeature = new MessageInspectorRendererFeature();
     const mediaToolsFeature = new MediaToolsRendererFeature();
+    const shortVideoFeature = new ShortVideoRendererFeature();
     const forwardBuilderFeature = new ForwardBuilderRendererFeature();
     const forwardAvatarFeature = new ForwardAvatarRendererFeature();
     const keywordAlertFeature = new KeywordAlertRendererFeature();
@@ -107,6 +109,7 @@ export function initRenderer(): () => void {
         groupToolsFeature,
         messageInspectorFeature,
         mediaToolsFeature,
+        shortVideoFeature,
         forwardBuilderFeature,
         forwardAvatarFeature,
         keywordAlertFeature,

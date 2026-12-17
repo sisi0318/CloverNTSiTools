@@ -5,7 +5,9 @@ import { CoolapkLinkPreviewProvider } from "./providers/coolapk";
 import { DouyinLinkPreviewProvider } from "./providers/douyin";
 import { GitHubLinkPreviewProvider } from "./providers/github";
 import { KuaishouLinkPreviewProvider } from "./providers/kuaishou";
+import { NeteaseLinkPreviewProvider } from "./providers/netease";
 import { PipixiaLinkPreviewProvider } from "./providers/pipixia";
+import { QqMusicLinkPreviewProvider } from "./providers/qqmusic";
 import { TiebaLinkPreviewProvider } from "./providers/tieba";
 import { TikTokLinkPreviewProvider } from "./providers/tiktok";
 import { TwitterLinkPreviewProvider } from "./providers/twitter";
@@ -44,5 +46,7 @@ export function createMainLinkPreviewProviders(): MainLinkPreviewProvider[] {
         new PipixiaLinkPreviewProvider(),
         new ZuiyouLinkPreviewProvider(),
         new CoolapkLinkPreviewProvider(),
+        new QqMusicLinkPreviewProvider(),
+        new NeteaseLinkPreviewProvider(),
     ];
 }

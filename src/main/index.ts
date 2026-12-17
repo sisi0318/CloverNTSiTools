@@ -20,6 +20,7 @@ import { MediaToolsFeature } from "./features/media-tools";
 import { MessageInspectorFeature } from "./features/message-inspector";
 import { ProfileLikeFeature } from "./features/profile-like";
 import { QzoneRecomFeature } from "./features/qzone-recom";
+import { ShortVideoFeature } from "./features/short-video";
 import { SpecialTitleFeature } from "./features/special-title";
 import { SynthIdFeature } from "./features/synthid";
 
@@ -64,6 +65,7 @@ export function initMain(ctx: CloverContext): void {
     const groupExtFeature = new GroupExtFeature();
     const messageInspectorFeature = new MessageInspectorFeature();
     const mediaToolsFeature = new MediaToolsFeature();
+    const shortVideoFeature = new ShortVideoFeature();
     const forwardBuilderFeature = new ForwardBuilderFeature();
     const keywordAlertFeature = new KeywordAlertFeature();
     const qzoneRecomFeature = new QzoneRecomFeature();
@@ -78,6 +80,7 @@ export function initMain(ctx: CloverContext): void {
         groupExtFeature,
         messageInspectorFeature,
         mediaToolsFeature,
+        shortVideoFeature,
         forwardBuilderFeature,
         keywordAlertFeature,
         qzoneRecomFeature,

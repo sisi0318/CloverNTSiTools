@@ -14,6 +14,8 @@ export type LinkPreviewProviderId =
     | "pipixia"
     | "zuiyou"
     | "coolapk"
+    | "qqmusic"
+    | "netease"
     | (string & {});
 
 export type LinkPreviewBadgeTone =

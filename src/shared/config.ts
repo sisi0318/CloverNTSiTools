@@ -45,6 +45,8 @@ export interface MediaToolsConfig {
     enabled: boolean;
     contextMenuFileUrl: boolean;
     contextMenuVoiceTools: boolean;
+    preferShortVideo: boolean;
+    shortVideoMaxSizeMB: number;
 }
 
 export interface ForwardBuilderConfig {
@@ -159,6 +161,8 @@ export const DEFAULT_CONFIG: SiToolsConfig = {
         enabled: true,
         contextMenuFileUrl: true,
         contextMenuVoiceTools: true,
+        preferShortVideo: true,
+        shortVideoMaxSizeMB: 100,
     },
     forwardBuilder: {
         enabled: true,
@@ -412,6 +416,16 @@ export function normalizeConfig(
             contextMenuVoiceTools: asBool(
                 mt.contextMenuVoiceTools,
                 base.mediaTools.contextMenuVoiceTools,
+            ),
+            preferShortVideo: asBool(
+                mt.preferShortVideo,
+                base.mediaTools.preferShortVideo,
+            ),
+            shortVideoMaxSizeMB: asClampedInt(
+                mt.shortVideoMaxSizeMB,
+                base.mediaTools.shortVideoMaxSizeMB,
+                5,
+                500,
             ),
         },
         forwardBuilder: {

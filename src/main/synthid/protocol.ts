@@ -231,7 +231,15 @@ export function sniffSynthIdMimeType(fileName: string, data: Buffer): string {
             if (brand === "qt  ") {
                 return "video/quicktime";
             }
-            if (brand === "m4a ") {
+            const extLower = path.extname(fileName).toLowerCase();
+            const ftypBoxLen = Math.min(data.length, data.readUInt32BE(0) || 32);
+            const compatBrands = data.subarray(16, Math.min(ftypBoxLen, 64)).toString("ascii").toLowerCase();
+            if (
+                brand === "m4a "
+                || brand === "m4b "
+                || extLower === ".m4a"
+                || compatBrands.includes("m4a ")
+            ) {
                 return "audio/mp4";
             }
             return "video/mp4";

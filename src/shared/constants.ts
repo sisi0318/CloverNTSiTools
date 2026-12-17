@@ -32,6 +32,7 @@ export const BRIDGE_RPC = {
     GET_FILE_DOWNLOAD_URL: "getFileDownloadUrl",
     TRANSLATE_VOICE_TO_TEXT: "translateVoiceToText",
     EXPORT_VOICE_AUDIO: "exportVoiceAudio",
+    BYPASS_SHORT_VIDEO_ONCE: "bypassShortVideoOnce",
     SEND_FORWARD_NODES: "sendForwardNodes",
     GET_GROUP_OVERVIEW: "getGroupOverview",
     GROUP_ADMIN_MUTE: "groupAdminMute",

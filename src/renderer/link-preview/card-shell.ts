@@ -176,6 +176,12 @@ export const LINK_PREVIEW_CARD_STYLES = `
     background: var(--fill_standard_secondary, rgba(128, 128, 128, 0.1));
 }
 
+.sitools-link-card__thumb-wrap--square {
+    flex: 0 0 74px;
+    width: 74px;
+    height: 74px;
+}
+
 .sitools-link-card__thumb {
     display: block;
     width: 100%;
@@ -1049,7 +1055,13 @@ export function renderGenericLinkCardContent(
     }
 
     if (hasThumb && data.thumbnailUrl) {
-        const thumbWrap = helpers.createEl("div", "sitools-link-card__thumb-wrap");
+        const isSquareThumb = data.kind === "music";
+        const thumbWrap = helpers.createEl(
+            "div",
+            isSquareThumb
+                ? "sitools-link-card__thumb-wrap sitools-link-card__thumb-wrap--square"
+                : "sitools-link-card__thumb-wrap",
+        );
         const img = helpers.createEl("img", "sitools-link-card__thumb");
         img.alt = "";
         img.loading = "lazy";

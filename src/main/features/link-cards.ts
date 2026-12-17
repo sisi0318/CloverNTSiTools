@@ -125,6 +125,12 @@ function resolveImageReferer(rawUrl: string): string | undefined {
     if (hostMatches(rawUrl, ["xhscdn.com"])) {
         return "https://www.xiaohongshu.com/";
     }
+    if (hostMatches(rawUrl, ["gtimg.cn", "y.qq.com"])) {
+        return "https://y.qq.com/";
+    }
+    if (hostMatches(rawUrl, ["music.126.net"])) {
+        return "https://music.163.com/";
+    }
     return undefined;
 }
 
