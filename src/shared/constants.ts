@@ -67,8 +67,6 @@ export const BRIDGE_RPC = {
     CLEAR_SYNTHID_CACHE: "clearSynthIdCache",
     DETECT_SYNTHID_MESSAGE: "detectSynthIdMessage",
     DETECT_SYNTHID_LOCAL_FILE: "detectSynthIdLocalFile",
-    GET_TASK_MANAGER_SNAPSHOT: "getTaskManagerSnapshot",
-    TASK_MANAGER_ACTION: "taskManagerAction",
 } as const;
 
 export const BRIDGE_STREAM = {

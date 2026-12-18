@@ -80,10 +80,6 @@ import type {
     SynthIdDetectResult,
     SynthIdSaveCredentialsRequest,
     SynthIdSettingsStatus,
-    TaskManagerActionRequest,
-    TaskManagerActionResult,
-    TaskManagerSnapshot,
-    TaskManagerSnapshotRequest,
     TranslateVoiceRequest,
     TranslateVoiceResult,
 } from "../shared";
@@ -579,24 +575,6 @@ export const siToolsApi = {
         return pluginBridge.call<SynthIdDetectResult>(
             BRIDGE_RPC.DETECT_SYNTHID_LOCAL_FILE,
             req ?? {},
-        );
-    },
-
-    getTaskManagerSnapshot(
-        req?: TaskManagerSnapshotRequest,
-    ): Promise<TaskManagerSnapshot> {
-        return pluginBridge.call<TaskManagerSnapshot>(
-            BRIDGE_RPC.GET_TASK_MANAGER_SNAPSHOT,
-            req ?? {},
-        );
-    },
-
-    taskManagerAction(
-        req: TaskManagerActionRequest,
-    ): Promise<TaskManagerActionResult> {
-        return pluginBridge.call<TaskManagerActionResult>(
-            BRIDGE_RPC.TASK_MANAGER_ACTION,
-            req,
         );
     },
 

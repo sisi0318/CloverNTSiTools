@@ -97,14 +97,6 @@ export interface FloatingUiConfig {
     defaultPlacement: FloatingWindowPlacement;
 }
 
-export type TaskManagerRefreshInterval = 1000 | 2000 | 5000;
-
-export interface TaskManagerConfig {
-    enabled: boolean;
-    sidebarButton: boolean;
-    refreshIntervalMs: TaskManagerRefreshInterval;
-}
-
 export interface SiToolsConfig {
     specialTitle: SpecialTitleConfig;
     marketEmoji: MarketEmojiConfig;
@@ -119,7 +111,6 @@ export interface SiToolsConfig {
     linkCards: LinkCardsConfig;
     synthId: SynthIdConfig;
     floatingUi: FloatingUiConfig;
-    taskManager: TaskManagerConfig;
 }
 
 export type DeepPartial<T> = {
@@ -208,11 +199,6 @@ export const DEFAULT_CONFIG: SiToolsConfig = {
     floatingUi: {
         dockEdge: "bottom-right",
         defaultPlacement: "center",
-    },
-    taskManager: {
-        enabled: true,
-        sidebarButton: true,
-        refreshIntervalMs: 2000,
     },
 };
 
@@ -326,14 +312,6 @@ function asWindowPlacement(
         : fallback;
 }
 
-function asTaskManagerInterval(
-    value: unknown,
-    fallback: TaskManagerRefreshInterval,
-): TaskManagerRefreshInterval {
-    const n = Number(value);
-    return n === 1000 || n === 2000 || n === 5000 ? n : fallback;
-}
-
 export function normalizeConfig(
     input: unknown,
     base: SiToolsConfig = DEFAULT_CONFIG,
@@ -352,7 +330,6 @@ export function normalizeConfig(
     const lc = isRecord(root.linkCards) ? root.linkCards : {};
     const sid = isRecord(root.synthId) ? root.synthId : {};
     const fui = isRecord(root.floatingUi) ? root.floatingUi : {};
-    const tm = isRecord(root.taskManager) ? root.taskManager : {};
 
     return {
         specialTitle: {
@@ -511,14 +488,6 @@ export function normalizeConfig(
             defaultPlacement: asWindowPlacement(
                 fui.defaultPlacement,
                 base.floatingUi.defaultPlacement,
-            ),
-        },
-        taskManager: {
-            enabled: asBool(tm.enabled, base.taskManager.enabled),
-            sidebarButton: asBool(tm.sidebarButton, base.taskManager.sidebarButton),
-            refreshIntervalMs: asTaskManagerInterval(
-                tm.refreshIntervalMs,
-                base.taskManager.refreshIntervalMs,
             ),
         },
     };

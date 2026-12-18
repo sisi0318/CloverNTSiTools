@@ -8,7 +8,6 @@ import type {
     PluginStatus,
     SiToolsConfig,
     SynthIdSettingsStatus,
-    TaskManagerRefreshInterval,
 } from "../../shared";
 
 import { ui } from "clover:renderer";
@@ -16,10 +15,6 @@ import { PLUGIN_NAME, PLUGIN_VERSION, SYNTHID_BROWSER_EXTRACT_SNIPPET } from "..
 import { rendererLog, siToolsApi } from "../bridge-client";
 import { isLinkPreviewProviderEnabled, LINK_PREVIEW_PROVIDERS } from "../link-preview";
 import { closeSynthIdDialog, openSynthIdDialog } from "./synthid-dialog";
-import {
-    disposeStandaloneTaskManagerDialog,
-    openStandaloneTaskManagerDialog,
-} from "./task-manager-dialog";
 
 const { alert, button, group, input, numberInput, row, select, tag, toggle } = ui.components;
 
@@ -1503,60 +1498,8 @@ export function registerSiToolsSettingsPage(): () => void {
                     }),
                 ]);
 
-                const tm = cfg.taskManager;
-                const taskManagerGroup = group("QQ 任务管理器", [
-                    row({
-                        title: "启用 QQ 任务管理器",
-                        tip: "查看各界面/进程内存与 CPU 占用、一键整理内存，快捷键 Shift+Esc 随时呼出",
-                        tail: [
-                            button("立即打开", {
-                                variant: "secondary",
-                                disabled: !tm.enabled,
-                                onClick: () => {
-                                    openStandaloneTaskManagerDialog(tm);
-                                },
-                            }),
-                            toggle({
-                                checked: tm.enabled,
-                                onChange: enabled => {
-                                    void applyPatch({ taskManager: { enabled } });
-                                },
-                            }),
-                        ],
-                    }),
-                    row({
-                        title: "左侧导航栏入口按钮",
-                        disabled: !tm.enabled,
-                        tail: toggle({
-                            checked: tm.sidebarButton,
-                            disabled: !tm.enabled,
-                            onChange: sidebarButton => {
-                                void applyPatch({ taskManager: { sidebarButton } });
-                            },
-                        }),
-                    }),
-                    row({
-                        title: "默认采样间隔",
-                        disabled: !tm.enabled,
-                        tail: select<string>({
-                            value: String(tm.refreshIntervalMs),
-                            disabled: !tm.enabled,
-                            options: [
-                                { value: "1000", label: "1 秒" },
-                                { value: "2000", label: "2 秒" },
-                                { value: "5000", label: "5 秒" },
-                            ],
-                            onChange: val => {
-                                const refreshIntervalMs = Number(val) as TaskManagerRefreshInterval;
-                                void applyPatch({ taskManager: { refreshIntervalMs } });
-                            },
-                        }),
-                    }),
-                ]);
-
                 nodes.push(
                     floatingUiGroup,
-                    taskManagerGroup,
                     qzoneRecomGroup,
                     linkCardsGroup,
                     synthIdGroup,
@@ -1579,7 +1522,6 @@ export function registerSiToolsSettingsPage(): () => void {
                 disposed = true;
                 ghTokenDraft = "";
                 ghTestedToken = "";
-                disposeStandaloneTaskManagerDialog();
             };
         },
     });

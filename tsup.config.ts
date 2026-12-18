@@ -34,15 +34,6 @@ export default defineConfig([
         },
     },
     {
-        entry: { preload: "src/preload.ts" },
-        format: ["esm"],
-        platform: "node",
-        target: "node22",
-        external: runtimeExternals,
-        outDir,
-        outExtension: () => ({ js: ".js" }),
-    },
-    {
         entry: { renderer: "src/renderer.ts" },
         format: ["esm"],
         platform: "browser",
