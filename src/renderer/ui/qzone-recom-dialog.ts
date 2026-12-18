@@ -409,6 +409,17 @@ body.q-theme-tokens-dark .sitools-qz-author__name {
     object-fit: contain;
 }
 
+.sitools-qz-media--single .sitools-qz-media-item[data-qz-locked-size="1"] img {
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+}
+
+.sitools-qz-media-item img:not([src]),
+.sitools-qz-cmt-img:not([src]) {
+    opacity: 0;
+}
+
 .sitools-qz-media--grid-2 {
     display: grid;
     grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -463,10 +474,9 @@ body.q-theme-tokens-dark .sitools-qz-author__name {
     width: 46px;
     height: 46px;
     border-radius: 50%;
-    background: rgba(0, 0, 0, 0.54);
+    background: rgba(0, 0, 0, 0.62);
     color: #ffffff;
     box-shadow: 0 4px 14px rgba(0, 0, 0, 0.28);
-    backdrop-filter: blur(4px);
     padding-left: 2px;
     box-sizing: border-box;
 }
@@ -1161,6 +1171,7 @@ function appendRichText(container: HTMLElement, rawText: string): void {
         img.src = `https://qzonestyle.gtimg.cn/qzone/em/${emId}@2x.gif`;
         img.alt = `[${emId}]`;
         img.loading = "lazy";
+        img.decoding = "async";
         img.onerror = () => {
             if (!img.dataset.fallback) {
                 img.dataset.fallback = "1";
@@ -1188,6 +1199,7 @@ function createAvatar(avatarUrl: string, nickname: string, className: string): H
         img.src = avatarUrl;
         img.alt = "";
         img.loading = "lazy";
+        img.decoding = "async";
         img.onerror = () => {
             img.remove();
             wrap.textContent = fallbackChar;
@@ -1210,8 +1222,90 @@ async function copyTextSafe(text: string, successTip: string): Promise<void> {
     }
 }
 
-const MAX_LIVE_FEEDS = 60;
+const MAX_LIVE_FEEDS = 35;
 const MAX_CLOSED_CACHE_FEEDS = 15;
+const MEDIA_VIEWPORT_MARGIN = "550px 0px";
+
+/**
+ * 将 Qzone 列表卡片里的超高分辨率原图/大图 (如 !/b 1600×2844) 按显示容器降档为合适缩略图，
+ * 避免解码位图与 GPU 纹理暴涨；点击打开灯箱时仍保留原始 originUrl 高清原图。
+ */
+function resolveQzoneListThumbUrl(
+    rawUrl: string,
+    mode: "single" | "grid-2" | "grid-3" | "comment",
+): string {
+    const clean = (rawUrl || "").trim();
+    if (!clean) {
+        return "";
+    }
+    if (!/qpic\.cn|photo\.store\.qq\.com/i.test(clean)) {
+        return clean;
+    }
+    const specMatch = clean.match(/!\/([a-zA-Z0-9_]+)(?=[&#?]|$)/);
+    if (!specMatch) {
+        return clean;
+    }
+    const curSpec = specMatch[1]!.toLowerCase();
+    // 3 列九宫格 (<=148px) 与评论小图 (84px) 使用 !/m (短边 200px，位图仅 ~0.25 MB)
+    if (mode === "grid-3" || mode === "comment") {
+        if (curSpec === "b" || curSpec === "c" || curSpec === "r" || curSpec === "s" || curSpec === "d" || curSpec === "e" || curSpec === "f" || curSpec === "w") {
+            return clean.replace(/!\/[a-zA-Z0-9_]+(?=[&#?]|$)/, "!/m");
+        }
+        return clean;
+    }
+    // 单图 (<=380×400) 与 2 列网格 (<=197×197) 将 !/b 等大图降档到 !/c (短边 640px，兼顾高分屏清晰度且省 3~6 倍显存)
+    if (curSpec === "b" || curSpec === "r" || curSpec === "s" || curSpec === "d" || curSpec === "e" || curSpec === "f" || curSpec === "w") {
+        return clean.replace(/!\/[a-zA-Z0-9_]+(?=[&#?]|$)/, "!/c");
+    }
+    return clean;
+}
+
+function attachLazyMediaHandlers(img: HTMLImageElement, thumbUrl: string, fallbackUrl: string, lockCellOnLoad?: HTMLElement): void {
+    img.dataset.qzSrc = thumbUrl;
+    if (fallbackUrl && fallbackUrl !== thumbUrl) {
+        img.dataset.qzFallbackSrc = fallbackUrl;
+    }
+    img.decoding = "async";
+    img.referrerPolicy = "no-referrer";
+    img.onload = () => {
+        if (lockCellOnLoad && !lockCellOnLoad.dataset.qzLockedSize && img.naturalWidth > 0 && img.naturalHeight > 0) {
+            const rect = img.getBoundingClientRect();
+            if (rect.width > 0 && rect.height > 0) {
+                lockCellOnLoad.style.width = `${Math.round(rect.width)}px`;
+                lockCellOnLoad.style.height = `${Math.round(rect.height)}px`;
+                lockCellOnLoad.dataset.qzLockedSize = "1";
+            }
+        }
+    };
+    img.onerror = () => {
+        const fb = img.dataset.qzFallbackSrc;
+        if (fb && img.getAttribute("src") && img.dataset.qzSrc !== fb) {
+            img.dataset.qzSrc = fb;
+            delete img.dataset.qzFallbackSrc;
+            img.src = fb;
+        }
+    };
+}
+
+function unloadMediaSrcKeepDataset(root: ParentNode | null): void {
+    if (!root) {
+        return;
+    }
+    for (const video of root.querySelectorAll("video")) {
+        try {
+            video.pause();
+            video.removeAttribute("src");
+            video.removeAttribute("poster");
+            video.load();
+        }
+        catch {}
+    }
+    for (const img of root.querySelectorAll<HTMLImageElement>("img[data-qz-src]")) {
+        if (img.getAttribute("src")) {
+            img.removeAttribute("src");
+        }
+    }
+}
 
 function releaseMediaNodes(root: ParentNode | null): void {
     if (!root) {
@@ -1246,6 +1340,7 @@ export class QzoneRecomDialog {
     private activeMenuEl: HTMLDivElement | null = null;
     private lightboxEl: HTMLDivElement | null = null;
     private sentinelObserver: IntersectionObserver | null = null;
+    private mediaObserver: IntersectionObserver | null = null;
     private menuListenerBound = false;
 
     private config: QzoneRecomConfig;
@@ -1342,6 +1437,7 @@ export class QzoneRecomDialog {
         this.closeContextMenu();
         this.closeLightbox();
         this.disconnectSentinel();
+        this.disconnectMediaObserver();
         this.clearShellDom();
         this.feeds = [];
         this.feedIds.clear();
@@ -1366,8 +1462,79 @@ export class QzoneRecomDialog {
         this.sentinelObserver = null;
     }
 
+    private disconnectMediaObserver(): void {
+        this.mediaObserver?.disconnect();
+        this.mediaObserver = null;
+    }
+
+    private ensureMediaObserver(): IntersectionObserver | null {
+        if (!this.scrollEl || !this.isOpen() || this.dockHandle?.isMinimized()) {
+            return null;
+        }
+        if (this.mediaObserver) {
+            return this.mediaObserver;
+        }
+        this.mediaObserver = new IntersectionObserver(
+            entries => {
+                if (!this.isOpen() || this.dockHandle?.isMinimized()) {
+                    return;
+                }
+                for (const entry of entries) {
+                    const img = entry.target as HTMLImageElement;
+                    const desiredSrc = img.dataset.qzSrc;
+                    if (!desiredSrc) {
+                        continue;
+                    }
+                    if (entry.isIntersecting) {
+                        if (img.getAttribute("src") !== desiredSrc) {
+                            img.src = desiredSrc;
+                        }
+                    }
+                    else if (img.getAttribute("src")) {
+                        // 离开视口缓冲带后立即释放解码位图与 GPU 纹理，保持占位尺寸不抖动
+                        const cell = img.parentElement;
+                        if (
+                            cell
+                            && cell.classList.contains("sitools-qz-media-item")
+                            && !cell.dataset.qzLockedSize
+                            && img.complete
+                            && img.naturalWidth > 0
+                        ) {
+                            const rect = img.getBoundingClientRect();
+                            if (rect.width > 0 && rect.height > 0) {
+                                cell.style.width = `${Math.round(rect.width)}px`;
+                                cell.style.height = `${Math.round(rect.height)}px`;
+                                cell.dataset.qzLockedSize = "1";
+                            }
+                        }
+                        img.removeAttribute("src");
+                    }
+                }
+            },
+            {
+                root: this.scrollEl,
+                rootMargin: MEDIA_VIEWPORT_MARGIN,
+            },
+        );
+        return this.mediaObserver;
+    }
+
+    private observeLazyMediaIn(root: ParentNode | null): void {
+        if (!root) {
+            return;
+        }
+        const obs = this.ensureMediaObserver();
+        if (!obs) {
+            return;
+        }
+        for (const img of root.querySelectorAll<HTMLImageElement>("img[data-qz-src]")) {
+            obs.observe(img);
+        }
+    }
+
     private clearShellDom(): void {
         this.disconnectSentinel();
+        this.disconnectMediaObserver();
         releaseMediaNodes(this.shellEl);
         this.shellEl?.replaceChildren();
         this.scrollEl = null;
@@ -1435,6 +1602,26 @@ export class QzoneRecomDialog {
             sideWidth: "540px",
             cornerWidth: "460px",
             onClose: () => this.close(),
+            onMinimizedChange: minimized => {
+                if (!this.isOpen()) {
+                    return;
+                }
+                if (minimized) {
+                    if (this.scrollEl) {
+                        this.savedListScrollTop = this.scrollEl.scrollTop;
+                    }
+                    this.closeContextMenu();
+                    this.closeLightbox();
+                    this.disconnectMediaObserver();
+                    unloadMediaSrcKeepDataset(this.shellEl);
+                }
+                else {
+                    this.disconnectMediaObserver();
+                    if (this.scrollEl) {
+                        this.observeLazyMediaIn(this.scrollEl);
+                    }
+                }
+            },
             onEscape: () => {
                 if (this.lightboxEl) {
                     this.closeLightbox();
@@ -1676,10 +1863,16 @@ export class QzoneRecomDialog {
 
         if (newItems.length > 0) {
             const frag = document.createDocumentFragment();
+            const addedCards: HTMLElement[] = [];
             for (const item of newItems) {
-                frag.append(this.buildFeedCard(item, false));
+                const card = this.buildFeedCard(item, false);
+                addedCards.push(card);
+                frag.append(card);
             }
             this.feedListEl.append(frag);
+            for (const card of addedCards) {
+                this.observeLazyMediaIn(card);
+            }
         }
 
         // 限制列表窗口上限，避免无限滚动导致 DOM 与解码图像无限膨胀
@@ -2070,9 +2263,14 @@ export class QzoneRecomDialog {
         if (feed.media.length > 0) {
             const mediaWrap = document.createElement("div");
             const count = feed.media.length;
-            const gridCls = count === 1
-                ? "sitools-qz-media sitools-qz-media--single"
+            const thumbMode: "single" | "grid-2" | "grid-3" = count === 1
+                ? "single"
                 : count === 2 || count === 4
+                    ? "grid-2"
+                    : "grid-3";
+            const gridCls = thumbMode === "single"
+                ? "sitools-qz-media sitools-qz-media--single"
+                : thumbMode === "grid-2"
                     ? "sitools-qz-media sitools-qz-media--grid-2"
                     : "sitools-qz-media sitools-qz-media--grid-3";
             mediaWrap.className = gridCls;
@@ -2080,13 +2278,20 @@ export class QzoneRecomDialog {
             feed.media.slice(0, 9).forEach((m, idx) => {
                 const cell = document.createElement("div");
                 cell.className = "sitools-qz-media-item";
-                const imgUrl = m.thumbUrl || m.originUrl;
-                if (imgUrl) {
+                const rawThumbUrl = m.thumbUrl || m.originUrl;
+                const listThumbUrl = resolveQzoneListThumbUrl(rawThumbUrl, thumbMode);
+                if (listThumbUrl) {
+                    if (thumbMode === "single" && m.width > 0 && m.height > 0) {
+                        const scale = Math.min(1, 380 / m.width, 400 / m.height);
+                        const boxW = Math.max(80, Math.round(m.width * scale));
+                        const boxH = Math.max(80, Math.round(m.height * scale));
+                        cell.style.width = `${boxW}px`;
+                        cell.style.height = `${boxH}px`;
+                        cell.dataset.qzLockedSize = "1";
+                    }
                     const img = document.createElement("img");
-                    img.src = imgUrl;
                     img.alt = "";
-                    img.loading = "lazy";
-                    img.referrerPolicy = "no-referrer";
+                    attachLazyMediaHandlers(img, listThumbUrl, rawThumbUrl, thumbMode === "single" ? cell : undefined);
                     cell.append(img);
                 }
                 else if (m.type === "video") {
@@ -2214,9 +2419,8 @@ export class QzoneRecomDialog {
                         for (const imgUrl of cmt.images.slice(0, 2)) {
                             const im = document.createElement("img");
                             im.className = "sitools-qz-cmt-img";
-                            im.src = imgUrl;
                             im.alt = "";
-                            im.loading = "lazy";
+                            attachLazyMediaHandlers(im, resolveQzoneListThumbUrl(imgUrl, "comment"), imgUrl);
                             im.addEventListener("click", e => {
                                 e.stopPropagation();
                                 this.openLightbox(
@@ -2358,9 +2562,8 @@ export class QzoneRecomDialog {
                 for (const imgUrl of cmt.images) {
                     const im = document.createElement("img");
                     im.className = "sitools-qz-cmt-img";
-                    im.src = imgUrl;
                     im.alt = "";
-                    im.loading = "lazy";
+                    attachLazyMediaHandlers(im, resolveQzoneListThumbUrl(imgUrl, "comment"), imgUrl);
                     im.addEventListener("click", () => {
                         this.openLightbox(
                             cmt.images.map(u => ({
@@ -2661,5 +2864,8 @@ export class QzoneRecomDialog {
         else if (preserveScrollTop > 0 && prevScroll) {
             scroll.scrollTop = preserveScrollTop;
         }
+
+        // 启动视口懒加载 + 离屏自动卸载观察器（收折状态跳过，展开时自动恢复）
+        this.observeLazyMediaIn(scroll);
     }
 }

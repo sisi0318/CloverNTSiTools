@@ -23,6 +23,7 @@ import { QzoneRecomFeature } from "./features/qzone-recom";
 import { ShortVideoFeature } from "./features/short-video";
 import { SpecialTitleFeature } from "./features/special-title";
 import { SynthIdFeature } from "./features/synthid";
+import { TaskManagerFeature } from "./features/task-manager";
 
 export function initMain(ctx: CloverContext): void {
     const log = ctx.logger;
@@ -71,6 +72,7 @@ export function initMain(ctx: CloverContext): void {
     const qzoneRecomFeature = new QzoneRecomFeature();
     const linkCardsFeature = new LinkCardsFeature();
     const synthIdFeature = new SynthIdFeature();
+    const taskManagerFeature = new TaskManagerFeature();
     const features: MainFeature[] = [
         specialTitleFeature,
         marketEmojiFeature,
@@ -86,6 +88,7 @@ export function initMain(ctx: CloverContext): void {
         qzoneRecomFeature,
         linkCardsFeature,
         synthIdFeature,
+        taskManagerFeature,
     ];
 
     const env: MainFeatureEnv = {

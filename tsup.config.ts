@@ -14,7 +14,7 @@ const runtimeExternals: (string | RegExp)[] = [
 ];
 
 mkdirSync(outDir, { recursive: true });
-for (const stale of ["main.js", "renderer.js", "clover.json"]) {
+for (const stale of ["main.js", "preload.js", "renderer.js", "clover.json"]) {
     rmSync(`${outDir}/${stale}`, { recursive: true, force: true });
 }
 
@@ -32,6 +32,15 @@ export default defineConfig([
             cpSync("clover.json", `${outDir}/clover.json`);
             return Promise.resolve();
         },
+    },
+    {
+        entry: { preload: "src/preload.ts" },
+        format: ["esm"],
+        platform: "node",
+        target: "node22",
+        external: runtimeExternals,
+        outDir,
+        outExtension: () => ({ js: ".js" }),
     },
     {
         entry: { renderer: "src/renderer.ts" },

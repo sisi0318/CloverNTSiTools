@@ -1,17 +1,20 @@
 import type { CloverIpcCallContext } from "@clovernt/sdk";
+import type { ShortVideoStatusEventPayload } from "../../shared";
 import type { MainFeature, MainFeatureEnv } from "./types";
 
 import * as crypto from "node:crypto";
 import * as fsSync from "node:fs";
 import * as fs from "node:fs/promises";
 import * as path from "node:path";
-import { BRIDGE_RPC } from "../../shared";
+import { BRIDGE_RPC, BRIDGE_STREAM } from "../../shared";
 import { inspectMp4Video, isShortVideoCandidatePath } from "./short-video-mp4";
 
 const SUPPORTED_CHAT_TYPES = new Set([1, 2, 100]);
 const BYPASS_TTL_MS = 4_000;
 const THUMB_MAX_EDGE = 720;
 const THUMB_CAPTURE_TIMEOUT_MS = 6_000;
+const TRACKED_VIDEO_TTL_MS = 10 * 60_000;
+const MAX_TRACKED_VIDEOS = 64;
 
 interface SendMsgEnvelope {
     chatType: number;
@@ -271,13 +274,22 @@ export class ShortVideoFeature implements MainFeature {
 
     private env!: MainFeatureEnv;
     private stopIpc: (() => void) | null = null;
+    private stopPush: (() => void) | null = null;
     private bypassUntil = 0;
     private probeDir = "";
+    private readonly convertedVideos = new Map<string, number>();
 
     init(env: MainFeatureEnv): void {
         this.env = env;
         const { ctx } = env;
         this.probeDir = path.join(ctx.dataDir, "short-video-probe");
+
+        ctx.bridge.createStream(BRIDGE_STREAM.SHORT_VIDEO_STATUS, {
+            exposure: "renderer",
+            capacity: 32,
+            maxBatchSize: 8,
+            overflow: "dropOldest",
+        });
 
         ctx.bridge.handle(
             BRIDGE_RPC.BYPASS_SHORT_VIDEO_ONCE,
@@ -297,12 +309,170 @@ export class ShortVideoFeature implements MainFeature {
             },
             { priority: -10 },
         );
+
+        // 监听 NTKernel 消息状态更新与富媒体上传完成推送，
+        // 补齐 PC QQNT VideoElement 仅监听下载完成而不监听上传完成导致进度圈停在 99% 的状态缺口
+        this.stopPush = ctx.ipc.onPush(
+            /(?:^|\/)(?:onMsgInfoListUpdate|onAddSendMsg|onRichMediaUploadComplete)$/i,
+            (payload, pushCtx) => {
+                this.handleKernelPush(payload, pushCtx.command);
+            },
+        );
     }
 
     dispose(): void {
         this.stopIpc?.();
         this.stopIpc = null;
+        this.stopPush?.();
+        this.stopPush = null;
+        this.convertedVideos.clear();
         this.bypassUntil = 0;
+    }
+
+    private trackConvertedVideo(md5: string): void {
+        const key = md5.trim().toLowerCase();
+        if (!key) {
+            return;
+        }
+        const now = Date.now();
+        this.convertedVideos.set(key, now);
+        if (this.convertedVideos.size > MAX_TRACKED_VIDEOS) {
+            for (const [k, ts] of this.convertedVideos) {
+                if (now - ts > TRACKED_VIDEO_TTL_MS || this.convertedVideos.size > MAX_TRACKED_VIDEOS) {
+                    this.convertedVideos.delete(k);
+                }
+            }
+        }
+    }
+
+    private isTrackedVideo(md5: string): boolean {
+        const key = md5.trim().toLowerCase();
+        if (!key) {
+            return false;
+        }
+        const ts = this.convertedVideos.get(key);
+        if (ts === undefined) {
+            return false;
+        }
+        if (Date.now() - ts > TRACKED_VIDEO_TTL_MS) {
+            this.convertedVideos.delete(key);
+            return false;
+        }
+        return true;
+    }
+
+    private extractPushMsgRecords(payload: unknown, out: Record<string, unknown>[], depth = 0): void {
+        if (depth > 4 || payload === null || payload === undefined) {
+            return;
+        }
+        if (Array.isArray(payload)) {
+            for (const item of payload) {
+                this.extractPushMsgRecords(item, out, depth + 1);
+            }
+            return;
+        }
+        if (!isRecord(payload)) {
+            return;
+        }
+        if (Array.isArray(payload.elements) && (typeof payload.msgId === "string" || typeof payload.msgId === "number")) {
+            out.push(payload);
+            return;
+        }
+        for (const key of ["msgList", "msgs", "msgRecord", "payload", "data"]) {
+            if (key in payload) {
+                this.extractPushMsgRecords(payload[key], out, depth + 1);
+            }
+        }
+    }
+
+    private handleKernelPush(payload: unknown, command: string): void {
+        const lowerCmd = command.toLowerCase();
+        if (lowerCmd.includes("onrichmediauploadcomplete")) {
+            const items: Record<string, unknown>[] = [];
+            const walkUpload = (node: unknown, depth = 0): void => {
+                if (depth > 3 || node === null || node === undefined) {
+                    return;
+                }
+                if (Array.isArray(node)) {
+                    for (const entry of node) {
+                        walkUpload(entry, depth + 1);
+                    }
+                    return;
+                }
+                if (!isRecord(node)) {
+                    return;
+                }
+                if ("msgId" in node || "fileMd5" in node || "videoMd5" in node || "msgElementId" in node) {
+                    items.push(node);
+                    return;
+                }
+                for (const key of ["notifyInfo", "info", "data", "payload"]) {
+                    if (key in node) {
+                        walkUpload(node[key], depth + 1);
+                    }
+                }
+            };
+            walkUpload(payload);
+            for (const info of items) {
+                const msgId = asStr(info.msgId);
+                const elementId = asStr(info.msgElementId || info.elementId);
+                const md5 = asStr(info.videoMd5 || info.fileMd5 || info.md5HexStr).toLowerCase();
+                if ((md5 && this.isTrackedVideo(md5)) || (msgId && asInt(info.fileType) === 2)) {
+                    this.publishStatus({
+                        msgId,
+                        elementId,
+                        videoMd5: md5,
+                        sendStatus: 2,
+                    });
+                }
+            }
+            return;
+        }
+
+        const records: Record<string, unknown>[] = [];
+        this.extractPushMsgRecords(payload, records);
+        for (const rec of records) {
+            const sendStatus = asInt(rec.sendStatus);
+            // 仅关注最终态：2 = 已发送，0 = 发送失败
+            if (sendStatus !== 2 && sendStatus !== 0) {
+                continue;
+            }
+            const msgId = asStr(rec.msgId);
+            const elements = Array.isArray(rec.elements) ? rec.elements : [];
+            for (const rawEl of elements) {
+                if (!isRecord(rawEl) || asInt(rawEl.elementType) !== 5 || !isRecord(rawEl.videoElement)) {
+                    continue;
+                }
+                const videoEl = rawEl.videoElement;
+                const videoMd5 = asStr(videoEl.videoMd5 || videoEl.originVideoMd5).toLowerCase();
+                const isSelf = asInt(rec.sendType) === 1;
+                if (!this.isTrackedVideo(videoMd5) && !isSelf) {
+                    continue;
+                }
+                // 修正已发送小视频的传输状态字段，避免渲染进程残留 99% 上传态
+                if (sendStatus === 2) {
+                    if (asInt(videoEl.transferStatus) !== 4) {
+                        videoEl.transferStatus = 4;
+                    }
+                    if (asInt(videoEl.progress) > 0 && asInt(videoEl.progress) < 100) {
+                        videoEl.progress = 0;
+                    }
+                }
+                this.publishStatus({
+                    msgId,
+                    elementId: asStr(rawEl.elementId),
+                    videoMd5,
+                    sendStatus,
+                });
+            }
+        }
+    }
+
+    private publishStatus(event: ShortVideoStatusEventPayload): void {
+        try {
+            this.env.ctx.bridge.pushStream(BRIDGE_STREAM.SHORT_VIDEO_STATUS, event);
+        }
+        catch {}
     }
 
     private isEnabled(): boolean {
@@ -527,6 +697,7 @@ export class ShortVideoFeature implements MainFeature {
                         sourceVideoCodecFormat: codecFormat,
                     },
                 };
+                this.trackConvertedVideo(videoMd5);
 
                 this.env.ctx.logger.debug(
                     `ShortVideo converted (${path.basename(filePath)} -> ${path.basename(ntVideoPath)}, ${duration}s, ${thumb.width}x${thumb.height})`,

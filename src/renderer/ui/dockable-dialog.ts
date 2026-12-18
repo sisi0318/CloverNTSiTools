@@ -42,6 +42,8 @@ export interface DockableWindowOptions {
     compact?: boolean;
     /** 首次打开时的默认位置 */
     defaultPlacement?: WindowPlacement;
+    /** 收折/展开状态实际发生变化时触发（不会在拖拽移动时误触发） */
+    onMinimizedChange?: (minimized: boolean) => void;
 }
 
 export interface DockableWindowHandle {
@@ -457,7 +459,8 @@ body.q-theme-tokens-dark .sitools-dock-popover {
 
 .sitools-dock-tray:not([data-dragging="1"])[data-edge="bottom-right"] .sitools-dock-pill:hover,
 .sitools-dock-tray:not([data-dragging="1"])[data-edge="free"] .sitools-dock-pill:hover {
-    transform: translateY(-1px);
+    /* 避免 translateY 改变命中区导致边缘 hover 抖动，仅增强浮起阴影 */
+    filter: brightness(1.01);
 }
 
 /* Flush left / right edge: slim icon ear-tab at rest, expands smoothly on hover */
@@ -598,6 +601,7 @@ body.q-theme-tokens-dark .sitools-dock-pill__dot {
     font-size: 10.5px;
     font-weight: 500;
     color: var(--text_secondary, #7b818f);
+    font-variant-numeric: tabular-nums;
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
@@ -700,6 +704,7 @@ interface ManagedWindow {
     onClose: () => void;
     isOpen: () => boolean;
     onEscape: () => void;
+    onMinimizedChange?: (minimized: boolean) => void;
     compact: boolean;
     minimized: boolean;
     placement: WindowPlacement;
@@ -712,6 +717,7 @@ interface ManagedWindow {
     pillEl: HTMLDivElement | null;
     dragCleanup: (() => void) | null;
     elementPointerListener: (ev: PointerEvent) => void;
+    dockActionListener: (ev: Event) => void;
     destroy: () => void;
     destroyed: boolean;
 }
@@ -722,6 +728,7 @@ let dockListEl: HTMLDivElement | null = null;
 let popoverEl: HTMLDivElement | null = null;
 let popoverOwnerId = "";
 let snapGuideEl: HTMLDivElement | null = null;
+let lastSnapGuideTarget: WindowPlacement | null = null;
 let topZIndex = BASE_Z_INDEX;
 let globalKeyListener: ((ev: KeyboardEvent) => void) | null = null;
 let globalPointerDownListener: ((ev: PointerEvent) => void) | null = null;
@@ -914,7 +921,12 @@ function closePlacementPopover(): void {
 }
 
 function showSnapGuide(target: WindowPlacement | null): void {
-    if (!target || target === "center") {
+    const normalized = target && target !== "center" ? target : null;
+    if (normalized === lastSnapGuideTarget) {
+        return;
+    }
+    lastSnapGuideTarget = normalized;
+    if (!normalized) {
         snapGuideEl?.remove();
         snapGuideEl = null;
         return;
@@ -924,10 +936,10 @@ function showSnapGuide(target: WindowPlacement | null): void {
         snapGuideEl.className = "sitools-dock-snap-guide";
         document.body.append(snapGuideEl);
     }
-    if (target === "left") {
+    if (normalized === "left") {
         snapGuideEl.style.cssText = "top:12px;left:12px;bottom:12px;right:auto;width:min(440px,42vw);height:auto;";
     }
-    else if (target === "right") {
+    else if (normalized === "right") {
         snapGuideEl.style.cssText = "top:12px;right:12px;bottom:12px;left:auto;width:min(440px,42vw);height:auto;";
     }
     else {
@@ -935,12 +947,16 @@ function showSnapGuide(target: WindowPlacement | null): void {
     }
 }
 
-function clampDragOffsets(win: ManagedWindow): void {
-    const rect = win.element.getBoundingClientRect();
+function clampDragOffsets(win: ManagedWindow, cachedHalfW?: number, cachedHalfH?: number): void {
+    let halfW = cachedHalfW;
+    let halfH = cachedHalfH;
+    if (halfW === undefined || halfH === undefined) {
+        const rect = win.element.getBoundingClientRect();
+        halfW = Math.max(120, rect.width / 2);
+        halfH = Math.max(80, rect.height / 2);
+    }
     const vw = window.innerWidth;
     const vh = window.innerHeight;
-    const halfW = Math.max(120, rect.width / 2);
-    const halfH = Math.max(80, rect.height / 2);
     const maxOffsetX = Math.max(40, vw / 2 - 48);
     const maxOffsetY = Math.max(40, vh / 2 - 48);
     const limitX = Math.max(0, Math.min(maxOffsetX, vw / 2 - Math.min(halfW, vw / 2) + 80));
@@ -949,24 +965,48 @@ function clampDragOffsets(win: ManagedWindow): void {
     win.dragY = Math.max(-limitY, Math.min(limitY, win.dragY));
 }
 
-function applyWindowLayout(win: ManagedWindow): void {
-    win.element.dataset.sitoolsDockable = "1";
-    win.element.dataset.sitoolsPlacement = win.placement;
-    win.element.dataset.sitoolsMinimized = win.minimized ? "1" : "0";
-    if (win.compact) {
-        win.element.dataset.sitoolsCompact = "1";
+function setDatasetIfChanged(el: HTMLElement, key: string, val: string): void {
+    if (el.dataset[key] !== val) {
+        el.dataset[key] = val;
     }
-    win.element.style.zIndex = String(win.zIndex);
-    win.element.style.setProperty("--sitools-drag-x", `${Math.round(win.dragX)}px`);
-    win.element.style.setProperty("--sitools-drag-y", `${Math.round(win.dragY)}px`);
+}
+
+function applyWindowLayout(win: ManagedWindow): void {
+    setDatasetIfChanged(win.element, "sitoolsDockable", "1");
+    setDatasetIfChanged(win.element, "sitoolsDockId", win.id);
+    setDatasetIfChanged(win.element, "sitoolsDockTitle", win.title);
+    setDatasetIfChanged(win.element, "sitoolsPlacement", win.placement);
+    setDatasetIfChanged(win.element, "sitoolsMinimized", win.minimized ? "1" : "0");
+    if (win.compact) {
+        setDatasetIfChanged(win.element, "sitoolsCompact", "1");
+    }
+    const nextZ = String(win.zIndex);
+    if (win.element.style.zIndex !== nextZ) {
+        win.element.style.zIndex = nextZ;
+    }
+    const nextX = `${Math.round(win.dragX)}px`;
+    const nextY = `${Math.round(win.dragY)}px`;
+    if (win.element.style.getPropertyValue("--sitools-drag-x") !== nextX) {
+        win.element.style.setProperty("--sitools-drag-x", nextX);
+    }
+    if (win.element.style.getPropertyValue("--sitools-drag-y") !== nextY) {
+        win.element.style.setProperty("--sitools-drag-y", nextY);
+    }
 
     if (win.minimizeBtn) {
         const edgeLabel = DOCK_EDGE_LABELS[currentDockEdge];
-        win.minimizeBtn.title = `收折到${edgeLabel}（双击标题栏也可收折）`;
-        win.minimizeBtn.setAttribute("aria-label", `收折到${edgeLabel}`);
+        const nextTitle = `收折到${edgeLabel}（双击标题栏也可收折）`;
+        const nextAria = `收折到${edgeLabel}`;
+        if (win.minimizeBtn.title !== nextTitle) {
+            win.minimizeBtn.title = nextTitle;
+        }
+        if (win.minimizeBtn.getAttribute("aria-label") !== nextAria) {
+            win.minimizeBtn.setAttribute("aria-label", nextAria);
+        }
     }
     if (win.dockBtn) {
-        win.dockBtn.dataset.active = (popoverEl && popoverOwnerId === win.id) || win.placement !== "center" ? "1" : "0";
+        const nextActive = (popoverEl && popoverOwnerId === win.id) || win.placement !== "center" ? "1" : "0";
+        setDatasetIfChanged(win.dockBtn, "active", nextActive);
     }
 }
 
@@ -1162,6 +1202,9 @@ function buildMinimizedPill(win: ManagedWindow): HTMLDivElement {
     let startClientY = 0;
     let originLeft = 0;
     let originTop = 0;
+    let pillRafId = 0;
+    let pendingClientX = 0;
+    let pendingClientY = 0;
 
     pill.addEventListener("pointerdown", ev => {
         if (ev.button !== 0 || closeBtn.contains(ev.target as Node) || !dockTrayEl) {
@@ -1180,23 +1223,38 @@ function buildMinimizedPill(win: ManagedWindow): HTMLDivElement {
         catch {}
     });
 
+    const flushPillDrag = (): void => {
+        pillRafId = 0;
+        if (!dragging || !moved || !dockTrayEl) {
+            return;
+        }
+        const dx = pendingClientX - startClientX;
+        const dy = pendingClientY - startClientY;
+        freeTrayPos = {
+            x: originLeft + dx,
+            y: originTop + dy,
+            snap: "none",
+        };
+        applyDockTrayPosition(dockTrayEl);
+    };
+
     pill.addEventListener("pointermove", ev => {
         if (!dragging || !dockTrayEl) {
             return;
         }
+        pendingClientX = ev.clientX;
+        pendingClientY = ev.clientY;
         const dx = ev.clientX - startClientX;
         const dy = ev.clientY - startClientY;
         if (!moved && Math.hypot(dx, dy) > 4) {
             moved = true;
             dockTrayEl.dataset.dragging = "1";
+            // 贴边胶囊初次拖动时展开宽度会变化，重新锚定光标与胶囊左上角偏移避免跳变
+            const expandedRect = dockTrayEl.getBoundingClientRect();
+            originLeft = Math.min(originLeft, window.innerWidth - expandedRect.width);
         }
-        if (moved) {
-            freeTrayPos = {
-                x: originLeft + dx,
-                y: originTop + dy,
-                snap: "none",
-            };
-            applyDockTrayPosition(dockTrayEl);
+        if (moved && !pillRafId) {
+            pillRafId = window.requestAnimationFrame(flushPillDrag);
         }
     });
 
@@ -1205,6 +1263,10 @@ function buildMinimizedPill(win: ManagedWindow): HTMLDivElement {
             return;
         }
         dragging = false;
+        if (pillRafId) {
+            window.cancelAnimationFrame(pillRafId);
+            pillRafId = 0;
+        }
         const tray = dockTrayEl;
         if (tray) {
             delete tray.dataset.dragging;
@@ -1282,6 +1344,7 @@ function minimizeManagedWindow(win: ManagedWindow): void {
     if (win.destroyed || !win.isOpen()) {
         return;
     }
+    const wasMinimized = win.minimized;
     closePlacementPopover();
     win.minimized = true;
     applyWindowLayout(win);
@@ -1294,12 +1357,16 @@ function minimizeManagedWindow(win: ManagedWindow): void {
         updatePillContent(win);
     }
     applyDockTrayPosition(tray);
+    if (!wasMinimized) {
+        win.onMinimizedChange?.(true);
+    }
 }
 
 function restoreManagedWindow(win: ManagedWindow): void {
     if (win.destroyed) {
         return;
     }
+    const wasMinimized = win.minimized;
     win.minimized = false;
     win.pillEl?.remove();
     win.pillEl = null;
@@ -1309,6 +1376,9 @@ function restoreManagedWindow(win: ManagedWindow): void {
     if (win.placement === "center" && win.isOpen()) {
         clampDragOffsets(win);
         applyWindowLayout(win);
+    }
+    if (wasMinimized) {
+        win.onMinimizedChange?.(false);
     }
 }
 
@@ -1390,6 +1460,11 @@ function bindDragHandle(win: ManagedWindow, dragHandle: HTMLElement): () => void
     let startClientY = 0;
     let originDragX = 0;
     let originDragY = 0;
+    let cachedHalfW = 240;
+    let cachedHalfH = 200;
+    let pendingClientX = 0;
+    let pendingClientY = 0;
+    let dragRafId = 0;
     let snapCandidate: WindowPlacement | null = null;
 
     const onDblClick = (ev: MouseEvent): void => {
@@ -1411,14 +1486,18 @@ function bindDragHandle(win: ManagedWindow, dragHandle: HTMLElement): () => void
         startedDrag = false;
         startClientX = ev.clientX;
         startClientY = ev.clientY;
+        pendingClientX = ev.clientX;
+        pendingClientY = ev.clientY;
         snapCandidate = null;
 
+        const rect = win.element.getBoundingClientRect();
+        cachedHalfW = Math.max(120, rect.width / 2);
+        cachedHalfH = Math.max(80, rect.height / 2);
         if (win.placement === "center") {
             originDragX = win.dragX;
             originDragY = win.dragY;
         }
         else {
-            const rect = win.element.getBoundingClientRect();
             originDragX = rect.left + rect.width / 2 - window.innerWidth / 2;
             originDragY = rect.top + rect.height / 2 - window.innerHeight / 2;
         }
@@ -1429,10 +1508,44 @@ function bindDragHandle(win: ManagedWindow, dragHandle: HTMLElement): () => void
         catch {}
     };
 
+    const flushWindowDrag = (): void => {
+        dragRafId = 0;
+        if (!dragging || !startedDrag) {
+            return;
+        }
+        const dx = pendingClientX - startClientX;
+        const dy = pendingClientY - startClientY;
+        win.dragX = originDragX + dx;
+        win.dragY = originDragY + dy;
+        clampDragOffsets(win, cachedHalfW, cachedHalfH);
+
+        // 拖拽帧仅更新轻量 CSS 变量，不触发全量布局属性重写或同步回流
+        win.element.style.setProperty("--sitools-drag-x", `${Math.round(win.dragX)}px`);
+        win.element.style.setProperty("--sitools-drag-y", `${Math.round(win.dragY)}px`);
+
+        const vw = window.innerWidth;
+        const vh = window.innerHeight;
+        if (pendingClientX <= 38) {
+            snapCandidate = "left";
+        }
+        else if (pendingClientX >= vw - 38 && pendingClientY < vh - 120) {
+            snapCandidate = "right";
+        }
+        else if (pendingClientX >= vw - 130 && pendingClientY >= vh - 120) {
+            snapCandidate = "bottom-right";
+        }
+        else {
+            snapCandidate = null;
+        }
+        showSnapGuide(snapCandidate);
+    };
+
     const onPointerMove = (ev: PointerEvent): void => {
         if (!dragging) {
             return;
         }
+        pendingClientX = ev.clientX;
+        pendingClientY = ev.clientY;
         const dx = ev.clientX - startClientX;
         const dy = ev.clientY - startClientY;
         if (!startedDrag && Math.hypot(dx, dy) < 6) {
@@ -1443,30 +1556,15 @@ function bindDragHandle(win: ManagedWindow, dragHandle: HTMLElement): () => void
             win.element.dataset.sitoolsDragging = "1";
             if (win.placement !== "center") {
                 win.placement = "center";
+                applyWindowLayout(win);
+                const centerRect = win.element.getBoundingClientRect();
+                cachedHalfW = Math.max(120, centerRect.width / 2);
+                cachedHalfH = Math.max(80, centerRect.height / 2);
             }
         }
-
-        win.dragX = originDragX + dx;
-        win.dragY = originDragY + dy;
-        clampDragOffsets(win);
-        applyWindowLayout(win);
-
-        // Magnetic edge snap detection
-        const vw = window.innerWidth;
-        const vh = window.innerHeight;
-        if (ev.clientX <= 38) {
-            snapCandidate = "left";
+        if (!dragRafId) {
+            dragRafId = window.requestAnimationFrame(flushWindowDrag);
         }
-        else if (ev.clientX >= vw - 38 && ev.clientY < vh - 120) {
-            snapCandidate = "right";
-        }
-        else if (ev.clientX >= vw - 130 && ev.clientY >= vh - 120) {
-            snapCandidate = "bottom-right";
-        }
-        else {
-            snapCandidate = null;
-        }
-        showSnapGuide(snapCandidate);
     };
 
     const finishDrag = (ev: PointerEvent, cancelled: boolean): void => {
@@ -1474,6 +1572,10 @@ function bindDragHandle(win: ManagedWindow, dragHandle: HTMLElement): () => void
             return;
         }
         dragging = false;
+        if (dragRafId) {
+            window.cancelAnimationFrame(dragRafId);
+            dragRafId = 0;
+        }
         delete win.element.dataset.sitoolsDragging;
         try {
             if (dragHandle.hasPointerCapture(ev.pointerId)) {
@@ -1508,6 +1610,10 @@ function bindDragHandle(win: ManagedWindow, dragHandle: HTMLElement): () => void
     dragHandle.addEventListener("pointercancel", onPointerCancel);
 
     return () => {
+        if (dragRafId) {
+            window.cancelAnimationFrame(dragRafId);
+            dragRafId = 0;
+        }
         dragHandle.removeEventListener("dblclick", onDblClick);
         dragHandle.removeEventListener("pointerdown", onPointerDown);
         dragHandle.removeEventListener("pointermove", onPointerMove);
@@ -1544,6 +1650,7 @@ export function createDockableWindow(options: DockableWindowOptions): DockableWi
         onClose: options.onClose,
         isOpen: isOpenFn,
         onEscape: options.onEscape ?? options.onClose,
+        onMinimizedChange: options.onMinimizedChange,
         compact: Boolean(options.compact),
         minimized: false,
         placement: loadWindowPlacement(options.id, options.defaultPlacement ?? globalDefaultPlacement),
@@ -1560,11 +1667,29 @@ export function createDockableWindow(options: DockableWindowOptions): DockableWi
                 bringManagedWindowToFront(win);
             }
         },
+        dockActionListener: (ev: Event) => {
+            if (win.destroyed) {
+                return;
+            }
+            const detail = (ev as CustomEvent<unknown>).detail;
+            if (detail === "close") {
+                win.onClose();
+            }
+            else if (detail === "focus") {
+                if (win.minimized) {
+                    restoreManagedWindow(win);
+                }
+                else {
+                    bringManagedWindowToFront(win);
+                }
+            }
+        },
         destroy: () => {},
         destroyed: false,
     };
 
     el.addEventListener("pointerdown", win.elementPointerListener, true);
+    el.addEventListener("sitools-dock-action", win.dockActionListener);
     managedWindows.add(win);
     applyWindowLayout(win);
 
@@ -1668,6 +1793,7 @@ export function createDockableWindow(options: DockableWindowOptions): DockableWi
         win.dockBtn = null;
         win.minimizeBtn = null;
         el.removeEventListener("pointerdown", win.elementPointerListener, true);
+        el.removeEventListener("sitools-dock-action", win.dockActionListener);
         managedWindows.delete(win);
     };
     win.destroy = destroy;
@@ -1689,6 +1815,7 @@ export function createDockableWindow(options: DockableWindowOptions): DockableWi
         getPlacement: () => win.placement,
         setTitle: (title: string) => {
             win.title = title.trim() || options.title;
+            setDatasetIfChanged(win.element, "sitoolsDockTitle", win.title);
             updatePillContent(win);
         },
         setBadge: (subtitle: string, tone: DockBadgeTone = "idle") => {
@@ -1717,6 +1844,7 @@ export function disposeDockManager(): void {
     closePlacementPopover();
     snapGuideEl?.remove();
     snapGuideEl = null;
+    lastSnapGuideTarget = null;
     dockTrayEl?.remove();
     dockTrayEl = null;
     dockListEl = null;

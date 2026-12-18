@@ -67,6 +67,8 @@ export const BRIDGE_RPC = {
     CLEAR_SYNTHID_CACHE: "clearSynthIdCache",
     DETECT_SYNTHID_MESSAGE: "detectSynthIdMessage",
     DETECT_SYNTHID_LOCAL_FILE: "detectSynthIdLocalFile",
+    GET_TASK_MANAGER_SNAPSHOT: "getTaskManagerSnapshot",
+    TASK_MANAGER_ACTION: "taskManagerAction",
 } as const;
 
 export const BRIDGE_STREAM = {
@@ -75,7 +77,15 @@ export const BRIDGE_STREAM = {
     LOCAL_MARKET_EMOJIS_CHANGED: "local-market-emojis-changed",
     KEYWORD_ALERT: "keyword-alert",
     GITHUB_LINK_SETTINGS_CHANGED: "github-link-settings-changed",
+    SHORT_VIDEO_STATUS: "short-video-status",
 } as const;
+
+export interface ShortVideoStatusEventPayload {
+    msgId: string;
+    elementId: string;
+    videoMd5: string;
+    sendStatus: number;
+}
 
 export interface PluginStatus {
     name: string;

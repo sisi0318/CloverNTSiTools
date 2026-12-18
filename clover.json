@@ -6,5 +6,6 @@
   "description": "基于 CloverNT 的 QQNT 实用工具集插件（群头衔、商城表情下载、群 AI 语音、群打卡与待办、消息查验、文件直链等）",
   "format": "esm",
   "entry": "main.js",
+  "preloadEntry": "preload.js",
   "rendererEntry": "renderer.js"
 }

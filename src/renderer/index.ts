@@ -22,6 +22,7 @@ import { QzoneRecomRendererFeature } from "./features/qzone-recom";
 import { ShortVideoRendererFeature } from "./features/short-video";
 import { SpecialTitleRendererFeature } from "./features/special-title";
 import { SynthIdRendererFeature } from "./features/synthid";
+import { TaskManagerRendererFeature } from "./features/task-manager";
 import { applyDockConfig, disposeDockManager } from "./ui/dockable-dialog";
 import { installMessageContextObserver } from "./ui/message-target";
 import { registerSiToolsSettingsPage } from "./ui/settings-page";
@@ -93,6 +94,7 @@ export function initRenderer(): () => void {
     const qzoneRecomFeature = new QzoneRecomRendererFeature();
     const linkCardsFeature = new LinkCardsRendererFeature();
     const synthIdFeature = new SynthIdRendererFeature();
+    const taskManagerFeature = new TaskManagerRendererFeature();
     const isLikelyNonChatPool = initialPage.kind === "other" && isPooledOrForwardWindow(initialPage);
     if (!isLikelyNonChatPool) {
         marketEmojiFeature.installHooks();
@@ -116,6 +118,7 @@ export function initRenderer(): () => void {
         qzoneRecomFeature,
         linkCardsFeature,
         synthIdFeature,
+        taskManagerFeature,
     ];
     let activeFeatures: RendererFeature[] = [];
     let currentConfig: SiToolsConfig = structuredClone(DEFAULT_CONFIG);

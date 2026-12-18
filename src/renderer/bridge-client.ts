@@ -70,6 +70,7 @@ import type {
     SetGroupTodoRequest,
     SetSpecialTitleRequest,
     SetSpecialTitleResult,
+    ShortVideoStatusEventPayload,
     SiToolsConfig,
     SpecialTitleMemberContext,
     SpecialTitleMemberRequest,
@@ -79,6 +80,10 @@ import type {
     SynthIdDetectResult,
     SynthIdSaveCredentialsRequest,
     SynthIdSettingsStatus,
+    TaskManagerActionRequest,
+    TaskManagerActionResult,
+    TaskManagerSnapshot,
+    TaskManagerSnapshotRequest,
     TranslateVoiceRequest,
     TranslateVoiceResult,
 } from "../shared";
@@ -577,6 +582,24 @@ export const siToolsApi = {
         );
     },
 
+    getTaskManagerSnapshot(
+        req?: TaskManagerSnapshotRequest,
+    ): Promise<TaskManagerSnapshot> {
+        return pluginBridge.call<TaskManagerSnapshot>(
+            BRIDGE_RPC.GET_TASK_MANAGER_SNAPSHOT,
+            req ?? {},
+        );
+    },
+
+    taskManagerAction(
+        req: TaskManagerActionRequest,
+    ): Promise<TaskManagerActionResult> {
+        return pluginBridge.call<TaskManagerActionResult>(
+            BRIDGE_RPC.TASK_MANAGER_ACTION,
+            req,
+        );
+    },
+
     subscribeGithubLinkSettings(
         onChange: (settings: GitHubLinkSettings) => void,
     ): Promise<() => void> {
@@ -643,6 +666,21 @@ export const siToolsApi = {
                 const latest = batch[batch.length - 1];
                 if (Array.isArray(latest)) {
                     onChange(latest);
+                }
+            },
+        );
+    },
+
+    subscribeShortVideoStatus(
+        onEvent: (event: ShortVideoStatusEventPayload) => void,
+    ): Promise<() => void> {
+        return pluginBridge.subscribe<ShortVideoStatusEventPayload>(
+            BRIDGE_STREAM.SHORT_VIDEO_STATUS,
+            batch => {
+                for (const item of batch) {
+                    if (item && typeof item === "object") {
+                        onEvent(item);
+                    }
                 }
             },
         );
