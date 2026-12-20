@@ -26,11 +26,15 @@ const DATA_CENTER_SVG = `<svg viewBox="0 0 20 20" width="16" height="16" fill="n
 
 const BLACKLIST_SVG = `<svg viewBox="0 0 20 20" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.55" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10 2.6L16 5V9.6C16 13.4 13.4 16.4 10 17.5C6.6 16.4 4 13.4 4 9.6V5L10 2.6Z"/><path d="M7.5 10H12.5"/></svg>`;
 
+const POLL_SVG = `<svg viewBox="0 0 20 20" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.55" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="9.5" width="3.6" height="7" rx="1"/><rect x="8.2" y="3.5" width="3.6" height="13" rx="1"/><rect x="13.4" y="6.8" width="3.6" height="9.7" rx="1"/></svg>`;
+
 export interface GroupToolsPopoverActions {
     isDataCenterEnabled: () => boolean;
     isUniversalBlacklistEnabled: () => boolean;
+    isGroupPollEnabled: () => boolean;
     openDataCenter: (initialGroupId?: string) => void;
     openUniversalBlacklist: (currentGroupId?: string) => void;
+    openCreatePoll: (currentGroupId?: string) => void;
 }
 
 type GroupToolsTab = "muted" | "honor";
@@ -443,6 +447,10 @@ body[q-theme="dark"] .sitools-grouptools__empty {
     transition: background-color 0.14s ease, border-color 0.14s ease;
 }
 
+.sitools-grouptools__quick-card--wide {
+    grid-column: 1 / -1;
+}
+
 .sitools-grouptools__quick-card:hover {
     background: color-mix(in srgb, var(--brand_standard, #0099ff) 9%, var(--bg_top_light, #ffffff));
     border-color: color-mix(in srgb, var(--brand_standard, #0099ff) 38%, transparent);
@@ -454,7 +462,11 @@ body[q-theme="dark"] .sitools-grouptools__quick-card {
     color: rgba(255, 255, 255, 0.92);
 }
 
-body[q-theme="dark"] .sitools-grouptools__quick-card:hover {
+body[q-theme="dark"] .sitools-grouptools__quick-card--wide {
+    grid-column: 1 / -1;
+}
+
+.sitools-grouptools__quick-card:hover {
     background: color-mix(in srgb, var(--brand_standard, #0099ff) 16%, rgba(255, 255, 255, 0.05));
     border-color: color-mix(in srgb, var(--brand_standard, #0099ff) 42%, transparent);
 }
@@ -651,7 +663,7 @@ export class ToolbarGroupToolsPopoverController {
         const button = document.createElement("button");
         button.type = "button";
         button.className = "icon-item sitools-grouptools-bar-btn";
-        button.title = "群工具箱（数据中心 / 黑名单管理 / 禁言 / 荣誉）";
+        button.title = "群工具箱（发起投票 / 数据中心 / 黑名单管理 / 禁言 / 荣誉）";
         button.setAttribute("aria-label", "群工具箱");
         if (hasNativePopover) {
             button.setAttribute("popovertarget", popoverId);
@@ -804,11 +816,13 @@ export class ToolbarGroupToolsPopoverController {
 
             const showDataCenter = this.actions.isDataCenterEnabled();
             const showBlacklist = this.actions.isUniversalBlacklistEnabled();
-            if (showDataCenter || showBlacklist) {
+            const showPoll = this.actions.isGroupPollEnabled() && Boolean(currentGroupId);
+            const quickCardsCount = Number(showDataCenter) + Number(showBlacklist) + Number(showPoll);
+            if (quickCardsCount > 0) {
                 const quickGrid = document.createElement("div");
-                quickGrid.className = showDataCenter && showBlacklist
-                    ? "sitools-grouptools__quick-grid"
-                    : "sitools-grouptools__quick-grid sitools-grouptools__quick-grid--single";
+                quickGrid.className = quickCardsCount === 1
+                    ? "sitools-grouptools__quick-grid sitools-grouptools__quick-grid--single"
+                    : "sitools-grouptools__quick-grid";
 
                 if (showDataCenter) {
                     const card = document.createElement("button");
@@ -854,6 +868,32 @@ export class ToolbarGroupToolsPopoverController {
                     card.addEventListener("click", () => {
                         closePopover();
                         this.actions.openUniversalBlacklist(currentGroupId || undefined);
+                    });
+                    quickGrid.append(card);
+                }
+
+                if (showPoll) {
+                    const card = document.createElement("button");
+                    card.type = "button";
+                    card.className = quickCardsCount === 3
+                        ? "sitools-grouptools__quick-card sitools-grouptools__quick-card--wide"
+                        : "sitools-grouptools__quick-card";
+                    const icon = document.createElement("span");
+                    icon.className = "sitools-grouptools__quick-icon";
+                    icon.innerHTML = POLL_SVG;
+                    const meta = document.createElement("span");
+                    meta.className = "sitools-grouptools__quick-meta";
+                    const t = document.createElement("span");
+                    t.className = "sitools-grouptools__quick-title";
+                    t.textContent = "发起群投票";
+                    const d = document.createElement("span");
+                    d.className = "sitools-grouptools__quick-desc";
+                    d.textContent = "单选 / 多选 / 匿名 / 实时统计";
+                    meta.append(t, d);
+                    card.append(icon, meta);
+                    card.addEventListener("click", () => {
+                        closePopover();
+                        this.actions.openCreatePoll(currentGroupId || undefined);
                     });
                     quickGrid.append(card);
                 }

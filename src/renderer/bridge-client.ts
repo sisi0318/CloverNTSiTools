@@ -1,8 +1,11 @@
 import type {
     AddMarketEmojiRequest,
     AddMarketEmojiResult,
+    CloseGroupPollRequest,
     CommentQzoneFeedRequest,
     CommentQzoneFeedResult,
+    CreateGroupPollRequest,
+    CreateGroupPollResult,
     DeepPartial,
     DownloadLocalMarketEmojiRequest,
     DownloadLocalMarketEmojiResult,
@@ -21,6 +24,10 @@ import type {
     GetGroupMemberOptionsResult,
     GetGroupOverviewRequest,
     GetGroupOverviewResult,
+    GetGroupPollDetailRequest,
+    GetGroupPollDetailResult,
+    GetGroupPollVotersRequest,
+    GetGroupPollVotersResult,
     GetGroupTodoRequest,
     GetGroupTodoResult,
     GetMarketEmojiDetailRequest,
@@ -29,6 +36,7 @@ import type {
     GetQzoneFeedDetailResult,
     GetQzoneRecomFeedsRequest,
     GetQzoneRecomFeedsResult,
+    GetTemplateMsgTemplatesResult,
     GetUniversalBlacklistResult,
     GitHubActionResult,
     GitHubLinkSettings,
@@ -36,6 +44,7 @@ import type {
     GroupAdminMuteRequest,
     GroupClockInRequest,
     GroupClockInResult,
+    GroupPollActionResult,
     GroupTodoMutationRequest,
     GroupTodoMutationResult,
     InspectMessageEnrichResult,
@@ -55,10 +64,15 @@ import type {
     OwnedMarketEmojiListResult,
     PluginStatus,
     PromoteGroupBlacklistRequest,
+    RefreshTemplateCardDataRequest,
+    RefreshTemplateCardDataResult,
     RemoveLocalMarketEmojiRequest,
     RemoveLocalMarketEmojiResult,
     RemoveMarketEmojiRequest,
     RemoveMarketEmojiResult,
+    ResolveTemplateMemberNickRequest,
+    ResolveTemplateMemberNickResult,
+    RevokeGroupPollVoteRequest,
     SendForwardNodesRequest,
     SendForwardNodesResult,
     SendGroupAiVoiceRequest,
@@ -74,6 +88,7 @@ import type {
     SiToolsConfig,
     SpecialTitleMemberContext,
     SpecialTitleMemberRequest,
+    SubmitGroupPollVoteRequest,
     SynthIdActionResult,
     SynthIdDetectLocalFileRequest,
     SynthIdDetectMessageRequest,
@@ -578,6 +593,60 @@ export const siToolsApi = {
         );
     },
 
+    createGroupPoll(
+        req: CreateGroupPollRequest,
+    ): Promise<CreateGroupPollResult> {
+        return pluginBridge.call<CreateGroupPollResult>(
+            BRIDGE_RPC.CREATE_GROUP_POLL,
+            req,
+        );
+    },
+
+    getGroupPollDetail(
+        req: GetGroupPollDetailRequest,
+    ): Promise<GetGroupPollDetailResult> {
+        return pluginBridge.call<GetGroupPollDetailResult>(
+            BRIDGE_RPC.GET_GROUP_POLL_DETAIL,
+            req,
+        );
+    },
+
+    submitGroupPollVote(
+        req: SubmitGroupPollVoteRequest,
+    ): Promise<GroupPollActionResult> {
+        return pluginBridge.call<GroupPollActionResult>(
+            BRIDGE_RPC.SUBMIT_GROUP_POLL_VOTE,
+            req,
+        );
+    },
+
+    revokeGroupPollVote(
+        req: RevokeGroupPollVoteRequest,
+    ): Promise<GroupPollActionResult> {
+        return pluginBridge.call<GroupPollActionResult>(
+            BRIDGE_RPC.REVOKE_GROUP_POLL_VOTE,
+            req,
+        );
+    },
+
+    closeGroupPoll(
+        req: CloseGroupPollRequest,
+    ): Promise<GroupPollActionResult> {
+        return pluginBridge.call<GroupPollActionResult>(
+            BRIDGE_RPC.CLOSE_GROUP_POLL,
+            req,
+        );
+    },
+
+    getGroupPollVoters(
+        req: GetGroupPollVotersRequest,
+    ): Promise<GetGroupPollVotersResult> {
+        return pluginBridge.call<GetGroupPollVotersResult>(
+            BRIDGE_RPC.GET_GROUP_POLL_VOTERS,
+            req,
+        );
+    },
+
     subscribeGithubLinkSettings(
         onChange: (settings: GitHubLinkSettings) => void,
     ): Promise<() => void> {
@@ -661,6 +730,31 @@ export const siToolsApi = {
                     }
                 }
             },
+        );
+    },
+
+    getTemplateMsgTemplates(forceRefresh = false): Promise<GetTemplateMsgTemplatesResult> {
+        return pluginBridge.call<GetTemplateMsgTemplatesResult>(
+            BRIDGE_RPC.GET_TEMPLATE_MSG_TEMPLATES,
+            { forceRefresh },
+        );
+    },
+
+    refreshTemplateCardData(
+        req: RefreshTemplateCardDataRequest,
+    ): Promise<RefreshTemplateCardDataResult> {
+        return pluginBridge.call<RefreshTemplateCardDataResult>(
+            BRIDGE_RPC.REFRESH_TEMPLATE_CARD_DATA,
+            req,
+        );
+    },
+
+    resolveTemplateMemberNick(
+        req: ResolveTemplateMemberNickRequest,
+    ): Promise<ResolveTemplateMemberNickResult> {
+        return pluginBridge.call<ResolveTemplateMemberNickResult>(
+            BRIDGE_RPC.RESOLVE_TEMPLATE_MEMBER_NICK,
+            req,
         );
     },
 };

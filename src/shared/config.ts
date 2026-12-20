@@ -1,4 +1,5 @@
 import type { MarketEmojiClickMode, MarketEmojiPlatformMode } from "./constants";
+import type { TemplateCardsConfig } from "./template-cards";
 
 export interface SpecialTitleConfig {
     enabled: boolean;
@@ -35,6 +36,7 @@ export interface GroupToolsConfig {
     dataCenter: boolean;
     universalBlacklist: boolean;
     contextMenuBlacklist: boolean;
+    groupPoll: boolean;
 }
 
 export interface MessageInspectorConfig {
@@ -109,6 +111,7 @@ export interface SiToolsConfig {
     keywordAlert: KeywordAlertConfig;
     qzoneRecom: QzoneRecomConfig;
     linkCards: LinkCardsConfig;
+    templateCards: TemplateCardsConfig;
     synthId: SynthIdConfig;
     floatingUi: FloatingUiConfig;
 }
@@ -153,6 +156,7 @@ export const DEFAULT_CONFIG: SiToolsConfig = {
         dataCenter: true,
         universalBlacklist: true,
         contextMenuBlacklist: true,
+        groupPoll: true,
     },
     messageInspector: {
         enabled: true,
@@ -190,6 +194,12 @@ export const DEFAULT_CONFIG: SiToolsConfig = {
         providers: {
             github: true,
         },
+    },
+    templateCards: {
+        enabled: true,
+        takeoverCommonCards: true,
+        fallbackUnsupportedArk: true,
+        liveUpdate: true,
     },
     synthId: {
         enabled: true,
@@ -328,6 +338,7 @@ export function normalizeConfig(
     const ka = isRecord(root.keywordAlert) ? root.keywordAlert : {};
     const qr = isRecord(root.qzoneRecom) ? root.qzoneRecom : {};
     const lc = isRecord(root.linkCards) ? root.linkCards : {};
+    const tc = isRecord(root.templateCards) ? root.templateCards : {};
     const sid = isRecord(root.synthId) ? root.synthId : {};
     const fui = isRecord(root.floatingUi) ? root.floatingUi : {};
 
@@ -403,6 +414,7 @@ export function normalizeConfig(
                 gt.contextMenuBlacklist,
                 base.groupTools.contextMenuBlacklist,
             ),
+            groupPoll: asBool(gt.groupPoll, base.groupTools.groupPoll),
         },
         messageInspector: {
             enabled: asBool(mi.enabled, base.messageInspector.enabled),
@@ -472,6 +484,18 @@ export function normalizeConfig(
                 ? lc.proxyAddress.trim()
                 : base.linkCards.proxyAddress,
             providers: asBooleanRecord(lc.providers, base.linkCards.providers),
+        },
+        templateCards: {
+            enabled: asBool(tc.enabled, base.templateCards.enabled),
+            takeoverCommonCards: asBool(
+                tc.takeoverCommonCards,
+                base.templateCards.takeoverCommonCards,
+            ),
+            fallbackUnsupportedArk: asBool(
+                tc.fallbackUnsupportedArk,
+                base.templateCards.fallbackUnsupportedArk,
+            ),
+            liveUpdate: asBool(tc.liveUpdate, base.templateCards.liveUpdate),
         },
         synthId: {
             enabled: asBool(sid.enabled, base.synthId.enabled),

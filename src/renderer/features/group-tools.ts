@@ -11,6 +11,7 @@ import {
 } from "../ui/avatar-target";
 import { GroupDataCenterDialog } from "../ui/group-data-center-dialog";
 import { GroupHeaderOverlayController } from "../ui/group-header-overlay";
+import { GroupPollCreateDialog } from "../ui/group-poll-create-dialog";
 import { ToolbarGroupToolsPopoverController } from "../ui/group-tools-popover";
 import {
     acquireMessageContextTargetTracker,
@@ -39,17 +40,22 @@ export class GroupToolsRendererFeature implements RendererFeature {
     private readonly headerOverlay = new GroupHeaderOverlayController();
     private readonly dataCenterDialog = new GroupDataCenterDialog();
     private readonly blacklistDialog = new UniversalBlacklistDialog();
+    private readonly createPollDialog = new GroupPollCreateDialog();
     private readonly popover = new ToolbarGroupToolsPopoverController(
         this.headerOverlay,
         {
             isDataCenterEnabled: () => this.config.enabled && this.config.dataCenter,
             isUniversalBlacklistEnabled: () =>
                 this.config.enabled && this.config.universalBlacklist,
+            isGroupPollEnabled: () => this.config.enabled && this.config.groupPoll,
             openDataCenter: initialGroupId => {
                 this.dataCenterDialog.open({ initialGroupId });
             },
             openUniversalBlacklist: currentGroupId => {
                 this.blacklistDialog.open({ currentGroupId });
+            },
+            openCreatePoll: currentGroupId => {
+                this.createPollDialog.open(currentGroupId);
             },
         },
     );
@@ -189,6 +195,7 @@ export class GroupToolsRendererFeature implements RendererFeature {
         this.releaseContextTracker = null;
         this.dataCenterDialog.dispose();
         this.blacklistDialog.dispose();
+        this.createPollDialog.dispose();
         this.popover.dispose();
         this.headerOverlay.dispose();
     }

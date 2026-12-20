@@ -11,6 +11,7 @@ import {
     isPooledOrForwardWindow,
 } from "./features/forward-avatar";
 import { ForwardBuilderRendererFeature } from "./features/forward-builder";
+import { GroupPollRendererFeature } from "./features/group-poll";
 import { GroupToolsRendererFeature } from "./features/group-tools";
 import { KeywordAlertRendererFeature } from "./features/keyword-alert";
 import { LinkCardsRendererFeature } from "./features/link-cards";
@@ -22,7 +23,9 @@ import { QzoneRecomRendererFeature } from "./features/qzone-recom";
 import { ShortVideoRendererFeature } from "./features/short-video";
 import { SpecialTitleRendererFeature } from "./features/special-title";
 import { SynthIdRendererFeature } from "./features/synthid";
+import { TemplateCardsRendererFeature } from "./features/template-cards";
 import { applyDockConfig, disposeDockManager } from "./ui/dockable-dialog";
+import { GroupPollDetailDialog } from "./ui/group-poll-detail-dialog";
 import { installMessageContextObserver } from "./ui/message-target";
 import { registerSiToolsSettingsPage } from "./ui/settings-page";
 
@@ -84,6 +87,13 @@ export function initRenderer(): () => void {
     const aiVoiceFeature = new AiVoiceRendererFeature();
     const profileLikeFeature = new ProfileLikeRendererFeature();
     const groupToolsFeature = new GroupToolsRendererFeature();
+    const groupPollDetailDialog = new GroupPollDetailDialog();
+    const groupPollFeature = new GroupPollRendererFeature(detail => {
+        groupPollDetailDialog.open(detail);
+    });
+    const templateCardsFeature = new TemplateCardsRendererFeature(detail => {
+        groupPollDetailDialog.open(detail);
+    });
     const messageInspectorFeature = new MessageInspectorRendererFeature();
     const mediaToolsFeature = new MediaToolsRendererFeature();
     const shortVideoFeature = new ShortVideoRendererFeature();
@@ -107,6 +117,8 @@ export function initRenderer(): () => void {
         aiVoiceFeature,
         profileLikeFeature,
         groupToolsFeature,
+        groupPollFeature,
+        templateCardsFeature,
         messageInspectorFeature,
         mediaToolsFeature,
         shortVideoFeature,
@@ -140,6 +152,7 @@ export function initRenderer(): () => void {
         sharedMenuStyle = null;
 
         if (!initialized) {
+            groupPollDetailDialog.dispose();
             marketEmojiFeature.dispose();
             stopEarlyCtxObserver();
             return;
@@ -150,6 +163,7 @@ export function initRenderer(): () => void {
             }
             catch {}
         }
+        groupPollDetailDialog.dispose();
         disposeDockManager();
         stopEarlyCtxObserver();
     };
@@ -181,7 +195,7 @@ export function initRenderer(): () => void {
         if (isForwardPoolWindow) {
             marketEmojiFeature.dispose();
             stopEarlyCtxObserver();
-            activeFeatures = [forwardAvatarFeature, linkCardsFeature];
+            activeFeatures = [forwardAvatarFeature, linkCardsFeature, groupPollFeature];
         }
         else {
             activeFeatures = chatFeatures;

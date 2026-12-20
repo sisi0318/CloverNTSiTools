@@ -163,6 +163,7 @@ export function registerSiToolsSettingsPage(): () => void {
                 const ka = cfg.keywordAlert;
                 const qr = cfg.qzoneRecom;
                 const lc = cfg.linkCards;
+                const tc = cfg.templateCards;
                 const nodes: HTMLElement[] = [];
 
                 if (status?.packetLocked) {
@@ -434,6 +435,20 @@ export function registerSiToolsSettingsPage(): () => void {
                             onChange: enabled => {
                                 void applyPatch({
                                     groupTools: { enabled },
+                                });
+                            },
+                        }),
+                    }),
+                    row({
+                        title: "群投票卡片与发起",
+                        tip: "解析新版群投票卡片，支持聊天内投票、撤销、结束、查看结果及发起投票",
+                        disabled: !gt.enabled,
+                        tail: toggle({
+                            checked: gt.groupPoll,
+                            disabled: !gt.enabled,
+                            onChange: groupPoll => {
+                                void applyPatch({
+                                    groupTools: { groupPoll },
                                 });
                             },
                         }),
@@ -1498,8 +1513,58 @@ export function registerSiToolsSettingsPage(): () => void {
                     }),
                 ]);
 
+                const templateCardsGroup = group("手机 QQ 卡片渲染引擎", [
+                    row({
+                        title: "启用 RichUI 卡片渲染",
+                        tip: "还原投票、PK、群活动、图片卡等新版卡片",
+                        tail: toggle({
+                            checked: tc.enabled,
+                            onChange: enabled => {
+                                void applyPatch({ templateCards: { enabled } });
+                            },
+                        }),
+                    }),
+                    row({
+                        title: "接管普通分享卡片",
+                        tip: "用轻量 DOM 渲染图文、小程序、名片、视频卡",
+                        disabled: !tc.enabled,
+                        tail: toggle({
+                            checked: tc.takeoverCommonCards,
+                            disabled: !tc.enabled,
+                            onChange: takeoverCommonCards => {
+                                void applyPatch({ templateCards: { takeoverCommonCards } });
+                            },
+                        }),
+                    }),
+                    row({
+                        title: "未知 / 失败卡片自动兜底",
+                        tip: "PC 无法显示的 Ark 自动提取为图文卡片",
+                        disabled: !tc.enabled,
+                        tail: toggle({
+                            checked: tc.fallbackUnsupportedArk,
+                            disabled: !tc.enabled,
+                            onChange: fallbackUnsupportedArk => {
+                                void applyPatch({ templateCards: { fallbackUnsupportedArk } });
+                            },
+                        }),
+                    }),
+                    row({
+                        title: "动态卡片实时同步",
+                        tip: "自动拉取投票、PK、群活动最新状态",
+                        disabled: !tc.enabled,
+                        tail: toggle({
+                            checked: tc.liveUpdate,
+                            disabled: !tc.enabled,
+                            onChange: liveUpdate => {
+                                void applyPatch({ templateCards: { liveUpdate } });
+                            },
+                        }),
+                    }),
+                ]);
+
                 nodes.push(
                     floatingUiGroup,
+                    templateCardsGroup,
                     qzoneRecomGroup,
                     linkCardsGroup,
                     synthIdGroup,

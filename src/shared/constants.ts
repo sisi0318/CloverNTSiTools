@@ -43,6 +43,12 @@ export const BRIDGE_RPC = {
     REMOVE_UNIVERSAL_BLACKLIST: "removeUniversalBlacklist",
     PROMOTE_GROUP_BLACKLIST_TO_UNIVERSAL: "promoteGroupBlacklistToUniversal",
     GET_GROUP_MEMBER_OPTIONS: "getGroupMemberOptions",
+    CREATE_GROUP_POLL: "createGroupPoll",
+    GET_GROUP_POLL_DETAIL: "getGroupPollDetail",
+    SUBMIT_GROUP_POLL_VOTE: "submitGroupPollVote",
+    REVOKE_GROUP_POLL_VOTE: "revokeGroupPollVote",
+    CLOSE_GROUP_POLL: "closeGroupPoll",
+    GET_GROUP_POLL_VOTERS: "getGroupPollVoters",
     TEST_KEYWORD_ALERT: "testKeywordAlert",
     GET_QZONE_RECOM_FEEDS: "getQzoneRecomFeeds",
     GET_QZONE_FEED_DETAIL: "getQzoneFeedDetail",
@@ -67,6 +73,9 @@ export const BRIDGE_RPC = {
     CLEAR_SYNTHID_CACHE: "clearSynthIdCache",
     DETECT_SYNTHID_MESSAGE: "detectSynthIdMessage",
     DETECT_SYNTHID_LOCAL_FILE: "detectSynthIdLocalFile",
+    GET_TEMPLATE_MSG_TEMPLATES: "getTemplateMsgTemplates",
+    REFRESH_TEMPLATE_CARD_DATA: "refreshTemplateCardData",
+    RESOLVE_TEMPLATE_MEMBER_NICK: "resolveTemplateMemberNick",
 } as const;
 
 export const BRIDGE_STREAM = {
@@ -898,6 +907,166 @@ export interface CommentQzoneFeedResult {
     ok: boolean;
     commentId?: string;
     message?: string;
+    error?: string;
+}
+
+/* ==================== 群投票 / 投票PK (com.tencent.votepk.md) ==================== */
+
+/** 1=单选, 2=多选, 3=PK */
+export type GroupPollType = 1 | 2 | 3;
+
+/** 0=未知, 1=进行中, 2=已结束, 3=已截止, 4=已暂停 */
+export type GroupPollStatus = 0 | 1 | 2 | 3 | 4;
+
+/** 1=始终可见, 2=投票后可见, 3=结束后可见, 4=仅发起人可见 */
+export type GroupPollResultVisibility = 1 | 2 | 3 | 4;
+
+/** 1=实名投票, 2=匿名投票 */
+export type GroupPollAnonymousMode = 1 | 2;
+
+/** 1=不可改投/撤销, 2=允许撤销/改投 */
+export type GroupPollVoteUpdatePolicy = 1 | 2;
+
+export interface GroupPollOptionItem {
+    id: number;
+    text: string;
+    count: number;
+    percent: number;
+    isChecked: boolean;
+    isPositive?: boolean;
+    resultText?: string;
+}
+
+export interface GroupPollCreator {
+    uin: string;
+    nick: string;
+}
+
+export interface GroupPollDetail {
+    groupId: string;
+    pollId: string;
+    arkReqId: string;
+    title: string;
+    description: string;
+    pollType: GroupPollType;
+    maxChoices: number;
+    deadline: number;
+    visibility: GroupPollResultVisibility;
+    anonymous: GroupPollAnonymousMode;
+    canUpdateVote: GroupPollVoteUpdatePolicy;
+    status: GroupPollStatus;
+    securityStatus: number;
+    creator: GroupPollCreator;
+    createdAt: number;
+    updatedAt: number;
+    canManage: boolean;
+    hasVoted: boolean;
+    selectedOptionIds: number[];
+    votedAt: number;
+    totalVoters: number;
+    totalVotes: number;
+    options: GroupPollOptionItem[];
+    showResult: boolean;
+    isEnded: boolean;
+    isAnonymous: boolean;
+    isMultiple: boolean;
+    canVote: boolean;
+    canRevoke: boolean;
+    /** 服务端 ArkCallback 直接返回的实时标签（如“56分钟后截止”） */
+    liveLabels?: string[];
+    /** 数据来源：oidb = 0x9f08_0 完整详情；ark_callback = ArkCallbackProxySSO 实时同步 */
+    dataSource?: "oidb" | "ark_callback";
+    /** 若 OIDB 返回 319（PC AppID 暂未开放该接口），标记为只读实时同步态 */
+    oidbRestricted?: boolean;
+}
+
+export interface GroupPollVoterItem {
+    uin: string;
+    nick: string;
+    votedAt: number;
+    optionId: number;
+}
+
+export interface CreateGroupPollRequest {
+    groupId: string;
+    title: string;
+    description?: string;
+    options: string[];
+    pollType: GroupPollType;
+    maxChoices?: number;
+    deadline: number;
+    visibility?: GroupPollResultVisibility;
+    anonymous?: GroupPollAnonymousMode;
+    canUpdateVote?: GroupPollVoteUpdatePolicy;
+}
+
+export interface CreateGroupPollResult {
+    ok: boolean;
+    groupId: string;
+    pollId?: string;
+    options?: { id: number; text: string }[];
+    packetLocked?: boolean;
+    error?: string;
+}
+
+export interface GetGroupPollDetailRequest {
+    groupId: string;
+    pollId: string;
+}
+
+export interface GetGroupPollDetailResult {
+    ok: boolean;
+    groupId: string;
+    pollId: string;
+    detail?: GroupPollDetail;
+    packetLocked?: boolean;
+    error?: string;
+}
+
+export interface SubmitGroupPollVoteRequest {
+    groupId: string;
+    pollId: string;
+    optionIds: number[];
+}
+
+export interface RevokeGroupPollVoteRequest {
+    groupId: string;
+    pollId: string;
+}
+
+export interface CloseGroupPollRequest {
+    groupId: string;
+    pollId: string;
+}
+
+export interface GroupPollActionResult {
+    ok: boolean;
+    groupId: string;
+    pollId: string;
+    arkReqId?: string;
+    detail?: GroupPollDetail;
+    message?: string;
+    packetLocked?: boolean;
+    error?: string;
+}
+
+export interface GetGroupPollVotersRequest {
+    groupId: string;
+    pollId: string;
+    pageSize?: number;
+    cookieBase64?: string;
+}
+
+export interface GetGroupPollVotersResult {
+    ok: boolean;
+    groupId: string;
+    pollId: string;
+    voters: GroupPollVoterItem[];
+    isEnd: boolean;
+    nextCookieBase64: string;
+    totalCount: number;
+    optionStats: { optionId: number; count: number }[];
+    packetLocked?: boolean;
     error?: string;
 }
 

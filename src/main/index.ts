@@ -12,6 +12,7 @@ import { ConfigStore } from "./config-store";
 import { AiVoiceFeature } from "./features/ai-voice";
 import { ForwardBuilderFeature } from "./features/forward-builder";
 import { GroupExtFeature } from "./features/group-ext";
+import { GroupPollFeature } from "./features/group-poll";
 import { GroupToolsFeature } from "./features/group-tools";
 import { KeywordAlertFeature } from "./features/keyword-alert";
 import { LinkCardsFeature } from "./features/link-cards";
@@ -23,6 +24,7 @@ import { QzoneRecomFeature } from "./features/qzone-recom";
 import { ShortVideoFeature } from "./features/short-video";
 import { SpecialTitleFeature } from "./features/special-title";
 import { SynthIdFeature } from "./features/synthid";
+import { TemplateCardsFeature } from "./features/template-cards";
 
 export function initMain(ctx: CloverContext): void {
     const log = ctx.logger;
@@ -63,6 +65,7 @@ export function initMain(ctx: CloverContext): void {
     const profileLikeFeature = new ProfileLikeFeature();
     const groupToolsFeature = new GroupToolsFeature();
     const groupExtFeature = new GroupExtFeature();
+    const groupPollFeature = new GroupPollFeature();
     const messageInspectorFeature = new MessageInspectorFeature();
     const mediaToolsFeature = new MediaToolsFeature();
     const shortVideoFeature = new ShortVideoFeature();
@@ -71,6 +74,7 @@ export function initMain(ctx: CloverContext): void {
     const qzoneRecomFeature = new QzoneRecomFeature();
     const linkCardsFeature = new LinkCardsFeature();
     const synthIdFeature = new SynthIdFeature();
+    const templateCardsFeature = new TemplateCardsFeature();
     const features: MainFeature[] = [
         specialTitleFeature,
         marketEmojiFeature,
@@ -78,6 +82,7 @@ export function initMain(ctx: CloverContext): void {
         profileLikeFeature,
         groupToolsFeature,
         groupExtFeature,
+        groupPollFeature,
         messageInspectorFeature,
         mediaToolsFeature,
         shortVideoFeature,
@@ -86,6 +91,7 @@ export function initMain(ctx: CloverContext): void {
         qzoneRecomFeature,
         linkCardsFeature,
         synthIdFeature,
+        templateCardsFeature,
     ];
 
     const env: MainFeatureEnv = {

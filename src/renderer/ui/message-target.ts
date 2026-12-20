@@ -33,6 +33,7 @@ const MESSAGE_BUBBLE_SELECTOR = [
     ".gray-tip-content",
     ".lottie-element",
     ".struct-msg-container",
+    ".sitools-poll-card",
 ].join(", ");
 
 const NON_BUBBLE_SELECTOR = [
