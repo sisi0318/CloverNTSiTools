@@ -16,7 +16,15 @@ import { extractExplicitUrls, isSafeHttpsMediaUrl, trimUrlCandidate } from "./ur
 
 export interface LinkPreviewCarousel {
     add: (card: HTMLElement) => void;
+    remove: (card: HTMLElement) => number;
     dispose: () => void;
+}
+
+export interface CreateLinkPreviewCardOptions {
+    /** 若已完成预检（例如推测性短写解析成功），直接渲染就绪态避免重复请求与闪烁 */
+    initialData?: GenericLinkPreviewCardData;
+    /** `silentOnFailure` 卡片在刷新或请求失败/404 时要求静默移除自身的回调 */
+    onDismiss?: (card: HTMLElement) => void;
 }
 
 export const LINK_CARD_HEIGHT = 128;
@@ -1177,6 +1185,7 @@ export function createLinkPreviewCard(
     item: ExtractedLinkItem,
     provider: RendererLinkPreviewProvider,
     isLive: () => boolean,
+    options?: CreateLinkPreviewCardOptions,
 ): HTMLElement {
     const card = createEl("article", "sitools-link-card");
     card.dataset.provider = provider.id;
@@ -1196,6 +1205,40 @@ export function createLinkPreviewCard(
             refreshButton,
             createEl("div", "sitools-link-card__message", message),
         );
+    };
+
+    const renderReady = (data: GenericLinkPreviewCardData): void => {
+        card.dataset.state = "ready";
+        card.dataset.kind = data.kind;
+        card.replaceChildren(refreshButton);
+        if (provider.renderContent) {
+            provider.renderContent(card, data, CARD_RENDER_HELPERS);
+        }
+        else {
+            renderGenericLinkCardContent(
+                card,
+                data,
+                CARD_RENDER_HELPERS,
+                provider.isAllowedMediaUrl,
+            );
+        }
+    };
+
+    const handleFailure = (message: string, state: string, preservePreview: boolean): void => {
+        if (item.silentOnFailure) {
+            if (preservePreview && state !== "not-found") {
+                card.dataset.state = "ready";
+                return;
+            }
+            if (options?.onDismiss) {
+                options.onDismiss(card);
+            }
+            else {
+                card.remove();
+            }
+            return;
+        }
+        showMessage(message, state);
     };
 
     const loadPreview = async (forceRefresh: boolean): Promise<void> => {
@@ -1220,43 +1263,33 @@ export function createLinkPreviewCard(
                 return;
             }
             if (result.status === "ok") {
-                card.dataset.state = "ready";
-                card.dataset.kind = result.data.kind;
-                card.replaceChildren(refreshButton);
-                if (provider.renderContent) {
-                    provider.renderContent(card, result.data, CARD_RENDER_HELPERS);
-                }
-                else {
-                    renderGenericLinkCardContent(
-                        card,
-                        result.data,
-                        CARD_RENDER_HELPERS,
-                        provider.isAllowedMediaUrl,
-                    );
-                }
+                renderReady(result.data);
             }
             else if (result.status === "rate-limited") {
-                showMessage(
+                handleFailure(
                     result.message
                         ?? provider.rateLimitedText
                         ?? `${provider.name} 当前限流，普通链接仍可直接打开`,
                     "rate-limited",
+                    preservePreview,
                 );
             }
             else if (result.status === "not-found") {
-                showMessage(
+                handleFailure(
                     result.message
                         ?? provider.notFoundText
                         ?? `${provider.name} 返回 404，内容可能已删除或无权访问`,
                     "not-found",
+                    preservePreview,
                 );
             }
             else {
-                showMessage(
+                handleFailure(
                     result.status === "error" && result.message
                         ? result.message
                         : provider.errorText ?? "暂时无法生成预览",
                     "error",
+                    preservePreview,
                 );
             }
         }
@@ -1264,10 +1297,10 @@ export function createLinkPreviewCard(
             if (!isLive() || generation !== requestGeneration) {
                 return;
             }
-            showMessage(provider.errorText ?? "暂时无法生成预览", "error");
+            handleFailure(provider.errorText ?? "暂时无法生成预览", "error", preservePreview);
         }
         finally {
-            if (isLive() && generation === requestGeneration) {
+            if (isLive() && generation === requestGeneration && card.isConnected) {
                 refreshButton.disabled = false;
                 refreshButton.setAttribute("aria-label", `重新获取 ${provider.name} 预览`);
                 refreshButton.title = "重新获取预览";
@@ -1278,7 +1311,12 @@ export function createLinkPreviewCard(
     refreshButton.addEventListener("click", () => {
         void loadPreview(true);
     });
-    void loadPreview(false);
+    if (options?.initialData) {
+        renderReady(options.initialData);
+    }
+    else {
+        void loadPreview(false);
+    }
     return card;
 }
 
@@ -1439,13 +1477,46 @@ export function createLinkPreviewCarousel(container: HTMLElement): LinkPreviewCa
             dot.setAttribute("role", "tab");
             dot.setAttribute("aria-label", `第 ${index + 1} 张链接预览`);
             dot.setAttribute("aria-pressed", "false");
-            dot.addEventListener("click", () => selectPage(index));
+            dot.addEventListener("click", () => {
+                const currentIdx = dots.indexOf(dot);
+                if (currentIdx >= 0) {
+                    selectPage(currentIdx);
+                }
+            });
             dots.push(dot);
             pagination.append(dot);
 
             pagination.hidden = dots.length < 2;
             container.dataset.multiple = String(dots.length > 1);
             updateActivePage(pages, dots, activeIndex);
+        },
+        remove(card: HTMLElement): number {
+            const idx = pages.findIndex(pageEl => pageEl.contains(card));
+            if (idx < 0) {
+                return pages.length;
+            }
+            const [removedPage] = pages.splice(idx, 1);
+            const [removedDot] = dots.splice(idx, 1);
+            if (removedPage) {
+                for (const img of removedPage.querySelectorAll("img")) {
+                    img.removeAttribute("src");
+                }
+                removedPage.remove();
+            }
+            removedDot?.remove();
+            if (pages.length > 0) {
+                activeIndex = Math.max(0, Math.min(activeIndex, pages.length - 1));
+                pages.forEach((pageEl, pageIdx) => {
+                    pageEl.setAttribute("aria-label", `第 ${pageIdx + 1} 张链接预览`);
+                });
+                updateActivePage(pages, dots, activeIndex);
+            }
+            else {
+                activeIndex = 0;
+            }
+            pagination.hidden = dots.length < 2;
+            container.dataset.multiple = String(dots.length > 1);
+            return pages.length;
         },
         dispose() {
             viewport.removeEventListener("wheel", handleWheel);

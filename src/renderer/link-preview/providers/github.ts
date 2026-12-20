@@ -16,8 +16,175 @@ import { siToolsApi } from "../../bridge-client";
 import { isSafeHttpsMediaUrl, trimUrlCandidate } from "../url-utils";
 
 const OWNER_RE = /^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})$/;
+const STRICT_SHORTHAND_OWNER_RE = /^[A-Za-z0-9](?:[A-Za-z0-9]|-(?=[A-Za-z0-9])){0,38}$/;
 const REPO_RE = /^[A-Za-z0-9_.-]{1,100}$/;
 const SHA_RE = /^[a-f\d]{7,40}$/i;
+
+const UNIT_DENOMINATOR_RE = /^(?:\d+(?:[a-z]{1,4})?|s|ms|us|ns|min|sec|hr|h|d|m|w|wk|mo|yr|px|dp|pt|hz|khz|mhz|ghz|fps|bps|kbps|mbps|gbps|kb|mb|gb|tb|b|v|a|ma|kw|mw|db|km|cm|mm|kg|mg|ml|l)$/i;
+
+const MIME_SUBTYPES_BY_TYPE: Record<string, ReadonlySet<string>> = {
+    text: new Set(["plain", "html", "css", "javascript", "xml", "csv", "markdown", "event-stream", "calendar", "rtf"]),
+    application: new Set([
+        "json",
+        "xml",
+        "pdf",
+        "zip",
+        "gzip",
+        "octet-stream",
+        "javascript",
+        "wasm",
+        "graphql",
+        "x-www-form-urlencoded",
+        "x-ndjson",
+        "x-tar",
+        "x-gzip",
+        "x-7z-compressed",
+        "x-rar-compressed",
+        "ld+json",
+        "problem+json",
+    ]),
+    image: new Set(["png", "jpeg", "jpg", "gif", "webp", "avif", "bmp", "tiff", "heic", "heif", "apng", "svg+xml", "x-icon"]),
+    video: new Set(["mp4", "webm", "ogg", "quicktime", "x-matroska", "x-msvideo", "x-flv", "mp2t"]),
+    audio: new Set(["mpeg", "mp4", "ogg", "wav", "aac", "flac", "webm", "opus", "midi"]),
+    multipart: new Set(["form-data", "mixed", "alternative", "related", "byteranges"]),
+    font: new Set(["woff", "woff2", "ttf", "otf", "collection"]),
+};
+
+const COMMON_SHORTHAND_EXCLUSIONS = new Set([
+    "true/false",
+    "false/true",
+    "yes/no",
+    "no/yes",
+    "on/off",
+    "off/on",
+    "ok/err",
+    "ok/error",
+    "get/post",
+    "get/set",
+    "read/write",
+    "in/out",
+    "input/output",
+    "up/down",
+    "left/right",
+    "top/bottom",
+    "min/max",
+    "start/end",
+    "open/close",
+    "add/remove",
+    "push/pull",
+    "import/export",
+    "encode/decode",
+    "sync/async",
+    "client/server",
+    "frontend/backend",
+    "dev/prod",
+    "debug/release",
+    "alpha/beta",
+    "dark/light",
+    "light/dark",
+    "cpu/gpu",
+    "ram/rom",
+    "ssd/hdd",
+    "pc/mac",
+    "win/mac",
+    "win/linux",
+    "windows/linux",
+    "windows/macos",
+    "mac/windows",
+    "macos/windows",
+    "linux/windows",
+    "ios/android",
+    "android/ios",
+    "arm/x86",
+    "arm64/x64",
+    "x86/x64",
+    "x64/arm64",
+    "zh/en",
+    "en/zh",
+    "cn/en",
+    "en/cn",
+    "http/https",
+    "tcp/ip",
+    "tcp/udp",
+    "udp/tcp",
+    "ssl/tls",
+    "tls/ssl",
+    "ipv4/ipv6",
+    "cr/lf",
+    "lf/crlf",
+    "utf-8/gbk",
+    "ascii/utf-8",
+    "js/ts",
+    "ts/js",
+    "html/css",
+    "mp4/mkv",
+    "png/jpg",
+    "jpg/png",
+    "png/webp",
+    "webp/png",
+    "h264/h265",
+    "hevc/av1",
+    "w/o",
+    "n/a",
+    "and/or",
+    "his/her",
+    "he/she",
+    "src/main",
+    "src/renderer",
+    "src/shared",
+    "src/index",
+    "src/app",
+    "src/utils",
+    "src/components",
+    "src/types",
+    "dist/index",
+    "bin/sh",
+    "bin/bash",
+    "usr/bin",
+    "usr/local",
+    "etc/hosts",
+    "dev/null",
+    "proc/self",
+    "var/log",
+]);
+
+function isLikelyFalsePositiveShorthand(
+    ownerRaw: string,
+    repoRaw: string,
+    hasSuffix: boolean,
+): boolean {
+    if (!STRICT_SHORTHAND_OWNER_RE.test(ownerRaw)) {
+        return true;
+    }
+    if (!repoRaw || repoRaw === "." || repoRaw === "..") {
+        return true;
+    }
+    if (hasSuffix) {
+        return false;
+    }
+    const owner = ownerRaw.toLowerCase();
+    const repo = repoRaw.toLowerCase();
+    if (ownerRaw.length === 1 && repoRaw.length === 1) {
+        return true;
+    }
+    // 纯数字仓库（日期、比分、版本号、HTTP/2、top/10 等）
+    if (/^\d+$/.test(repoRaw)) {
+        return true;
+    }
+    // 数值/规格配比（16G/512G、100MB/s、5V/2A、60Hz/120Hz、1080p/60fps 等）
+    if (/^\d+(?:[a-z]{1,4})?$/i.test(ownerRaw) && UNIT_DENOMINATOR_RE.test(repoRaw)) {
+        return true;
+    }
+    // 标准 MIME 类型（application/json、image/png、video/mp4 等）
+    const mimeSet = MIME_SUBTYPES_BY_TYPE[owner];
+    if (mimeSet && (mimeSet.has(repo) || (owner === "application" && (repo.startsWith("x-") || repo.startsWith("vnd."))))) {
+        return true;
+    }
+    if (COMMON_SHORTHAND_EXCLUSIONS.has(`${owner}/${repo}`)) {
+        return true;
+    }
+    return false;
+}
 
 const STOP_WORDS = new Set([
     "new",
@@ -104,6 +271,7 @@ export function parseGitHubUrl(
         return null;
     }
     let candidate = raw;
+    let isShorthand = false;
     if (/^(?:www\.)?github\.com\//i.test(raw)) {
         if (!enhanced) {
             return null;
@@ -114,6 +282,7 @@ export function parseGitHubUrl(
         enhanced
         && /^[A-Za-z0-9-]{1,39}\/[A-Za-z0-9_.-]{1,100}(?:#\d{1,8}|@[a-f\d]{7,40})?$/.test(raw)
     ) {
+        isShorthand = true;
         const issue = raw.match(/^([^#@]+)#(\d{1,8})$/);
         const commit = raw.match(/^([^#@]+)@([a-f\d]{7,40})$/i);
         const issuePath = issue ? `${issue[1]}/issues/${issue[2]}` : "";
@@ -124,6 +293,7 @@ export function parseGitHubUrl(
         enhanced
         && /^[A-Za-z0-9-]{1,39}\/[A-Za-z0-9_.-]{1,100}\/(?:issues|pull|commit)\/[A-Za-z0-9._-]+$/i.test(raw)
     ) {
+        isShorthand = true;
         candidate = `https://github.com/${raw}`;
     }
 
@@ -228,6 +398,7 @@ export function parseGitHubUrl(
         key: `${target.kind}:${publicPath.toLowerCase()}`,
         url: `https://github.com/${publicPath}`,
         target,
+        ...(isShorthand ? { silentOnFailure: true } : {}),
     };
 }
 
@@ -247,6 +418,9 @@ function findEnhancedCandidates(text: string): string[] {
             continue;
         }
         if (/\.[a-z\d]{1,8}$/i.test(repoRaw ?? "")) {
+            continue;
+        }
+        if (isLikelyFalsePositiveShorthand(ownerRaw ?? "", repoRaw ?? "", Boolean(suffix))) {
             continue;
         }
         if (!suffix) {

@@ -29,7 +29,7 @@ const REQUEST_TIMEOUT_MS = 12_000;
 const LANGUAGES_TIMEOUT_MS = 6_000;
 const CACHE_TTL_MS = 15 * 60_000;
 const COMMIT_CACHE_TTL_MS = 60 * 60_000;
-const NOT_FOUND_CACHE_TTL_MS = 30_000;
+const NOT_FOUND_CACHE_TTL_MS = 5 * 60_000;
 const MAX_MARKDOWN_PREVIEW_LENGTH = 4_000;
 
 /** 保持原存储键不变，无缝继承已加密保存的 Token、增强模式和代理配置 */
@@ -993,15 +993,6 @@ export class GitHubLinkPreviewProvider implements MainLinkPreviewProvider {
         requestToken: string,
         generationRetried: boolean,
     ): Promise<LinkPreviewFetchResult<GenericLinkPreviewCardData>> {
-        const languagesPromise = target.kind === "repo"
-            ? this.requestGitHubApi(`${path}/languages`, requestToken, {
-                generation,
-                timeoutMs: LANGUAGES_TIMEOUT_MS,
-                retries: 0,
-                recordRateLimit: false,
-            })
-            : null;
-
         const response = await this.requestGitHubApi(path, requestToken, {
             generation,
             retries: 1,
@@ -1075,8 +1066,13 @@ export class GitHubLinkPreviewProvider implements MainLinkPreviewProvider {
         }
 
         let languages: GitHubLanguageShare[] | undefined;
-        if (languagesPromise && typeof response.data.languages_url === "string") {
-            const languageResponse = await languagesPromise;
+        if (target.kind === "repo" && typeof response.data.languages_url === "string") {
+            const languageResponse = await this.requestGitHubApi(`${path}/languages`, requestToken, {
+                generation,
+                timeoutMs: LANGUAGES_TIMEOUT_MS,
+                retries: 0,
+                recordRateLimit: false,
+            });
             if (
                 generation === reqCtx.getCurrentGeneration()
                 && languageResponse.status === 200

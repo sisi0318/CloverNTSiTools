@@ -28,8 +28,9 @@ function createSafeLink(doc: Document, href: string, label: string): Node {
     return a;
 }
 
-const INLINE_TOKEN_RE
-    = /(`+)([^`]+?)\1|!\[([^\]]*)\]\(([^)\s]+)(?:\s+"[^"]*")?\)|\[([^\]]+)\]\(([^)\s]+)(?:\s+"[^"]*")?\)|\*\*([^*]+)\*\*|__([^_]+)__|~~([^~]+)~~|\*([^*\n]+)\*|_([^_\n]+)_|(https?:\/\/[^\s<>()[\]"']+)/g;
+const INLINE_TOKEN_SOURCE
+    = /(`+)([^`]+?)\1|!\[([^\]]*)\]\(([^)\s]+)(?:\s+"[^"]*")?\)|\[([^\]]+)\]\(([^)\s]+)(?:\s+"[^"]*")?\)|\*\*([^*]+)\*\*|(?<![A-Za-z0-9])__([^_]+)__(?![A-Za-z0-9])|~~([^~]+)~~|\*([^*\n]+)\*|(?<![A-Za-z0-9])_([^_\n]+)_(?![A-Za-z0-9])|(https?:\/\/[^\s<>()[\]"']+)/.source;
+const MAX_INLINE_TOKENS = 512;
 
 function appendInline(parent: HTMLElement, text: string, depth = 0): void {
     const doc = parent.ownerDocument;
@@ -40,13 +41,27 @@ function appendInline(parent: HTMLElement, text: string, depth = 0): void {
         return;
     }
 
-    INLINE_TOKEN_RE.lastIndex = 0;
+    // 每次调用必须使用独立 RegExp 实例，避免递归调用重置共享 `/g` 正则的 lastIndex 导致死循环与内存暴涨
+    const tokenRe = new RegExp(INLINE_TOKEN_SOURCE, "g");
     let lastIndex = 0;
+    let tokenCount = 0;
     let match: RegExpExecArray | null;
 
-    while ((match = INLINE_TOKEN_RE.exec(text)) !== null) {
-        if (match.index > lastIndex) {
-            parent.append(doc.createTextNode(text.slice(lastIndex, match.index)));
+    while ((match = tokenRe.exec(text)) !== null) {
+        if (tokenCount >= MAX_INLINE_TOKENS) {
+            break;
+        }
+        tokenCount += 1;
+
+        const matchStart = match.index;
+        const matchEnd = matchStart + match[0].length;
+        if (matchEnd <= matchStart) {
+            tokenRe.lastIndex = matchStart + 1;
+            continue;
+        }
+
+        if (matchStart > lastIndex) {
+            parent.append(doc.createTextNode(text.slice(lastIndex, matchStart)));
         }
 
         if (match[2] !== undefined) {
@@ -94,7 +109,8 @@ function appendInline(parent: HTMLElement, text: string, depth = 0): void {
             }
         }
 
-        lastIndex = INLINE_TOKEN_RE.lastIndex;
+        lastIndex = matchEnd;
+        tokenRe.lastIndex = matchEnd;
     }
 
     if (lastIndex < text.length) {

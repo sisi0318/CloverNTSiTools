@@ -24,6 +24,11 @@ export interface ExtractedLinkItem<
     key: string;
     url: string;
     target: TTarget;
+    /**
+     * 推测性匹配标记（例如 GitHub 增强识别提取的裸 `owner/repo` 短写）：
+     * 预请求解析成功后才挂载卡片；若返回 404 / 限流 / 失败则静默忽略，不显示错误卡片且不触发消息高度抖动。
+     */
+    silentOnFailure?: boolean;
 }
 
 export interface LinkCardRenderHelpers {

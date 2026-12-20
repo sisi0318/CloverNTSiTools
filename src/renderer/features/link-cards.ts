@@ -4,6 +4,7 @@ import type { CollectedLinkCard, LinkPreviewCarousel } from "../link-preview";
 import type { RendererFeature } from "./types";
 
 import { chat, dom, page } from "clover:renderer";
+import { siToolsApi } from "../bridge-client";
 import {
     appendCardsToMessage,
     collectExtractedLinks,
@@ -279,7 +280,12 @@ function extractArkUrlsFromBytesData(bytesData: string): string[] {
     catch {
         return [];
     }
-    if (!isRecord(parsed) || parsed.app === "com.tencent.multimsg") {
+    if (
+        !isRecord(parsed)
+        || parsed.app === "com.tencent.multimsg"
+        || parsed.app === "com.tencent.votepk.md"
+        || parsed.bizsrc === "group.group_poll"
+    ) {
         return [];
     }
     const primary: string[] = [];
@@ -560,7 +566,8 @@ export class LinkCardsRendererFeature implements RendererFeature {
                 && contentEl.isConnected;
             const isLive = (): boolean => isCurrent() && container.isConnected;
 
-            const mountedKeys = new Set<string>();
+            const seenKeys = new Set<string>();
+            let mountedCount = 0;
             const emptyOptions = new Map<string, Record<string, unknown>>();
 
             const mountContainer = (
@@ -588,25 +595,107 @@ export class LinkCardsRendererFeature implements RendererFeature {
                 });
             };
 
+            const dismissCard = (cardEl: HTMLElement): void => {
+                if (!isCurrent()) {
+                    return;
+                }
+                const remaining = carousel?.remove(cardEl) ?? 0;
+                mountedCount = remaining;
+                if (remaining === 0) {
+                    removeCards?.();
+                    removeCards = null;
+                    carousel?.dispose();
+                    carousel = null;
+                    restoreNativePreview?.();
+                    restoreNativePreview = null;
+                }
+            };
+
             const appendCards = (
                 cards: CollectedLinkCard[],
                 optionsMap: ReadonlyMap<string, Record<string, unknown>>,
             ): void => {
                 const fresh = cards.filter(card => {
-                    if (mountedKeys.size >= MAX_CARDS_PER_MESSAGE || mountedKeys.has(card.compositeKey)) {
+                    if (seenKeys.has(card.compositeKey)) {
                         return false;
                     }
-                    mountedKeys.add(card.compositeKey);
+                    seenKeys.add(card.compositeKey);
                     return true;
                 });
-                if (fresh.length === 0) {
+                if (fresh.length === 0 || mountedCount >= MAX_CARDS_PER_MESSAGE) {
                     return;
                 }
-                mountContainer(optionsMap);
-                carousel ??= createLinkPreviewCarousel(container);
+
+                const immediate: CollectedLinkCard[] = [];
+                const speculative: CollectedLinkCard[] = [];
                 for (const card of fresh) {
-                    carousel.add(createLinkPreviewCard(card.item, card.provider, isLive));
+                    if (card.item.silentOnFailure) {
+                        speculative.push(card);
+                    }
+                    else {
+                        immediate.push(card);
+                    }
                 }
+
+                if (immediate.length > 0) {
+                    const allowed = immediate.slice(0, Math.max(0, MAX_CARDS_PER_MESSAGE - mountedCount));
+                    if (allowed.length > 0) {
+                        mountContainer(optionsMap);
+                        carousel ??= createLinkPreviewCarousel(container);
+                        for (const card of allowed) {
+                            carousel.add(createLinkPreviewCard(card.item, card.provider, isLive));
+                            mountedCount += 1;
+                        }
+                    }
+                }
+
+                if (speculative.length === 0 || mountedCount >= MAX_CARDS_PER_MESSAGE) {
+                    return;
+                }
+
+                // 推测性匹配（如 GitHub 裸 `owner/repo`）：先静默请求，解析成功才挂载卡片，404/失败不渲染且不抖动
+                void Promise.all(
+                    speculative.map(async card => {
+                        try {
+                            const result = await siToolsApi.previewLink({
+                                providerId: card.item.providerId,
+                                target: card.item.target,
+                                url: card.item.url,
+                                forceRefresh: false,
+                            });
+                            return result.status === "ok" ? { card, data: result.data } : null;
+                        }
+                        catch {
+                            return null;
+                        }
+                    }),
+                ).then(resolved => {
+                    if (!isCurrent()) {
+                        return;
+                    }
+                    const ready = resolved.filter(
+                        (entry): entry is { card: CollectedLinkCard; data: NonNullable<typeof entry>["data"] } =>
+                            entry !== null,
+                    );
+                    if (ready.length === 0) {
+                        return;
+                    }
+                    const allowed = ready.slice(0, Math.max(0, MAX_CARDS_PER_MESSAGE - mountedCount));
+                    if (allowed.length === 0) {
+                        return;
+                    }
+                    mountContainer(optionsMap);
+                    carousel ??= createLinkPreviewCarousel(container);
+                    for (const { card, data } of allowed) {
+                        carousel.add(
+                            createLinkPreviewCard(card.item, card.provider, isLive, {
+                                initialData: data,
+                                onDismiss: dismissCard,
+                            }),
+                        );
+                        mountedCount += 1;
+                    }
+                }).catch(() => undefined);
             };
 
             // 第一轮：同步提取标准显式链接，零延迟渲染卡片

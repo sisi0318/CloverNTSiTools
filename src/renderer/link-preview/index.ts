@@ -28,7 +28,7 @@ export {
     renderGenericLinkCardContent,
     suppressNativeLinkPreviews,
 } from "./card-shell";
-export type { LinkPreviewCarousel } from "./card-shell";
+export type { CreateLinkPreviewCardOptions, LinkPreviewCarousel } from "./card-shell";
 export { githubLinkPreviewProvider, parseGitHubUrl } from "./providers/github";
 export type {
     ExtractedLinkItem,
