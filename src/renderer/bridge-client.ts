@@ -89,6 +89,15 @@ import type {
     SpecialTitleMemberContext,
     SpecialTitleMemberRequest,
     SubmitGroupPollVoteRequest,
+    SuperQQShow2DBundleRequest,
+    SuperQQShow2DBundleResult,
+    SuperQQShowBatchAioAvatarsRequest,
+    SuperQQShowBatchAioAvatarsResult,
+    SuperQQShowCacheStatsResult,
+    SuperQQShowImageRequest,
+    SuperQQShowImageResult,
+    SuperQQShowProfileRequest,
+    SuperQQShowProfileResult,
     SynthIdActionResult,
     SynthIdDetectLocalFileRequest,
     SynthIdDetectMessageRequest,
@@ -755,6 +764,54 @@ export const siToolsApi = {
         return pluginBridge.call<ResolveTemplateMemberNickResult>(
             BRIDGE_RPC.RESOLVE_TEMPLATE_MEMBER_NICK,
             req,
+        );
+    },
+
+    getSuperQQShowProfile(
+        req?: SuperQQShowProfileRequest,
+    ): Promise<SuperQQShowProfileResult> {
+        return pluginBridge.call<SuperQQShowProfileResult>(
+            BRIDGE_RPC.GET_SUPER_QQSHOW_PROFILE,
+            req ?? {},
+        );
+    },
+
+    batchGetSuperQQShowAioAvatars(
+        req: SuperQQShowBatchAioAvatarsRequest,
+    ): Promise<SuperQQShowBatchAioAvatarsResult> {
+        return pluginBridge.call<SuperQQShowBatchAioAvatarsResult>(
+            BRIDGE_RPC.BATCH_GET_SUPER_QQSHOW_AIO_AVATARS,
+            req,
+        );
+    },
+
+    getSuperQQShow2DBundle(
+        req: SuperQQShow2DBundleRequest,
+    ): Promise<SuperQQShow2DBundleResult> {
+        return pluginBridge.call<SuperQQShow2DBundleResult>(
+            BRIDGE_RPC.GET_SUPER_QQSHOW_2D_BUNDLE,
+            req,
+        );
+    },
+
+    fetchSuperQQShowImage(
+        req: SuperQQShowImageRequest,
+    ): Promise<SuperQQShowImageResult> {
+        return pluginBridge.call<SuperQQShowImageResult>(
+            BRIDGE_RPC.FETCH_SUPER_QQSHOW_IMAGE,
+            req,
+        );
+    },
+
+    getSuperQQShowCacheStats(): Promise<SuperQQShowCacheStatsResult> {
+        return pluginBridge.call<SuperQQShowCacheStatsResult>(
+            BRIDGE_RPC.GET_SUPER_QQSHOW_CACHE_STATS,
+        );
+    },
+
+    clearSuperQQShowCache(): Promise<SuperQQShowCacheStatsResult> {
+        return pluginBridge.call<SuperQQShowCacheStatsResult>(
+            BRIDGE_RPC.CLEAR_SUPER_QQSHOW_CACHE,
         );
     },
 };

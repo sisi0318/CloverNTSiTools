@@ -1562,8 +1562,120 @@ export function registerSiToolsSettingsPage(): () => void {
                     }),
                 ]);
 
+                const sqs = cfg.superQQShow;
+                const sqsCacheBtn = button("清空图集缓存", {
+                    variant: "secondary",
+                    disabled: !sqs.enabled,
+                    onClick: () => {
+                        void siToolsApi.clearSuperQQShowCache().then(() => {
+                            ui.toast("已清空 2D QQ 秀本地缓存", "success");
+                            sqsCacheBtn.textContent = "清空缓存 (0 MB)";
+                        }).catch(() => {
+                            ui.toast("清空缓存失败", "error");
+                        });
+                    },
+                });
+                void siToolsApi.getSuperQQShowCacheStats().then(st => {
+                    if (!disposed && st.ok) {
+                        const mb = (st.totalBytes / (1024 * 1024)).toFixed(1);
+                        sqsCacheBtn.textContent = `清空缓存 (${st.fileCount} 项 · ${mb} MB)`;
+                    }
+                }).catch(() => {});
+
+                const superQQShowGroup = group("新版 2D QQ 秀 (Spine 4.2)", [
+                    row({
+                        title: "启用 2D QQ 秀",
+                        tip: "支持 2D Spine 4.2 实时动效查看、官方高清图导出与聊天形象替换",
+                        tail: toggle({
+                            checked: sqs.enabled,
+                            onChange: enabled => {
+                                void applyPatch({ superQQShow: { enabled } });
+                            },
+                        }),
+                    }),
+                    row({
+                        title: "聊天头像自动替换为 QQ 秀形象",
+                        tip: "识别到发送者已开启且存在 2D QQ 秀时，在聊天消息中直接替换为全身形象",
+                        disabled: !sqs.enabled,
+                        tail: toggle({
+                            checked: sqs.replaceChatAvatar,
+                            disabled: !sqs.enabled,
+                            onChange: replaceChatAvatar => {
+                                void applyPatch({ superQQShow: { replaceChatAvatar } });
+                            },
+                        }),
+                    }),
+                    row({
+                        title: "聊天头像播放 2D 动效",
+                        tip: "仅对可视区消息通过共享单 WebGL 播放 Spine 4.2 动效，滚出或隐藏时自动暂停",
+                        disabled: !sqs.enabled || !sqs.replaceChatAvatar,
+                        tail: toggle({
+                            checked: sqs.animateChatAvatar,
+                            disabled: !sqs.enabled || !sqs.replaceChatAvatar,
+                            onChange: animateChatAvatar => {
+                                void applyPatch({ superQQShow: { animateChatAvatar } });
+                            },
+                        }),
+                    }),
+                    row({
+                        title: "点击聊天 QQ 秀头像弹出互动名片",
+                        tip: "单击聊天中的 2D QQ 秀形象打开手机同款互动卡片（卡内可点「查看资料」回原生资料卡，双击拍一拍不受影响）",
+                        disabled: !sqs.enabled || !sqs.replaceChatAvatar,
+                        tail: toggle({
+                            checked: sqs.clickChatAvatarToOpen,
+                            disabled: !sqs.enabled || !sqs.replaceChatAvatar,
+                            onChange: clickChatAvatarToOpen => {
+                                void applyPatch({ superQQShow: { clickChatAvatarToOpen } });
+                            },
+                        }),
+                    }),
+                    row({
+                        title: "右键头像菜单入口",
+                        tip: "在消息与群成员头像右键显示「查看 2D QQ 秀」",
+                        disabled: !sqs.enabled,
+                        tail: toggle({
+                            checked: sqs.avatarContextMenu,
+                            disabled: !sqs.enabled,
+                            onChange: avatarContextMenu => {
+                                void applyPatch({ superQQShow: { avatarContextMenu } });
+                            },
+                        }),
+                    }),
+                    row({
+                        title: "左侧栏快捷按钮",
+                        tip: "在主窗口左侧导航栏显示「QQ秀」入口，可查自己或任意 QQ 号",
+                        disabled: !sqs.enabled,
+                        tail: toggle({
+                            checked: sqs.sidebarButton,
+                            disabled: !sqs.enabled,
+                            onChange: sidebarButton => {
+                                void applyPatch({ superQQShow: { sidebarButton } });
+                            },
+                        }),
+                    }),
+                    row({
+                        title: "打开时自动播放动画",
+                        tip: "收折或关闭弹窗会自动暂停并释放 WebGL 显存",
+                        disabled: !sqs.enabled,
+                        tail: toggle({
+                            checked: sqs.autoPlayAnimation,
+                            disabled: !sqs.enabled,
+                            onChange: autoPlayAnimation => {
+                                void applyPatch({ superQQShow: { autoPlayAnimation } });
+                            },
+                        }),
+                    }),
+                    row({
+                        title: "本地资产缓存",
+                        tip: "已下载的 2D .sasset 与形象首帧图缓存在本地磁盘（上限 300 MB）",
+                        disabled: !sqs.enabled,
+                        tail: sqsCacheBtn,
+                    }),
+                ]);
+
                 nodes.push(
                     floatingUiGroup,
+                    superQQShowGroup,
                     templateCardsGroup,
                     qzoneRecomGroup,
                     linkCardsGroup,

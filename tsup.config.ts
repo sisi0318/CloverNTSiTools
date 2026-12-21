@@ -14,7 +14,7 @@ const runtimeExternals: (string | RegExp)[] = [
 ];
 
 mkdirSync(outDir, { recursive: true });
-for (const stale of ["main.js", "preload.js", "renderer.js", "clover.json"]) {
+for (const stale of ["main.js", "preload.js", "renderer.js", "clover.json", "assets"]) {
     rmSync(`${outDir}/${stale}`, { recursive: true, force: true });
 }
 
@@ -39,6 +39,11 @@ export default defineConfig([
         platform: "browser",
         target: "es2022",
         external: runtimeExternals,
+        noExternal: [
+            "@esotericsoftware/spine-webgl",
+            "@esotericsoftware/spine-core",
+            /^@esotericsoftware\//,
+        ],
         outDir,
         outExtension: () => ({ js: ".js" }),
     },

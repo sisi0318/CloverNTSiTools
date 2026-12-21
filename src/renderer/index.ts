@@ -22,6 +22,7 @@ import { ProfileLikeRendererFeature } from "./features/profile-like";
 import { QzoneRecomRendererFeature } from "./features/qzone-recom";
 import { ShortVideoRendererFeature } from "./features/short-video";
 import { SpecialTitleRendererFeature } from "./features/special-title";
+import { SuperQQShowRendererFeature } from "./features/super-qqshow";
 import { SynthIdRendererFeature } from "./features/synthid";
 import { TemplateCardsRendererFeature } from "./features/template-cards";
 import { applyDockConfig, disposeDockManager } from "./ui/dockable-dialog";
@@ -103,6 +104,7 @@ export function initRenderer(): () => void {
     const qzoneRecomFeature = new QzoneRecomRendererFeature();
     const linkCardsFeature = new LinkCardsRendererFeature();
     const synthIdFeature = new SynthIdRendererFeature();
+    const superQQShowFeature = new SuperQQShowRendererFeature();
     const isLikelyNonChatPool = initialPage.kind === "other" && isPooledOrForwardWindow(initialPage);
     if (!isLikelyNonChatPool) {
         marketEmojiFeature.installHooks();
@@ -126,6 +128,7 @@ export function initRenderer(): () => void {
         forwardAvatarFeature,
         keywordAlertFeature,
         qzoneRecomFeature,
+        superQQShowFeature,
         linkCardsFeature,
         synthIdFeature,
     ];

@@ -7,6 +7,10 @@ settings:
 importers:
 
   .:
+    dependencies:
+      '@esotericsoftware/spine-webgl':
+        specifier: 4.2.121
+        version: 4.2.121
     devDependencies:
       '@clovernt/sdk':
         specifier: github:CloverNT/clovernt-sdk#dev
@@ -197,6 +201,12 @@ packages:
     engines: {node: '>=18'}
     cpu: [x64]
     os: [win32]
+
+  '@esotericsoftware/spine-core@4.2.121':
+    resolution: {integrity: sha512-Bl2afem+0eS1tMl/phK1CKVxXrbXLuY2+MuxgvoxLdPG9a4oDTA1niPcJQTCvsbkVz6N6TqOca0wimR5QUGS9A==}
+
+  '@esotericsoftware/spine-webgl@4.2.121':
+    resolution: {integrity: sha512-FKhloGRJMzXSmA4onNxJ2yylA5GyXkRa75M3zSJQQ87WNkhh/cvriCRUpJc6xoQk7Q/3ZnV3JZtabM2WFyxrvQ==}
 
   '@jridgewell/gen-mapping@0.3.13':
     resolution: {integrity: sha512-2kkt/7niJ6MgEPxF0bYdQ6etZaA+fQvDcLKckhy1yIQOzaoKjBBjSj63/aLVjYE3qhRt5dvM+uUyfCg6UKCBbA==}
@@ -884,6 +894,12 @@ snapshots:
 
   '@esbuild/win32-x64@0.27.7':
     optional: true
+
+  '@esotericsoftware/spine-core@4.2.121': {}
+
+  '@esotericsoftware/spine-webgl@4.2.121':
+    dependencies:
+      '@esotericsoftware/spine-core': 4.2.121
 
   '@jridgewell/gen-mapping@0.3.13':
     dependencies:

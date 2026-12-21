@@ -76,6 +76,12 @@ export const BRIDGE_RPC = {
     GET_TEMPLATE_MSG_TEMPLATES: "getTemplateMsgTemplates",
     REFRESH_TEMPLATE_CARD_DATA: "refreshTemplateCardData",
     RESOLVE_TEMPLATE_MEMBER_NICK: "resolveTemplateMemberNick",
+    GET_SUPER_QQSHOW_PROFILE: "getSuperQQShowProfile",
+    BATCH_GET_SUPER_QQSHOW_AIO_AVATARS: "batchGetSuperQQShowAioAvatars",
+    GET_SUPER_QQSHOW_2D_BUNDLE: "getSuperQQShow2DBundle",
+    FETCH_SUPER_QQSHOW_IMAGE: "fetchSuperQQShowImage",
+    GET_SUPER_QQSHOW_CACHE_STATS: "getSuperQQShowCacheStats",
+    CLEAR_SUPER_QQSHOW_CACHE: "clearSuperQQShowCache",
 } as const;
 
 export const BRIDGE_STREAM = {

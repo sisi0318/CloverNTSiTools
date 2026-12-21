@@ -1,4 +1,5 @@
 import type { MarketEmojiClickMode, MarketEmojiPlatformMode } from "./constants";
+import type { SuperQQShowConfig } from "./super-qqshow";
 import type { TemplateCardsConfig } from "./template-cards";
 
 export interface SpecialTitleConfig {
@@ -112,6 +113,7 @@ export interface SiToolsConfig {
     qzoneRecom: QzoneRecomConfig;
     linkCards: LinkCardsConfig;
     templateCards: TemplateCardsConfig;
+    superQQShow: SuperQQShowConfig;
     synthId: SynthIdConfig;
     floatingUi: FloatingUiConfig;
 }
@@ -200,6 +202,15 @@ export const DEFAULT_CONFIG: SiToolsConfig = {
         takeoverCommonCards: true,
         fallbackUnsupportedArk: true,
         liveUpdate: true,
+    },
+    superQQShow: {
+        enabled: true,
+        replaceChatAvatar: true,
+        animateChatAvatar: true,
+        clickChatAvatarToOpen: true,
+        avatarContextMenu: true,
+        sidebarButton: true,
+        autoPlayAnimation: true,
     },
     synthId: {
         enabled: true,
@@ -339,6 +350,7 @@ export function normalizeConfig(
     const qr = isRecord(root.qzoneRecom) ? root.qzoneRecom : {};
     const lc = isRecord(root.linkCards) ? root.linkCards : {};
     const tc = isRecord(root.templateCards) ? root.templateCards : {};
+    const sqs = isRecord(root.superQQShow) ? root.superQQShow : {};
     const sid = isRecord(root.synthId) ? root.synthId : {};
     const fui = isRecord(root.floatingUi) ? root.floatingUi : {};
 
@@ -496,6 +508,33 @@ export function normalizeConfig(
                 base.templateCards.fallbackUnsupportedArk,
             ),
             liveUpdate: asBool(tc.liveUpdate, base.templateCards.liveUpdate),
+        },
+        superQQShow: {
+            enabled: asBool(sqs.enabled, base.superQQShow.enabled),
+            replaceChatAvatar: asBool(
+                sqs.replaceChatAvatar,
+                base.superQQShow.replaceChatAvatar,
+            ),
+            animateChatAvatar: asBool(
+                sqs.animateChatAvatar,
+                base.superQQShow.animateChatAvatar,
+            ),
+            clickChatAvatarToOpen: asBool(
+                sqs.clickChatAvatarToOpen,
+                base.superQQShow.clickChatAvatarToOpen,
+            ),
+            avatarContextMenu: asBool(
+                sqs.avatarContextMenu,
+                base.superQQShow.avatarContextMenu,
+            ),
+            sidebarButton: asBool(
+                sqs.sidebarButton,
+                base.superQQShow.sidebarButton,
+            ),
+            autoPlayAnimation: asBool(
+                sqs.autoPlayAnimation,
+                base.superQQShow.autoPlayAnimation,
+            ),
         },
         synthId: {
             enabled: asBool(sid.enabled, base.synthId.enabled),

@@ -23,6 +23,7 @@ import { ProfileLikeFeature } from "./features/profile-like";
 import { QzoneRecomFeature } from "./features/qzone-recom";
 import { ShortVideoFeature } from "./features/short-video";
 import { SpecialTitleFeature } from "./features/special-title";
+import { SuperQQShowFeature } from "./features/super-qqshow";
 import { SynthIdFeature } from "./features/synthid";
 import { TemplateCardsFeature } from "./features/template-cards";
 
@@ -74,6 +75,7 @@ export function initMain(ctx: CloverContext): void {
     const qzoneRecomFeature = new QzoneRecomFeature();
     const linkCardsFeature = new LinkCardsFeature();
     const synthIdFeature = new SynthIdFeature();
+    const superQQShowFeature = new SuperQQShowFeature();
     const templateCardsFeature = new TemplateCardsFeature();
     const features: MainFeature[] = [
         specialTitleFeature,
@@ -91,6 +93,7 @@ export function initMain(ctx: CloverContext): void {
         qzoneRecomFeature,
         linkCardsFeature,
         synthIdFeature,
+        superQQShowFeature,
         templateCardsFeature,
     ];
 
