@@ -17,7 +17,6 @@ const STYLE_ID = "clovernt-sitools-super-qqshow-styles";
 const SUPER_QQSHOW_ICON_SVG = `<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="7.5" r="3.6"/><path d="M5.5 19.5c.8-3.6 3.3-5.5 6.5-5.5s5.7 1.9 6.5 5.5"/><path d="M18.2 4.5l.6 1.5 1.5.6-1.5.6-.6 1.5-.6-1.5-1.5-.6 1.5-.6z" fill="currentColor" stroke="none"/></svg>`;
 const ICON_SEARCH = `<svg viewBox="0 0 16 16" width="13.5" height="13.5" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><circle cx="7.2" cy="7.2" r="4.5"/><path d="M10.8 10.8L13.8 13.8"/></svg>`;
 const ICON_REFRESH = `<svg viewBox="0 0 16 16" width="13.5" height="13.5" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M13.5 8a5.5 5.5 0 1 1-1.35-3.6"/><path d="M13.5 2.5v2.8h-2.8"/></svg>`;
-const ICON_CLOSE = `<svg viewBox="0 0 16 16" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><path d="M4 4l8 8M12 4l-8 8"/></svg>`;
 const ICON_HEART = `<svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 20.4s-7.4-4.7-9.4-9.1C1.1 8 3.1 4.5 6.8 4.5c2.1 0 3.7 1.1 5.2 2.8 1.5-1.7 3.1-2.8 5.2-2.8 3.7 0 5.7 3.5 4.2 6.8-2 4.4-9.4 9.1-9.4 9.1z"/></svg>`;
 const ICON_HEART_FILLED = `<svg viewBox="0 0 24 24" width="22" height="22" fill="currentColor" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><path d="M12 20.4s-7.4-4.7-9.4-9.1C1.1 8 3.1 4.5 6.8 4.5c2.1 0 3.7 1.1 5.2 2.8 1.5-1.7 3.1-2.8 5.2-2.8 3.7 0 5.7 3.5 4.2 6.8-2 4.4-9.4 9.1-9.4 9.1z"/></svg>`;
 const ICON_DOWNLOAD = `<svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 4v11"/><path d="M7.5 11.2L12 15.7l4.5-4.5"/><path d="M4.5 18.8h15"/></svg>`;
@@ -113,30 +112,12 @@ dialog.sitools-sqs-dialog::backdrop {
     background: linear-gradient(180deg, var(--bg_bottom_light, #f7f8fc) 0%, var(--bg_bottom_standard, #f2f4f8) 100%);
 }
 
-.sitools-sqs-grabber-bar {
-    display: flex;
-    justify-content: center;
-    padding: 8px 0 2px;
-    flex-shrink: 0;
-    cursor: grab;
-    user-select: none;
-}
-.sitools-sqs-grabber-bar:active {
-    cursor: grabbing;
-}
-.sitools-sqs-grabber {
-    width: 36px;
-    height: 4px;
-    border-radius: 999px;
-    background: rgba(128, 138, 156, 0.34);
-}
-
 .sitools-sqs-header {
     display: flex;
     align-items: center;
     justify-content: space-between;
     gap: 8px;
-    padding: 6px 14px 10px;
+    padding: 4px 14px 10px;
     user-select: none;
     flex-shrink: 0;
 }
@@ -213,19 +194,21 @@ dialog.sitools-sqs-dialog::backdrop {
     height: 29px;
     padding: 0 12px;
     border-radius: 999px;
-    border: 1px solid rgba(128, 128, 128, 0.12);
-    background: var(--bg_bottom_light, #ffffff);
+    -electron-corner-smoothing: 100%;
+    border: var(--border_secondary, 1px solid rgba(0, 0, 0, 0.08));
+    background: var(--nt_bg_white_2_90_2_alpha, var(--bg_top_light, #ffffff));
     color: var(--text_primary, #1d2129);
     font-size: 12px;
     font-weight: 500;
     cursor: pointer;
-    box-shadow: 0 1px 4px rgba(15, 23, 42, 0.05);
-    transition: background-color 0.14s ease, color 0.14s ease, transform 0.12s ease;
+    box-shadow: var(--shadow_card_rest, 0 2px 6px rgba(15, 23, 42, 0.06));
+    transition: background-color 0.14s ease, color 0.14s ease, border-color 0.14s ease, transform 0.12s ease;
     white-space: nowrap;
 }
 .sitools-sqs-pill-btn:hover {
     color: var(--brand_standard, #0099ff);
-    border-color: rgba(0, 153, 255, 0.3);
+    border-color: color-mix(in srgb, var(--brand_standard, #0099ff) 36%, transparent);
+    background: var(--bg_top_light, #ffffff);
 }
 .sitools-sqs-pill-btn:active {
     transform: scale(0.97);
@@ -319,7 +302,7 @@ dialog.sitools-sqs-dialog::backdrop {
     filter: drop-shadow(0 10px 22px rgba(0, 0, 0, 0.1));
 }
 
-/* 右侧悬浮竖向功能胶囊（仿手机 QQ 展柜/秀场浮条） */
+/* 右侧悬浮竖向功能胶囊（QQNT 主题自适应毛玻璃 + 手机 QQ 展柜/秀场浮条） */
 .sitools-sqs-rail {
     position: absolute;
     right: 12px;
@@ -331,10 +314,15 @@ dialog.sitools-sqs-dialog::backdrop {
     gap: 2px;
     padding: 6px 4px;
     border-radius: 26px;
-    background: var(--bg_bottom_light, rgba(255, 255, 255, 0.92));
-    border: 1px solid rgba(128, 128, 128, 0.1);
-    box-shadow: 0 6px 20px rgba(15, 23, 42, 0.09);
-    backdrop-filter: blur(10px);
+    -electron-corner-smoothing: 100%;
+    background: var(--nt_bg_white_2_90_2_alpha, color-mix(in srgb, var(--bg_top_light, #ffffff) 90%, transparent));
+    background-clip: padding-box;
+    border: var(--border_secondary, 1px solid rgba(0, 0, 0, 0.06));
+    box-shadow:
+        var(--shadow_bg_top, 0 4px 12px rgba(0, 0, 0, 0.1)),
+        inset 0 0.5px 0 var(--nt_border_white_2_80_2_alpha, rgba(255, 255, 255, 0.85));
+    backdrop-filter: blur(20px) saturate(165%);
+    -webkit-backdrop-filter: blur(20px) saturate(165%);
     z-index: 4;
 }
 .sitools-sqs-rail[hidden] {
@@ -359,11 +347,11 @@ dialog.sitools-sqs-dialog::backdrop {
     transition: background-color 0.14s ease, color 0.14s ease;
 }
 .sitools-sqs-rail-btn:hover {
-    background: rgba(0, 153, 255, 0.1);
+    background: var(--nt_brand_standard_2_10_2_alpha, color-mix(in srgb, var(--brand_standard, #0099ff) 11%, transparent));
     color: var(--brand_standard, #0099ff);
 }
 .sitools-sqs-rail-btn[data-active="1"] {
-    background: rgba(0, 153, 255, 0.14);
+    background: var(--nt_brand_standard_2_20_2_alpha, color-mix(in srgb, var(--brand_standard, #0099ff) 16%, transparent));
     color: var(--brand_standard, #0099ff);
 }
 .sitools-sqs-rail-count {
@@ -528,18 +516,20 @@ dialog.sitools-sqs-dialog::backdrop {
     height: 32px;
     padding: 0 16px;
     border-radius: 999px;
-    border: 1px solid rgba(128, 128, 128, 0.1);
-    background: var(--bg_bottom_light, #ffffff);
+    -electron-corner-smoothing: 100%;
+    border: var(--border_secondary, 1px solid rgba(0, 0, 0, 0.06));
+    background: var(--nt_bg_white_2_90_2_alpha, var(--bg_top_light, #ffffff));
     color: var(--text_primary, #1d2129);
     font-size: 12px;
     font-weight: 500;
     cursor: pointer;
-    box-shadow: 0 2px 10px rgba(15, 23, 42, 0.05);
-    transition: color 0.14s ease, border-color 0.14s ease, transform 0.12s ease;
+    box-shadow: var(--shadow_card_rest, 0 2px 8px rgba(15, 23, 42, 0.07));
+    transition: color 0.14s ease, border-color 0.14s ease, background-color 0.14s ease, transform 0.12s ease;
 }
 .sitools-sqs-my-pill:hover {
     color: var(--brand_standard, #0099ff);
-    border-color: rgba(0, 153, 255, 0.28);
+    border-color: color-mix(in srgb, var(--brand_standard, #0099ff) 32%, transparent);
+    background: var(--bg_top_light, #ffffff);
 }
 .sitools-sqs-my-pill:active {
     transform: scale(0.97);
@@ -701,13 +691,6 @@ export class SuperQQShowDialog {
         const shell = document.createElement("div");
         shell.className = "sitools-sqs-shell";
 
-        // 顶部圆条拖拽柄（仿手机 QQ 半屏顶栏）
-        const grabberBar = document.createElement("div");
-        grabberBar.className = "sitools-sqs-grabber-bar";
-        const grabber = document.createElement("div");
-        grabber.className = "sitools-sqs-grabber";
-        grabberBar.append(grabber);
-
         // Header
         const header = document.createElement("div");
         header.className = "sitools-sqs-header";
@@ -781,14 +764,7 @@ export class SuperQQShowDialog {
             }, true);
         });
 
-        const closeBtn = document.createElement("button");
-        closeBtn.type = "button";
-        closeBtn.className = "sitools-sqs-icon-btn";
-        closeBtn.title = "关闭";
-        closeBtn.innerHTML = ICON_CLOSE;
-        closeBtn.addEventListener("click", () => this.close());
-
-        headerActions.append(profileBtn, searchToggleBtn, refreshBtn, closeBtn);
+        headerActions.append(profileBtn, searchToggleBtn, refreshBtn);
         header.append(userBox, headerActions);
 
         // Collapsible lookup bar (hidden by default for clean Mobile QQ look)
@@ -905,11 +881,7 @@ export class SuperQQShowDialog {
 
         bottom.append(actions, myPillBtn);
 
-        // 顶部拖拽区（顶条 + 标题栏均可拖动）
-        const topDragWrap = document.createElement("div");
-        topDragWrap.append(grabberBar, header);
-
-        shell.append(topDragWrap, lookupBar, stageWrap, bottom);
+        shell.append(header, lookupBar, stageWrap, bottom);
         dialog.append(shell);
         document.body.append(dialog);
         this.dialog = dialog;
@@ -934,9 +906,7 @@ export class SuperQQShowDialog {
             },
         });
         this.dock.mountControls({
-            container: headerActions,
-            before: closeBtn,
-            dragHandle: topDragWrap,
+            dragHandle: header,
         });
 
         this.resizeObserver = new ResizeObserver(() => {

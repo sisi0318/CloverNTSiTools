@@ -2735,12 +2735,13 @@ export class QzoneRecomDialog {
 
         actions.append(refreshBtn, closeBtn);
         topbar.append(left, actions);
+        this.shellEl.append(topbar);
         this.dockHandle?.mountControls({
             container: actions,
             before: closeBtn,
             dragHandle: topbar,
+            sheetSurface: "topbar",
         });
-        this.shellEl.append(topbar);
         this.refreshBtnEl = refreshBtn;
 
         // 2. 主滚动内容区

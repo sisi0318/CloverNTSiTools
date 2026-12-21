@@ -1062,8 +1062,7 @@ export function openMarketEmojiDetailDialog(target: MarketEmojiDialogTarget): vo
     dockHandle.mountControls({
         floatingIn: card,
         dragHandle: topbar,
-        rightOffset: 42,
-        topOffset: 12,
+        closeButton: closeBtn,
     });
 
     dialog.addEventListener("close", () => {

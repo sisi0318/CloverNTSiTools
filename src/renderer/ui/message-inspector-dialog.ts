@@ -78,7 +78,7 @@ body[q-theme="dark"] .sitools-inspector__card {
     align-items: center;
     justify-content: space-between;
     gap: 12px;
-    padding: 20px 48px 10px 24px;
+    padding: 4px 24px 10px;
     flex-shrink: 0;
 }
 
@@ -842,8 +842,7 @@ class MessageInspectorDialogHost {
         this.dockHandle.mountControls({
             floatingIn: card,
             dragHandle: head,
-            rightOffset: 42,
-            topOffset: 12,
+            closeButton: closeBtn,
         });
         dialog.addEventListener("close", () => {
             this.dockHandle?.notifyClosed();

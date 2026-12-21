@@ -39,7 +39,7 @@ dialog.sitools-dialog::backdrop {
 
 .sitools-dialog__card {
     position: relative;
-    padding: 32px 24px 20px;
+    padding: 0 24px 20px;
     border-radius: 10px;
     background: var(--bg_top_light, #ffffff);
     color: var(--text_primary, #000000);
@@ -49,6 +49,7 @@ dialog.sitools-dialog::backdrop {
         0 18px 44px rgba(0, 0, 0, 0.16),
         0 2px 12px rgba(0, 0, 0, 0.08)
     );
+    overflow: hidden;
     box-sizing: border-box;
     font-family: inherit;
 }
@@ -654,8 +655,8 @@ export function openSpecialTitleDialog(target: SpecialTitleDialogTarget): void {
     dockHandle.mountControls({
         floatingIn: card,
         dragHandle: header,
-        rightOffset: 42,
-        topOffset: 12,
+        closeButton: closeBtn,
+        sheetBleedX: 24,
     });
 
     dialog.addEventListener("close", () => {

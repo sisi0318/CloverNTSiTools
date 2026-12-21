@@ -1469,6 +1469,7 @@ export class GroupDataCenterDialog {
             container: topActions,
             before: closeBtn,
             dragHandle: topbar,
+            sheetSurface: "topbar",
         });
         this.scopeSelect = scopeSelect;
         this.dateTag = dateTag;

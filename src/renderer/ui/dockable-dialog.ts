@@ -8,13 +8,19 @@ export type WindowPlacement = FloatingWindowPlacement;
 export type DockBadgeTone = "idle" | "loading" | "success" | "warn" | "error";
 
 export interface DockableControlsMountOptions {
-    /** 挂载到现有 flex 操作区（例如 topbar__actions），插入到 before 之前 */
+    /** 挂载到现有 flex 操作区（兼容旧调用；若传入 before 且为关闭按钮则自动隐藏交由统一顶栏接管） */
     container?: HTMLElement;
     before?: Element | null;
-    /** 当关闭按钮是绝对定位在卡片右上角时，自动以绝对定位挂载在关闭按钮左侧 */
+    /** 弹窗内原有的关闭按钮（交由统一顶栏的关闭按钮接管，避免重复 ×） */
+    closeButton?: HTMLElement | null;
+    /** 旧版绝对定位挂载容器（同时作为统一顶栏插入的卡片宿主） */
     floatingIn?: HTMLElement;
     rightOffset?: number;
     topOffset?: number;
+    /** 统一顶栏需要全宽撑开时的水平负边距（例如带内边距的紧凑卡片） */
+    sheetBleedX?: number;
+    /** 统一顶栏是否使用顶部浅色背景以无缝衔接白色顶栏 */
+    sheetSurface?: "transparent" | "topbar";
     /** 拖拽移动与双击收折的标题栏元素 */
     dragHandle: HTMLElement;
 }
@@ -69,13 +75,13 @@ const BASE_Z_INDEX = 9520;
 const TRAY_Z_INDEX = 10120;
 const POPOVER_Z_INDEX = 10140;
 
-const ICON_MINIMIZE = `<svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" aria-hidden="true"><path d="M3.2 10.5H12.8"/></svg>`;
-const ICON_DOCK = `<svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2" y="2.5" width="12" height="11" rx="2.2"/><path d="M9.6 2.7V13.3"/></svg>`;
-const ICON_CLOSE = `<svg viewBox="0 0 16 16" width="12" height="12" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" aria-hidden="true"><path d="M4 4L12 12M12 4L4 12"/></svg>`;
-const ICON_POS_CENTER = `<svg viewBox="0 0 16 16" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.3" aria-hidden="true"><rect x="2" y="2.5" width="12" height="11" rx="2"/><rect x="4.8" y="5" width="6.4" height="6" rx="1" fill="currentColor" stroke="none" opacity="0.65"/></svg>`;
-const ICON_POS_LEFT = `<svg viewBox="0 0 16 16" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.3" aria-hidden="true"><rect x="2" y="2.5" width="12" height="11" rx="2"/><rect x="3.4" y="4" width="4.2" height="8" rx="0.9" fill="currentColor" stroke="none" opacity="0.7"/></svg>`;
-const ICON_POS_RIGHT = `<svg viewBox="0 0 16 16" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.3" aria-hidden="true"><rect x="2" y="2.5" width="12" height="11" rx="2"/><rect x="8.4" y="4" width="4.2" height="8" rx="0.9" fill="currentColor" stroke="none" opacity="0.7"/></svg>`;
-const ICON_POS_BR = `<svg viewBox="0 0 16 16" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.3" aria-hidden="true"><rect x="2" y="2.5" width="12" height="11" rx="2"/><rect x="7.4" y="7.5" width="5.2" height="4.5" rx="0.9" fill="currentColor" stroke="none" opacity="0.7"/></svg>`;
+const ICON_MINIMIZE = `<svg viewBox="0 0 16 16" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" aria-hidden="true"><path d="M3.8 8.5H12.2"/></svg>`;
+const ICON_CLOSE = `<svg viewBox="0 0 16 16" width="12.5" height="12.5" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" aria-hidden="true"><path d="M4.2 4.2L11.8 11.8M11.8 4.2L4.2 11.8"/></svg>`;
+const ICON_FOLD_DOWN = `<svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.55" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3.8 6.2L8 10.4L12.2 6.2"/></svg>`;
+const ICON_POS_CENTER = `<svg viewBox="0 0 20 15" width="18" height="14" fill="none" stroke="currentColor" stroke-width="1.35" aria-hidden="true"><rect x="1.2" y="1.2" width="17.6" height="12.6" rx="2.6" opacity="0.55"/><rect x="5.4" y="3.8" width="9.2" height="7.4" rx="1.4" fill="currentColor" stroke="none"/></svg>`;
+const ICON_POS_LEFT = `<svg viewBox="0 0 20 15" width="18" height="14" fill="none" stroke="currentColor" stroke-width="1.35" aria-hidden="true"><rect x="1.2" y="1.2" width="17.6" height="12.6" rx="2.6" opacity="0.55"/><rect x="3" y="3" width="6.2" height="9" rx="1.4" fill="currentColor" stroke="none"/></svg>`;
+const ICON_POS_RIGHT = `<svg viewBox="0 0 20 15" width="18" height="14" fill="none" stroke="currentColor" stroke-width="1.35" aria-hidden="true"><rect x="1.2" y="1.2" width="17.6" height="12.6" rx="2.6" opacity="0.55"/><rect x="10.8" y="3" width="6.2" height="9" rx="1.4" fill="currentColor" stroke="none"/></svg>`;
+const ICON_POS_BR = `<svg viewBox="0 0 20 15" width="18" height="14" fill="none" stroke="currentColor" stroke-width="1.35" aria-hidden="true"><rect x="1.2" y="1.2" width="17.6" height="12.6" rx="2.6" opacity="0.55"/><rect x="9.6" y="6.8" width="7.4" height="5.2" rx="1.3" fill="currentColor" stroke="none"/></svg>`;
 
 const DOCK_EDGE_LABELS: Record<DockEdge, string> = {
     "bottom-right": "右下角",
@@ -84,13 +90,37 @@ const DOCK_EDGE_LABELS: Record<DockEdge, string> = {
 };
 
 const DOCKABLE_CSS = `
-/* ── Dockable floating dialogs (non-blocking, draggable, side/corner dockable) ── */
+/* ── Dockable floating dialogs (unified Mobile-QQ sheet chrome, draggable, side/corner dockable) ── */
 dialog[data-sitools-dockable="1"][open],
 [data-sitools-dockable="1"][data-sitools-dock-open="1"] {
     position: fixed !important;
     margin: 0 !important;
     inset: auto !important;
+    border-radius: 20px !important;
     transition: opacity 0.14s ease;
+}
+
+dialog[data-sitools-dockable="1"][open] > :first-child,
+[data-sitools-dockable="1"][data-sitools-dock-open="1"] > :first-child {
+    border-radius: 20px !important;
+}
+
+dialog[data-sitools-dockable="1"][open][data-sitools-placement="left"],
+dialog[data-sitools-dockable="1"][open][data-sitools-placement="right"],
+dialog[data-sitools-dockable="1"][open][data-sitools-placement="bottom-right"],
+[data-sitools-dockable="1"][data-sitools-dock-open="1"][data-sitools-placement="left"],
+[data-sitools-dockable="1"][data-sitools-dock-open="1"][data-sitools-placement="right"],
+[data-sitools-dockable="1"][data-sitools-dock-open="1"][data-sitools-placement="bottom-right"] {
+    border-radius: 18px !important;
+}
+
+dialog[data-sitools-dockable="1"][open][data-sitools-placement="left"] > :first-child,
+dialog[data-sitools-dockable="1"][open][data-sitools-placement="right"] > :first-child,
+dialog[data-sitools-dockable="1"][open][data-sitools-placement="bottom-right"] > :first-child,
+[data-sitools-dockable="1"][data-sitools-dock-open="1"][data-sitools-placement="left"] > :first-child,
+[data-sitools-dockable="1"][data-sitools-dock-open="1"][data-sitools-placement="right"] > :first-child,
+[data-sitools-dockable="1"][data-sitools-dock-open="1"][data-sitools-placement="bottom-right"] > :first-child {
+    border-radius: 18px !important;
 }
 
 dialog[data-sitools-dockable="1"][open][data-sitools-dragging="1"],
@@ -196,7 +226,165 @@ dialog[data-sitools-dockable="1"][open][data-sitools-placement="bottom-right"]:n
     max-height: 100% !important;
 }
 
-/* Header drag affordance & controls cluster */
+/* ── Unified top sheet grabber bar & compact window controls ── */
+.sitools-dock-sheetbar {
+    position: relative;
+    z-index: 6;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    height: 28px;
+    min-height: 28px;
+    padding: 0 10px;
+    flex-shrink: 0;
+    cursor: grab;
+    user-select: none;
+    touch-action: none;
+    box-sizing: border-box;
+}
+
+.sitools-dock-sheetbar:active {
+    cursor: grabbing;
+}
+
+.sitools-dock-sheetbar[data-surface="topbar"] {
+    background: var(--bg_top_light, #ffffff);
+}
+
+body[q-theme="dark"] .sitools-dock-sheetbar[data-surface="topbar"],
+body.q-theme-tokens-dark .sitools-dock-sheetbar[data-surface="topbar"] {
+    background: var(--bg_top_light, #242424);
+}
+
+.sitools-dock-grabber {
+    position: relative;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 76px;
+    height: 22px;
+    padding: 0;
+    border: none;
+    border-radius: 999px;
+    background: transparent;
+    cursor: grab;
+    outline: none;
+    -webkit-tap-highlight-color: transparent;
+}
+
+.sitools-dock-grabber:active {
+    cursor: grabbing;
+}
+
+.sitools-dock-grabber__bar {
+    display: block;
+    width: 38px;
+    height: 4px;
+    border-radius: 999px;
+    background: rgba(128, 138, 156, 0.36);
+    transition:
+        width 0.18s cubic-bezier(0.2, 0.8, 0.2, 1),
+        height 0.16s ease,
+        background-color 0.16s ease;
+}
+
+.sitools-dock-grabber[data-docked="1"] .sitools-dock-grabber__bar {
+    background: color-mix(in srgb, var(--brand_standard, #0099ff) 48%, rgba(128, 138, 156, 0.36));
+}
+
+.sitools-dock-grabber:hover .sitools-dock-grabber__bar,
+.sitools-dock-grabber[data-active="1"] .sitools-dock-grabber__bar {
+    width: 48px;
+    height: 4.5px;
+    background: color-mix(in srgb, var(--brand_standard, #0099ff) 68%, rgba(128, 138, 156, 0.32));
+}
+
+[data-sitools-dragging="1"] .sitools-dock-grabber__bar {
+    width: 52px;
+    height: 4.5px;
+    background: var(--brand_standard, #0099ff);
+}
+
+body[q-theme="dark"] .sitools-dock-grabber__bar,
+body.q-theme-tokens-dark .sitools-dock-grabber__bar {
+    background: rgba(255, 255, 255, 0.26);
+}
+
+body[q-theme="dark"] .sitools-dock-grabber:hover .sitools-dock-grabber__bar,
+body.q-theme-tokens-dark .sitools-dock-grabber:hover .sitools-dock-grabber__bar,
+body[q-theme="dark"] .sitools-dock-grabber[data-active="1"] .sitools-dock-grabber__bar,
+body.q-theme-tokens-dark .sitools-dock-grabber[data-active="1"] .sitools-dock-grabber__bar {
+    background: color-mix(in srgb, var(--brand_standard, #38bdf8) 78%, rgba(255, 255, 255, 0.25));
+}
+
+.sitools-dock-winbtns {
+    position: absolute;
+    right: 10px;
+    top: 50%;
+    transform: translateY(-50%);
+    display: inline-flex;
+    align-items: center;
+    gap: 3px;
+}
+
+.sitools-dock-winbtn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 22px;
+    height: 22px;
+    padding: 0;
+    border: none;
+    border-radius: 999px;
+    background: transparent;
+    color: var(--icon_primary, var(--text_secondary, rgba(15, 23, 42, 0.6)));
+    opacity: 0.68;
+    cursor: pointer;
+    transition:
+        background-color 0.14s ease,
+        color 0.14s ease,
+        opacity 0.14s ease,
+        transform 0.12s ease;
+}
+
+.sitools-dock-sheetbar:hover .sitools-dock-winbtn {
+    opacity: 0.96;
+}
+
+.sitools-dock-winbtn--min:hover {
+    opacity: 1;
+    background: var(--overlay_hover, rgba(15, 23, 42, 0.08));
+    color: var(--text_primary, #111827);
+}
+
+.sitools-dock-winbtn--close:hover {
+    opacity: 1;
+    background: rgba(239, 68, 68, 0.14);
+    color: #ef4444;
+}
+
+.sitools-dock-winbtn:active {
+    transform: scale(0.9);
+}
+
+body[q-theme="dark"] .sitools-dock-winbtn,
+body.q-theme-tokens-dark .sitools-dock-winbtn {
+    color: rgba(255, 255, 255, 0.68);
+}
+
+body[q-theme="dark"] .sitools-dock-winbtn--min:hover,
+body.q-theme-tokens-dark .sitools-dock-winbtn--min:hover {
+    background: rgba(255, 255, 255, 0.12);
+    color: rgba(255, 255, 255, 0.96);
+}
+
+body[q-theme="dark"] .sitools-dock-winbtn--close:hover,
+body.q-theme-tokens-dark .sitools-dock-winbtn--close:hover {
+    background: rgba(239, 68, 68, 0.22);
+    color: #f87171;
+}
+
+/* Header drag affordance & replaced legacy close button */
 [data-sitools-drag-handle="1"] {
     cursor: grab;
     user-select: none;
@@ -206,165 +394,200 @@ dialog[data-sitools-dockable="1"][open][data-sitools-placement="bottom-right"]:n
     cursor: grabbing;
 }
 
-[data-sitools-drag-handle="1"][data-sitools-floating-pad="1"] {
-    padding-right: 104px !important;
+[data-sitools-dockable="1"] [data-sitools-drag-handle="1"]:not([data-sitools-sheetbar="1"]) {
+    padding-top: 4px !important;
 }
 
-.sitools-dock-controls {
-    display: inline-flex;
-    align-items: center;
-    gap: 3px;
-    flex-shrink: 0;
+[data-sitools-replaced-close="1"] {
+    display: none !important;
 }
 
-.sitools-dock-controls--floating {
-    position: absolute;
-    z-index: 4;
-}
-
-.sitools-dock-ctrl-btn {
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    width: 26px;
-    height: 26px;
-    padding: 0;
-    border: none;
-    border-radius: 6px;
-    background: transparent;
-    color: var(--icon_primary, var(--text_secondary, rgba(0, 0, 0, 0.65)));
-    cursor: pointer;
-    transition: background-color 0.14s ease, color 0.14s ease;
-}
-
-.sitools-dock-ctrl-btn:hover {
-    background: var(--overlay_hover, rgba(0, 0, 0, 0.07));
-    color: var(--text_primary, #111827);
-}
-
-.sitools-dock-ctrl-btn[data-active="1"] {
-    background: color-mix(in srgb, var(--brand_standard, #0099ff) 14%, transparent);
-    color: var(--brand_standard, #0099ff);
-}
-
-body[q-theme="dark"] .sitools-dock-ctrl-btn,
-body.q-theme-tokens-dark .sitools-dock-ctrl-btn {
-    color: rgba(255, 255, 255, 0.72);
-}
-
-body[q-theme="dark"] .sitools-dock-ctrl-btn:hover,
-body.q-theme-tokens-dark .sitools-dock-ctrl-btn:hover {
-    background: var(--overlay_hover, rgba(255, 255, 255, 0.1));
-    color: rgba(255, 255, 255, 0.94);
-}
-
-/* ── Placement chooser popover ── */
+/* ── Placement chooser floating glass capsule (iPadOS / QQNT single-row pill) ── */
 .sitools-dock-popover {
     position: fixed;
     z-index: ${POPOVER_Z_INDEX};
-    min-width: 214px;
-    padding: 8px;
-    border-radius: 11px;
-    border: 1px solid var(--border_primary, rgba(0, 0, 0, 0.09));
-    background: color-mix(in srgb, var(--bg_top_light, #ffffff) 92%, transparent);
-    backdrop-filter: blur(18px);
-    -webkit-backdrop-filter: blur(18px);
-    box-shadow: 0 12px 34px rgba(0, 0, 0, 0.18), 0 2px 8px rgba(0, 0, 0, 0.08);
-    color: var(--text_primary, #1f2329);
-    font-size: 12px;
-    display: flex;
-    flex-direction: column;
-    gap: 8px;
+    padding: 5px 6px;
+    border-radius: 18px;
+    -electron-corner-smoothing: 100%;
+    border: var(--border_secondary, 1px solid rgba(0, 0, 0, 0.06));
+    background: var(--nt_bg_white_2_95_2_alpha, color-mix(in srgb, var(--bg_top_light, #ffffff) 94%, transparent));
+    background-clip: padding-box;
+    backdrop-filter: blur(28px) saturate(180%);
+    -webkit-backdrop-filter: blur(28px) saturate(180%);
+    box-shadow:
+        var(--shadow_bg_middle_secondary, 0 8px 22px rgba(0, 0, 0, 0.14)),
+        0 2px 6px rgba(0, 0, 0, 0.05),
+        inset 0 0.5px 0 var(--nt_border_white_2_80_2_alpha, rgba(255, 255, 255, 0.88));
+    color: var(--text_primary, #1c1a28);
+    display: inline-flex;
+    align-items: center;
+    gap: 2px;
     box-sizing: border-box;
-    animation: sitools-dock-pop-in 0.12s ease-out;
+    transform-origin: center top;
+    animation: sitools-dock-capsule-in 0.16s cubic-bezier(0.2, 0.9, 0.3, 1.05);
 }
 
 body[q-theme="dark"] .sitools-dock-popover,
 body.q-theme-tokens-dark .sitools-dock-popover {
     background: color-mix(in srgb, var(--bg_top_light, #24262b) 94%, transparent);
     border-color: rgba(255, 255, 255, 0.12);
-    color: rgba(255, 255, 255, 0.92);
-    box-shadow: 0 14px 36px rgba(0, 0, 0, 0.45);
+    color: var(--text_primary, rgba(255, 255, 255, 0.92));
+    box-shadow:
+        0 14px 36px rgba(0, 0, 0, 0.46),
+        inset 0 0.5px 0 rgba(255, 255, 255, 0.14);
 }
 
-.sitools-dock-popover__section {
-    display: flex;
-    flex-direction: column;
-    gap: 5px;
-}
-
-.sitools-dock-popover__label {
-    font-size: 11px;
-    font-weight: 600;
-    color: var(--text_secondary, #7b818f);
-    padding: 0 3px;
-}
-
-.sitools-dock-popover__grid {
-    display: grid;
-    grid-template-columns: repeat(2, 1fr);
-    gap: 4px;
-}
-
-.sitools-dock-popover__grid--3 {
-    grid-template-columns: repeat(3, 1fr);
-}
-
-.sitools-dock-popover__opt {
+.sitools-dock-popover__group {
     display: inline-flex;
     align-items: center;
+    gap: 2px;
+}
+
+.sitools-dock-popover__tile {
+    display: inline-flex;
+    flex-direction: column;
+    align-items: center;
     justify-content: center;
-    gap: 5px;
-    height: 28px;
-    padding: 0 8px;
-    border: 1px solid transparent;
-    border-radius: 7px;
-    background: var(--fill_standard_secondary, rgba(128, 128, 128, 0.08));
-    color: inherit;
-    font-size: 11.5px;
+    gap: 3px;
+    width: 44px;
+    height: 40px;
+    padding: 0;
+    border: none;
+    border-radius: 12px;
+    -electron-corner-smoothing: 100%;
+    background: transparent;
+    color: var(--text_secondary, #6b7280);
+    font-size: 10px;
     font-weight: 500;
+    line-height: 1;
     cursor: pointer;
     white-space: nowrap;
-    transition: background-color 0.12s ease, border-color 0.12s ease, color 0.12s ease;
+    transition:
+        background-color 0.14s ease,
+        color 0.14s ease,
+        transform 0.12s ease;
 }
 
-.sitools-dock-popover__opt:hover {
-    background: color-mix(in srgb, var(--brand_standard, #0099ff) 12%, transparent);
+.sitools-dock-popover__tile:hover {
+    background: var(--overlay_hover, rgba(0, 0, 0, 0.055));
+    color: var(--text_primary, #1c1a28);
 }
 
-.sitools-dock-popover__opt[data-selected="1"] {
-    background: color-mix(in srgb, var(--brand_standard, #0099ff) 16%, transparent);
-    border-color: color-mix(in srgb, var(--brand_standard, #0099ff) 42%, transparent);
+.sitools-dock-popover__tile:active {
+    transform: scale(0.93);
+}
+
+.sitools-dock-popover__tile[data-selected="1"] {
+    background: var(--nt_brand_standard_2_20_2_alpha, color-mix(in srgb, var(--brand_standard, #0099ff) 16%, transparent));
     color: var(--brand_standard, #0099ff);
     font-weight: 600;
 }
 
-.sitools-dock-popover__divider {
-    height: 1px;
-    background: var(--border_dark, rgba(128, 128, 128, 0.14));
+.sitools-dock-popover__tile--action {
+    width: 40px;
 }
 
-/* ── Magnetic edge snap preview overlay ── */
+.sitools-dock-popover__tile--danger:hover {
+    background: var(--nt_feedback_error_2_10_2_alpha, rgba(239, 68, 68, 0.12));
+    color: var(--icon_red, #ef4444);
+}
+
+body[q-theme="dark"] .sitools-dock-popover__tile,
+body.q-theme-tokens-dark .sitools-dock-popover__tile {
+    color: rgba(255, 255, 255, 0.72);
+}
+
+body[q-theme="dark"] .sitools-dock-popover__tile:hover,
+body.q-theme-tokens-dark .sitools-dock-popover__tile:hover {
+    background: rgba(255, 255, 255, 0.09);
+    color: rgba(255, 255, 255, 0.96);
+}
+
+body[q-theme="dark"] .sitools-dock-popover__tile[data-selected="1"],
+body.q-theme-tokens-dark .sitools-dock-popover__tile[data-selected="1"] {
+    background: color-mix(in srgb, var(--brand_standard, #aea2ec) 22%, transparent);
+    color: var(--brand_standard, #aea2ec);
+}
+
+body[q-theme="dark"] .sitools-dock-popover__tile--danger:hover,
+body.q-theme-tokens-dark .sitools-dock-popover__tile--danger:hover {
+    background: rgba(239, 68, 68, 0.2);
+    color: #f87171;
+}
+
+.sitools-dock-popover__vsep {
+    width: 1px;
+    height: 22px;
+    margin: 0 3px;
+    background: var(--divider_standard, rgba(128, 128, 128, 0.16));
+    flex-shrink: 0;
+}
+
+body[q-theme="dark"] .sitools-dock-popover__vsep,
+body.q-theme-tokens-dark .sitools-dock-popover__vsep {
+    background: rgba(255, 255, 255, 0.12);
+}
+
+@keyframes sitools-dock-capsule-in {
+    from {
+        opacity: 0;
+        transform: translateY(-4px) scale(0.96);
+    }
+    to {
+        opacity: 1;
+        transform: translateY(0) scale(1);
+    }
+}
+
+/* ── Magnetic edge snap & bottom fold preview overlay ── */
 .sitools-dock-snap-guide {
     position: fixed;
     z-index: ${TRAY_Z_INDEX - 10};
     pointer-events: none;
-    border-radius: 14px;
+    border-radius: 16px;
     border: 2px dashed color-mix(in srgb, var(--brand_standard, #0099ff) 75%, transparent);
     background: color-mix(in srgb, var(--brand_standard, #0099ff) 12%, transparent);
     box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.2);
     transition: all 0.14s cubic-bezier(0.2, 0.8, 0.2, 1);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    color: var(--brand_standard, #0099ff);
+    font-size: 12.5px;
+    font-weight: 600;
 }
 
-/* ── Minimized dock tray (freely draggable, glassmorphic pill & auto-tuck edge tab) ── */
+.sitools-dock-snap-guide[data-mode="minimize"] {
+    border-style: solid;
+    border-width: 1px;
+    border-radius: 999px;
+    -electron-corner-smoothing: 100%;
+    background: var(--nt_bg_white_2_95_2_alpha, color-mix(in srgb, var(--bg_top_light, #ffffff) 92%, transparent));
+    background-clip: padding-box;
+    border-color: color-mix(in srgb, var(--brand_standard, #0099ff) 38%, rgba(0, 0, 0, 0.06));
+    backdrop-filter: blur(24px) saturate(170%);
+    -webkit-backdrop-filter: blur(24px) saturate(170%);
+    box-shadow:
+        var(--shadow_bg_middle_secondary, 0 8px 18px rgba(0, 0, 0, 0.14)),
+        inset 0 0.5px 0 var(--nt_border_white_2_80_2_alpha, rgba(255, 255, 255, 0.85));
+    gap: 5px;
+}
+
+body[q-theme="dark"] .sitools-dock-snap-guide[data-mode="minimize"],
+body.q-theme-tokens-dark .sitools-dock-snap-guide[data-mode="minimize"] {
+    background: color-mix(in srgb, var(--bg_top_light, #24262b) 92%, transparent);
+    border-color: color-mix(in srgb, var(--brand_standard, #38bdf8) 45%, rgba(255, 255, 255, 0.12));
+}
+
+/* ── Minimized dock tray (QQNT native frosted capsule & sleek edge-tuck dock tab) ── */
 .sitools-dock-tray {
     position: fixed;
     z-index: ${TRAY_Z_INDEX};
     display: flex;
     flex-direction: column;
-    gap: 6px;
+    gap: 8px;
     pointer-events: none;
-    max-width: min(260px, calc(100vw - 16px));
+    max-width: min(286px, calc(100vw - 16px));
 }
 
 .sitools-dock-tray[data-free="0"][data-edge="bottom-right"] {
@@ -398,84 +621,115 @@ body.q-theme-tokens-dark .sitools-dock-popover {
 .sitools-dock-tray__list {
     display: flex;
     flex-direction: column;
-    gap: 6px;
+    gap: 7px;
     align-items: inherit;
     pointer-events: none;
 }
 
 .sitools-dock-pill {
     pointer-events: auto;
+    position: relative;
     display: inline-flex;
     align-items: center;
-    gap: 6px;
-    height: 32px;
-    max-width: 240px;
-    padding: 0 11px 0 5px;
-    border: 1px solid rgba(15, 23, 42, 0.08);
+    gap: 7px;
+    height: 36px;
+    max-width: 272px;
+    padding: 0 13px 0 6px;
+    border: var(--border_secondary, 1px solid rgba(0, 0, 0, 0.06));
     border-radius: 999px;
-    background: color-mix(in srgb, var(--bg_top_light, #ffffff) 74%, transparent);
-    backdrop-filter: blur(20px) saturate(160%);
-    -webkit-backdrop-filter: blur(20px) saturate(160%);
+    -electron-corner-smoothing: 100%;
+    background: var(--nt_bg_white_2_90_2_alpha, color-mix(in srgb, var(--bg_top_light, #ffffff) 88%, transparent));
+    background-clip: padding-box;
+    backdrop-filter: blur(24px) saturate(175%);
+    -webkit-backdrop-filter: blur(24px) saturate(175%);
     box-shadow:
-        0 4px 14px rgba(15, 23, 42, 0.09),
-        0 1px 2px rgba(15, 23, 42, 0.05),
-        inset 0 0.5px 0 rgba(255, 255, 255, 0.72);
-    color: var(--text_primary, #1f2329);
-    font-size: 12px;
+        var(--shadow_bg_top, 0 4px 12px rgba(0, 0, 0, 0.1)),
+        0 1px 2px rgba(0, 0, 0, 0.04),
+        inset 0 0.5px 0 var(--nt_border_white_2_80_2_alpha, rgba(255, 255, 255, 0.85));
+    color: var(--text_primary, #1c1a28);
+    font-size: 12.5px;
     cursor: grab;
     user-select: none;
     touch-action: none;
-    opacity: 0.9;
     transition:
-        opacity 0.16s ease,
-        padding 0.18s cubic-bezier(0.2, 0.8, 0.2, 1),
-        gap 0.18s cubic-bezier(0.2, 0.8, 0.2, 1),
-        transform 0.16s ease,
-        box-shadow 0.16s ease,
+        padding 0.2s cubic-bezier(0.2, 0.8, 0.2, 1),
+        gap 0.2s cubic-bezier(0.2, 0.8, 0.2, 1),
+        box-shadow 0.18s ease,
         background-color 0.16s ease,
-        border-radius 0.16s ease;
-    animation: sitools-dock-pop-in 0.16s cubic-bezier(0.2, 0.8, 0.2, 1);
+        border-color 0.16s ease,
+        border-radius 0.18s ease;
+    animation: sitools-dock-pop-in 0.18s cubic-bezier(0.2, 0.8, 0.2, 1);
 }
 
 .sitools-dock-pill:hover {
-    opacity: 1;
-    padding-right: 6px;
-    background: color-mix(in srgb, var(--bg_top_light, #ffffff) 92%, transparent);
+    padding-right: 7px;
+    background: var(--bg_top_light, #ffffff);
+    border-color: color-mix(in srgb, var(--brand_standard, #0099ff) 28%, rgba(0, 0, 0, 0.06));
     box-shadow:
-        0 7px 20px rgba(15, 23, 42, 0.13),
-        0 1px 3px rgba(15, 23, 42, 0.06),
-        inset 0 0.5px 0 rgba(255, 255, 255, 0.85);
+        var(--shadow_bg_middle_secondary, 0 8px 18px rgba(0, 0, 0, 0.14)),
+        0 1px 3px rgba(0, 0, 0, 0.05),
+        inset 0 0.5px 0 var(--nt_border_white_2_80_2_alpha, rgba(255, 255, 255, 0.92));
 }
 
 .sitools-dock-tray[data-dragging="1"] .sitools-dock-pill {
-    opacity: 1;
     cursor: grabbing;
     transition: none;
+    background: var(--bg_top_light, #ffffff);
+    border-color: color-mix(in srgb, var(--brand_standard, #0099ff) 40%, rgba(0, 0, 0, 0.08));
     box-shadow:
-        0 12px 28px rgba(15, 23, 42, 0.2),
+        0 12px 28px rgba(15, 23, 42, 0.18),
         0 2px 6px rgba(15, 23, 42, 0.08),
-        inset 0 0.5px 0 rgba(255, 255, 255, 0.8);
+        inset 0 0.5px 0 rgba(255, 255, 255, 0.9);
 }
 
-.sitools-dock-tray:not([data-dragging="1"])[data-edge="bottom-right"] .sitools-dock-pill:hover,
-.sitools-dock-tray:not([data-dragging="1"])[data-edge="free"] .sitools-dock-pill:hover {
-    /* 避免 translateY 改变命中区导致边缘 hover 抖动，仅增强浮起阴影 */
-    filter: brightness(1.01);
+/* Flush edge grip hint (visible only when tucked against left/right edge) */
+.sitools-dock-pill__grip {
+    display: none;
+    width: 2.5px;
+    height: 14px;
+    border-radius: 999px;
+    background: color-mix(in srgb, var(--brand_standard, #0099ff) 32%, rgba(128, 138, 156, 0.34));
+    flex-shrink: 0;
+    transition: background-color 0.16s ease, height 0.16s ease;
 }
 
-/* Flush left / right edge: slim icon ear-tab at rest, expands smoothly on hover */
+.sitools-dock-pill:hover .sitools-dock-pill__grip {
+    height: 16px;
+    background: color-mix(in srgb, var(--brand_standard, #0099ff) 72%, rgba(128, 138, 156, 0.25));
+}
+
+/* Flush left / right edge: refined QQNT frosted ear-tab at rest, glides open smoothly on hover */
 .sitools-dock-tray[data-edge="right"] .sitools-dock-pill {
-    border-radius: 16px 0 0 16px;
+    height: 36px;
+    border-radius: 18px 0 0 18px;
     border-right: none;
-    padding: 0 7px 0 5px;
+    padding: 0 5px 0 6px;
     gap: 0;
 }
 
 .sitools-dock-tray[data-edge="left"] .sitools-dock-pill {
-    border-radius: 0 16px 16px 0;
+    height: 36px;
+    border-radius: 0 18px 18px 0;
     border-left: none;
-    padding: 0 5px 0 7px;
+    padding: 0 6px 0 5px;
     gap: 0;
+}
+
+.sitools-dock-tray[data-edge="right"] .sitools-dock-pill__grip,
+.sitools-dock-tray[data-edge="left"] .sitools-dock-pill__grip {
+    display: block;
+}
+
+.sitools-dock-tray[data-edge="right"]:not([data-dragging="1"]) .sitools-dock-pill:not(:hover) .sitools-dock-pill__grip {
+    margin-left: 5px;
+}
+
+.sitools-dock-tray[data-edge="left"] .sitools-dock-pill__grip {
+    order: -1;
+}
+
+.sitools-dock-tray[data-edge="left"]:not([data-dragging="1"]) .sitools-dock-pill:not(:hover) .sitools-dock-pill__grip {
+    margin-right: 5px;
 }
 
 .sitools-dock-tray[data-edge="right"]:not([data-dragging="1"]) .sitools-dock-pill:not(:hover) .sitools-dock-pill__text,
@@ -492,29 +746,33 @@ body.q-theme-tokens-dark .sitools-dock-popover {
 
 .sitools-dock-tray[data-edge="right"] .sitools-dock-pill:hover,
 .sitools-dock-tray[data-edge="right"][data-dragging="1"] .sitools-dock-pill {
-    gap: 6px;
-    padding: 0 7px 0 5px;
+    gap: 7px;
+    padding: 0 6px 0 7px;
 }
 
 .sitools-dock-tray[data-edge="left"] .sitools-dock-pill:hover,
 .sitools-dock-tray[data-edge="left"][data-dragging="1"] .sitools-dock-pill {
-    gap: 6px;
-    padding: 0 6px 0 7px;
+    gap: 7px;
+    padding: 0 8px 0 6px;
 }
 
 body[q-theme="dark"] .sitools-dock-pill,
 body.q-theme-tokens-dark .sitools-dock-pill {
-    background: color-mix(in srgb, var(--bg_top_light, #1f2228) 76%, transparent);
-    border-color: rgba(255, 255, 255, 0.12);
-    color: rgba(255, 255, 255, 0.92);
+    background: color-mix(in srgb, var(--bg_top_light, #1f2228) 84%, transparent);
+    border-color: rgba(255, 255, 255, 0.11);
+    color: var(--text_primary, rgba(255, 255, 255, 0.92));
     box-shadow:
-        0 6px 20px rgba(0, 0, 0, 0.36),
-        inset 0 0.5px 0 rgba(255, 255, 255, 0.14);
+        0 6px 18px rgba(0, 0, 0, 0.36),
+        inset 0 0.5px 0 rgba(255, 255, 255, 0.12);
 }
 
 body[q-theme="dark"] .sitools-dock-pill:hover,
 body.q-theme-tokens-dark .sitools-dock-pill:hover {
-    background: color-mix(in srgb, var(--bg_top_light, #282c34) 94%, transparent);
+    background: color-mix(in srgb, var(--bg_top_light, #282c34) 96%, transparent);
+    border-color: color-mix(in srgb, var(--brand_standard, #aea2ec) 36%, rgba(255, 255, 255, 0.12));
+    box-shadow:
+        0 10px 24px rgba(0, 0, 0, 0.44),
+        inset 0 0.5px 0 rgba(255, 255, 255, 0.16);
 }
 
 .sitools-dock-pill[data-pulse="1"] {
@@ -526,17 +784,22 @@ body.q-theme-tokens-dark .sitools-dock-pill:hover {
     display: inline-flex;
     align-items: center;
     justify-content: center;
-    width: 22px;
-    height: 22px;
+    width: 24px;
+    height: 24px;
     border-radius: 50%;
-    background: color-mix(in srgb, var(--brand_standard, #0099ff) 13%, transparent);
+    background: var(--nt_brand_standard_2_10_2_alpha, color-mix(in srgb, var(--brand_standard, #0099ff) 13%, transparent));
     color: var(--brand_standard, #0099ff);
     flex-shrink: 0;
+    transition: background-color 0.16s ease, transform 0.16s ease;
+}
+
+.sitools-dock-pill:hover .sitools-dock-pill__icon {
+    background: var(--nt_brand_standard_2_20_2_alpha, color-mix(in srgb, var(--brand_standard, #0099ff) 19%, transparent));
 }
 
 .sitools-dock-pill__icon svg {
-    width: 13px;
-    height: 13px;
+    width: 14px;
+    height: 14px;
     display: block;
 }
 
@@ -544,21 +807,22 @@ body.q-theme-tokens-dark .sitools-dock-pill:hover {
     position: absolute;
     right: -1px;
     bottom: -1px;
-    width: 7px;
-    height: 7px;
+    width: 8px;
+    height: 8px;
     border-radius: 50%;
     border: 1.5px solid var(--bg_top_light, #ffffff);
+    box-sizing: border-box;
     display: none;
 }
 
 body[q-theme="dark"] .sitools-dock-pill__dot,
 body.q-theme-tokens-dark .sitools-dock-pill__dot {
-    border-color: #1f2228;
+    border-color: var(--bg_top_light, #1f2228);
 }
 
 .sitools-dock-pill[data-tone="loading"] .sitools-dock-pill__dot {
     display: block;
-    background: #3b82f6;
+    background: var(--brand_standard, #0099ff);
     animation: sitools-dock-blink 0.9s ease-in-out infinite;
 }
 
@@ -574,33 +838,42 @@ body.q-theme-tokens-dark .sitools-dock-pill__dot {
 
 .sitools-dock-pill[data-tone="error"] .sitools-dock-pill__dot {
     display: block;
-    background: #ef4444;
+    background: var(--icon_red, #ef4444);
 }
 
 .sitools-dock-pill__text {
     display: inline-flex;
     align-items: center;
-    gap: 5px;
+    gap: 6px;
     min-width: 0;
-    max-width: 180px;
+    max-width: 196px;
     overflow: hidden;
-    line-height: 1;
-    transition: max-width 0.2s cubic-bezier(0.2, 0.8, 0.2, 1), opacity 0.16s ease;
+    line-height: 1.2;
+    transition: max-width 0.22s cubic-bezier(0.2, 0.8, 0.2, 1), opacity 0.16s ease;
 }
 
 .sitools-dock-pill__title {
-    font-size: 12px;
+    font-size: 12.5px;
     font-weight: 500;
     letter-spacing: -0.01em;
+    color: var(--text_primary, #1c1a28);
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
 }
 
+/* QQNT .q-tag 风格微型状态徽章，避免与标题中点冲突 */
 .sitools-dock-pill__sub {
-    font-size: 10.5px;
+    display: inline-flex;
+    align-items: center;
+    height: 17px;
+    padding: 0 6px;
+    border-radius: 999px;
+    background: var(--fill_standard_secondary, rgba(0, 0, 0, 0.055));
+    font-size: 10px;
     font-weight: 500;
-    color: var(--text_secondary, #7b818f);
+    line-height: 1;
+    color: var(--text_secondary, #797586);
     font-variant-numeric: tabular-nums;
     overflow: hidden;
     text-overflow: ellipsis;
@@ -608,26 +881,34 @@ body.q-theme-tokens-dark .sitools-dock-pill__dot {
     flex-shrink: 0;
 }
 
-.sitools-dock-pill__sub::before {
-    content: "·";
-    margin-right: 4px;
-    opacity: 0.65;
-}
-
 .sitools-dock-pill[data-tone="loading"] .sitools-dock-pill__sub {
-    color: #3b82f6;
+    background: var(--nt_brand_standard_2_10_2_alpha, color-mix(in srgb, var(--brand_standard, #0099ff) 12%, transparent));
+    color: var(--brand_standard, #0099ff);
 }
 
 .sitools-dock-pill[data-tone="success"] .sitools-dock-pill__sub {
-    color: #10b981;
+    background: rgba(16, 185, 129, 0.12);
+    color: #059669;
 }
 
 .sitools-dock-pill[data-tone="warn"] .sitools-dock-pill__sub {
+    background: rgba(245, 158, 11, 0.14);
     color: #d97706;
 }
 
 .sitools-dock-pill[data-tone="error"] .sitools-dock-pill__sub {
-    color: #ef4444;
+    background: var(--nt_feedback_error_2_10_2_alpha, rgba(239, 68, 68, 0.12));
+    color: var(--icon_red, #ef4444);
+}
+
+body[q-theme="dark"] .sitools-dock-pill[data-tone="success"] .sitools-dock-pill__sub,
+body.q-theme-tokens-dark .sitools-dock-pill[data-tone="success"] .sitools-dock-pill__sub {
+    color: #34d399;
+}
+
+body[q-theme="dark"] .sitools-dock-pill[data-tone="warn"] .sitools-dock-pill__sub,
+body.q-theme-tokens-dark .sitools-dock-pill[data-tone="warn"] .sitools-dock-pill__sub {
+    color: #fbbf24;
 }
 
 .sitools-dock-pill__sub:empty {
@@ -639,37 +920,37 @@ body.q-theme-tokens-dark .sitools-dock-pill__dot {
     align-items: center;
     justify-content: center;
     width: 0;
-    height: 18px;
-    margin-left: -6px;
+    height: 20px;
+    margin-left: -7px;
     padding: 0;
     border: none;
     border-radius: 50%;
     background: transparent;
-    color: var(--text_secondary, #7b818f);
+    color: var(--text_secondary, #797586);
     cursor: pointer;
     flex-shrink: 0;
     overflow: hidden;
     opacity: 0;
     pointer-events: none;
     transition:
-        width 0.16s cubic-bezier(0.2, 0.8, 0.2, 1),
-        margin-left 0.16s cubic-bezier(0.2, 0.8, 0.2, 1),
+        width 0.18s cubic-bezier(0.2, 0.8, 0.2, 1),
+        margin-left 0.18s cubic-bezier(0.2, 0.8, 0.2, 1),
         opacity 0.14s ease,
         background-color 0.12s ease,
         color 0.12s ease;
 }
 
 .sitools-dock-tray:not([data-dragging="1"]) .sitools-dock-pill:hover .sitools-dock-pill__close {
-    width: 18px;
+    width: 20px;
     margin-left: 0;
-    opacity: 0.72;
+    opacity: 0.78;
     pointer-events: auto;
 }
 
 .sitools-dock-pill__close:hover {
     opacity: 1 !important;
-    background: rgba(239, 68, 68, 0.14);
-    color: #ef4444;
+    background: var(--nt_feedback_error_2_10_2_alpha, rgba(239, 68, 68, 0.14));
+    color: var(--icon_red, #ef4444);
 }
 
 @keyframes sitools-dock-pop-in {
@@ -694,6 +975,8 @@ body.q-theme-tokens-dark .sitools-dock-pill__dot {
 }
 `;
 
+type SnapTarget = WindowPlacement | "minimize";
+
 interface ManagedWindow {
     id: string;
     title: string;
@@ -711,10 +994,13 @@ interface ManagedWindow {
     dragX: number;
     dragY: number;
     zIndex: number;
-    controlsEl: HTMLDivElement | null;
+    sheetBarEl: HTMLDivElement | null;
+    grabberBtn: HTMLButtonElement | null;
     minimizeBtn: HTMLButtonElement | null;
-    dockBtn: HTMLButtonElement | null;
+    closeBtn: HTMLButtonElement | null;
+    replacedCloseEl: HTMLElement | null;
     pillEl: HTMLDivElement | null;
+    sheetDragCleanup: (() => void) | null;
     dragCleanup: (() => void) | null;
     elementPointerListener: (ev: PointerEvent) => void;
     dockActionListener: (ev: Event) => void;
@@ -728,7 +1014,7 @@ let dockListEl: HTMLDivElement | null = null;
 let popoverEl: HTMLDivElement | null = null;
 let popoverOwnerId = "";
 let snapGuideEl: HTMLDivElement | null = null;
-let lastSnapGuideTarget: WindowPlacement | null = null;
+let lastSnapGuideTarget: SnapTarget | null = null;
 let topZIndex = BASE_Z_INDEX;
 let globalKeyListener: ((ev: KeyboardEvent) => void) | null = null;
 let globalPointerDownListener: ((ev: PointerEvent) => void) | null = null;
@@ -870,7 +1156,7 @@ function ensureGlobalDockRuntime(): void {
                 return;
             }
             for (const win of managedWindows) {
-                if (win.id === popoverOwnerId && win.dockBtn && target && win.dockBtn.contains(target)) {
+                if (win.id === popoverOwnerId && win.grabberBtn && target && win.grabberBtn.contains(target)) {
                     return;
                 }
             }
@@ -914,13 +1200,14 @@ function closePlacementPopover(): void {
     popoverEl = null;
     popoverOwnerId = "";
     for (const win of managedWindows) {
-        if (win.dockBtn) {
-            win.dockBtn.dataset.active = win.placement !== "center" ? "1" : "0";
+        if (win.grabberBtn) {
+            win.grabberBtn.dataset.active = "0";
+            win.grabberBtn.dataset.docked = win.placement !== "center" ? "1" : "0";
         }
     }
 }
 
-function showSnapGuide(target: WindowPlacement | null): void {
+function showSnapGuide(target: SnapTarget | null): void {
     const normalized = target && target !== "center" ? target : null;
     if (normalized === lastSnapGuideTarget) {
         return;
@@ -936,13 +1223,21 @@ function showSnapGuide(target: WindowPlacement | null): void {
         snapGuideEl.className = "sitools-dock-snap-guide";
         document.body.append(snapGuideEl);
     }
-    if (normalized === "left") {
+    snapGuideEl.dataset.mode = normalized;
+    if (normalized === "minimize") {
+        snapGuideEl.innerHTML = `${ICON_FOLD_DOWN}<span>松手收折为胶囊</span>`;
+        snapGuideEl.style.cssText = "left:50%;bottom:18px;top:auto;right:auto;transform:translateX(-50%);padding:0 18px;height:36px;width:auto;";
+    }
+    else if (normalized === "left") {
+        snapGuideEl.textContent = "";
         snapGuideEl.style.cssText = "top:12px;left:12px;bottom:12px;right:auto;width:min(440px,42vw);height:auto;";
     }
     else if (normalized === "right") {
+        snapGuideEl.textContent = "";
         snapGuideEl.style.cssText = "top:12px;right:12px;bottom:12px;left:auto;width:min(440px,42vw);height:auto;";
     }
     else {
+        snapGuideEl.textContent = "";
         snapGuideEl.style.cssText = "right:16px;bottom:58px;top:auto;left:auto;width:min(420px,44vw);height:min(480px,56vh);";
     }
 }
@@ -995,7 +1290,7 @@ function applyWindowLayout(win: ManagedWindow): void {
 
     if (win.minimizeBtn) {
         const edgeLabel = DOCK_EDGE_LABELS[currentDockEdge];
-        const nextTitle = `收折到${edgeLabel}（双击标题栏也可收折）`;
+        const nextTitle = `收折到${edgeLabel}（双击顶栏或拖至底边也可收折）`;
         const nextAria = `收折到${edgeLabel}`;
         if (win.minimizeBtn.title !== nextTitle) {
             win.minimizeBtn.title = nextTitle;
@@ -1004,9 +1299,9 @@ function applyWindowLayout(win: ManagedWindow): void {
             win.minimizeBtn.setAttribute("aria-label", nextAria);
         }
     }
-    if (win.dockBtn) {
-        const nextActive = (popoverEl && popoverOwnerId === win.id) || win.placement !== "center" ? "1" : "0";
-        setDatasetIfChanged(win.dockBtn, "active", nextActive);
+    if (win.grabberBtn) {
+        setDatasetIfChanged(win.grabberBtn, "active", popoverEl && popoverOwnerId === win.id ? "1" : "0");
+        setDatasetIfChanged(win.grabberBtn, "docked", win.placement !== "center" ? "1" : "0");
     }
 }
 
@@ -1175,7 +1470,11 @@ function buildMinimizedPill(win: ManagedWindow): HTMLDivElement {
         win.onClose();
     });
 
-    pill.append(iconWrap, textWrap, closeBtn);
+    const grip = document.createElement("span");
+    grip.className = "sitools-dock-pill__grip";
+    grip.setAttribute("aria-hidden", "true");
+
+    pill.append(iconWrap, textWrap, closeBtn, grip);
 
     // Middle-click to close quickly, right-click to reset to default edge
     pill.addEventListener("auxclick", ev => {
@@ -1388,29 +1687,32 @@ function openPlacementPopover(win: ManagedWindow, anchorBtn: HTMLButtonElement):
         return;
     }
     closePlacementPopover();
+    if (win.destroyed || win.minimized || !win.isOpen()) {
+        return;
+    }
+    const rect = anchorBtn.getBoundingClientRect();
+    if (rect.width <= 0 || rect.height <= 0) {
+        return;
+    }
 
     const pop = document.createElement("div");
     pop.className = "sitools-dock-popover";
     pop.setAttribute("role", "menu");
 
-    const secPlace = document.createElement("div");
-    secPlace.className = "sitools-dock-popover__section";
-    const lblPlace = document.createElement("div");
-    lblPlace.className = "sitools-dock-popover__label";
-    lblPlace.textContent = "窗口停靠位置";
-    const gridPlace = document.createElement("div");
-    gridPlace.className = "sitools-dock-popover__grid";
+    const placeGroup = document.createElement("div");
+    placeGroup.className = "sitools-dock-popover__group";
 
-    for (const [val, label, icon] of [
-        ["center", "居中", ICON_POS_CENTER],
-        ["bottom-right", "右下角", ICON_POS_BR],
-        ["left", "左侧", ICON_POS_LEFT],
-        ["right", "右侧", ICON_POS_RIGHT],
+    for (const [val, label, title, icon] of [
+        ["center", "居中", "居中浮窗", ICON_POS_CENTER],
+        ["left", "左侧", "停靠左侧", ICON_POS_LEFT],
+        ["right", "右侧", "停靠右侧", ICON_POS_RIGHT],
+        ["bottom-right", "右下", "右下角浮窗", ICON_POS_BR],
     ] as const) {
         const opt = document.createElement("button");
         opt.type = "button";
-        opt.className = "sitools-dock-popover__opt";
+        opt.className = "sitools-dock-popover__tile";
         opt.dataset.selected = win.placement === val ? "1" : "0";
+        opt.title = title;
         opt.innerHTML = `${icon}<span>${label}</span>`;
         opt.addEventListener("click", ev => {
             ev.stopPropagation();
@@ -1422,21 +1724,49 @@ function openPlacementPopover(win: ManagedWindow, anchorBtn: HTMLButtonElement):
             bringManagedWindowToFront(win);
             closePlacementPopover();
         });
-        gridPlace.append(opt);
+        placeGroup.append(opt);
     }
-    secPlace.append(lblPlace, gridPlace);
 
-    pop.append(secPlace);
+    const vsep = document.createElement("div");
+    vsep.className = "sitools-dock-popover__vsep";
+
+    const actionGroup = document.createElement("div");
+    actionGroup.className = "sitools-dock-popover__group";
+
+    const minOpt = document.createElement("button");
+    minOpt.type = "button";
+    minOpt.className = "sitools-dock-popover__tile sitools-dock-popover__tile--action";
+    minOpt.title = `收折到${DOCK_EDGE_LABELS[currentDockEdge]}`;
+    minOpt.innerHTML = `${ICON_FOLD_DOWN}<span>收折</span>`;
+    minOpt.addEventListener("click", ev => {
+        ev.stopPropagation();
+        closePlacementPopover();
+        minimizeManagedWindow(win);
+    });
+
+    const closeOpt = document.createElement("button");
+    closeOpt.type = "button";
+    closeOpt.className = "sitools-dock-popover__tile sitools-dock-popover__tile--action sitools-dock-popover__tile--danger";
+    closeOpt.title = "关闭窗口（Esc）";
+    closeOpt.innerHTML = `${ICON_CLOSE}<span>关闭</span>`;
+    closeOpt.addEventListener("click", ev => {
+        ev.stopPropagation();
+        closePlacementPopover();
+        win.onClose();
+    });
+
+    actionGroup.append(minOpt, closeOpt);
+    pop.append(placeGroup, vsep, actionGroup);
     document.body.append(pop);
     popoverEl = pop;
     popoverOwnerId = win.id;
     anchorBtn.dataset.active = "1";
 
-    // Clamp popover inside viewport below anchor button
-    const rect = anchorBtn.getBoundingClientRect();
+    // Center capsule cleanly below the top grabber pill, clamped inside viewport
     const popRect = pop.getBoundingClientRect();
-    const left = Math.max(8, Math.min(window.innerWidth - popRect.width - 8, rect.right - popRect.width));
-    let top = rect.bottom + 6;
+    const centeredLeft = rect.left + rect.width / 2 - popRect.width / 2;
+    const left = Math.max(8, Math.min(window.innerWidth - popRect.width - 8, centeredLeft));
+    let top = rect.bottom + 4;
     if (top + popRect.height > window.innerHeight - 8) {
         top = Math.max(8, rect.top - popRect.height - 6);
     }
@@ -1448,14 +1778,26 @@ function isInteractiveTarget(target: EventTarget | null): boolean {
     if (!(target instanceof Element)) {
         return false;
     }
+    // 顶部居中手柄条允许按住拖动，同时单击可展开快捷停靠菜单
+    if (target.closest("[data-sitools-grabber='1']")) {
+        return false;
+    }
     return Boolean(target.closest("button, a, input, textarea, select, [role='button'], [contenteditable='true']"));
 }
 
-function bindDragHandle(win: ManagedWindow, dragHandle: HTMLElement): () => void {
+function bindDragHandle(
+    win: ManagedWindow,
+    dragHandle: HTMLElement,
+    opts?: {
+        onGrabberClick?: (anchor: HTMLButtonElement) => void;
+        enableMiddleClose?: boolean;
+    },
+): () => void {
     dragHandle.dataset.sitoolsDragHandle = "1";
 
     let dragging = false;
     let startedDrag = false;
+    let pressedGrabber: HTMLButtonElement | null = null;
     let startClientX = 0;
     let startClientY = 0;
     let originDragX = 0;
@@ -1465,14 +1807,28 @@ function bindDragHandle(win: ManagedWindow, dragHandle: HTMLElement): () => void
     let pendingClientX = 0;
     let pendingClientY = 0;
     let dragRafId = 0;
-    let snapCandidate: WindowPlacement | null = null;
+    let snapCandidate: SnapTarget | null = null;
 
     const onDblClick = (ev: MouseEvent): void => {
         if (isInteractiveTarget(ev.target)) {
             return;
         }
         ev.preventDefault();
+        closePlacementPopover();
         minimizeManagedWindow(win);
+    };
+
+    const onAuxClick = (ev: MouseEvent): void => {
+        if (!opts?.enableMiddleClose || ev.button !== 1) {
+            return;
+        }
+        if (isInteractiveTarget(ev.target)) {
+            return;
+        }
+        ev.preventDefault();
+        ev.stopPropagation();
+        closePlacementPopover();
+        win.onClose();
     };
 
     const onPointerDown = (ev: PointerEvent): void => {
@@ -1480,7 +1836,13 @@ function bindDragHandle(win: ManagedWindow, dragHandle: HTMLElement): () => void
             return;
         }
         bringManagedWindowToFront(win);
-        closePlacementPopover();
+        const grabberEl = ev.target instanceof Element
+            ? ev.target.closest<HTMLButtonElement>("[data-sitools-grabber='1']")
+            : null;
+        pressedGrabber = grabberEl;
+        if (!grabberEl) {
+            closePlacementPopover();
+        }
 
         dragging = true;
         startedDrag = false;
@@ -1534,6 +1896,9 @@ function bindDragHandle(win: ManagedWindow, dragHandle: HTMLElement): () => void
         else if (pendingClientX >= vw - 130 && pendingClientY >= vh - 120) {
             snapCandidate = "bottom-right";
         }
+        else if (pendingClientY >= vh - 46 && dy > 24) {
+            snapCandidate = "minimize";
+        }
         else {
             snapCandidate = null;
         }
@@ -1553,6 +1918,7 @@ function bindDragHandle(win: ManagedWindow, dragHandle: HTMLElement): () => void
         }
         if (!startedDrag) {
             startedDrag = true;
+            closePlacementPopover();
             win.element.dataset.sitoolsDragging = "1";
             if (win.placement !== "center") {
                 win.placement = "center";
@@ -1572,6 +1938,9 @@ function bindDragHandle(win: ManagedWindow, dragHandle: HTMLElement): () => void
             return;
         }
         dragging = false;
+        const clickedGrabber = !cancelled && !startedDrag ? pressedGrabber : null;
+        pressedGrabber = null;
+
         if (dragRafId) {
             window.cancelAnimationFrame(dragRafId);
             dragRafId = 0;
@@ -1585,16 +1954,26 @@ function bindDragHandle(win: ManagedWindow, dragHandle: HTMLElement): () => void
         catch {}
         showSnapGuide(null);
         if (!cancelled && startedDrag) {
-            if (snapCandidate) {
+            if (snapCandidate === "minimize") {
+                win.dragX = 0;
+                win.dragY = 0;
+                applyWindowLayout(win);
+                minimizeManagedWindow(win);
+            }
+            else if (snapCandidate) {
                 win.placement = snapCandidate;
                 win.dragX = 0;
                 win.dragY = 0;
                 saveWindowPlacement(win.id, snapCandidate);
+                applyWindowLayout(win);
             }
             else {
                 saveWindowPlacement(win.id, "center");
+                applyWindowLayout(win);
             }
-            applyWindowLayout(win);
+        }
+        else if (clickedGrabber && opts?.onGrabberClick && ev.detail <= 1) {
+            opts.onGrabberClick(clickedGrabber);
         }
         startedDrag = false;
         snapCandidate = null;
@@ -1604,6 +1983,7 @@ function bindDragHandle(win: ManagedWindow, dragHandle: HTMLElement): () => void
     const onPointerCancel = (ev: PointerEvent): void => finishDrag(ev, true);
 
     dragHandle.addEventListener("dblclick", onDblClick);
+    dragHandle.addEventListener("auxclick", onAuxClick);
     dragHandle.addEventListener("pointerdown", onPointerDown);
     dragHandle.addEventListener("pointermove", onPointerMove);
     dragHandle.addEventListener("pointerup", onPointerUp);
@@ -1615,11 +1995,44 @@ function bindDragHandle(win: ManagedWindow, dragHandle: HTMLElement): () => void
             dragRafId = 0;
         }
         dragHandle.removeEventListener("dblclick", onDblClick);
+        dragHandle.removeEventListener("auxclick", onAuxClick);
         dragHandle.removeEventListener("pointerdown", onPointerDown);
         dragHandle.removeEventListener("pointermove", onPointerMove);
         dragHandle.removeEventListener("pointerup", onPointerUp);
         dragHandle.removeEventListener("pointercancel", onPointerCancel);
     };
+}
+
+function resolveLegacyCloseButton(
+    mountOpts: DockableControlsMountOptions,
+    sheetHost: HTMLElement,
+): HTMLElement | null {
+    if (mountOpts.closeButton) {
+        return mountOpts.closeButton;
+    }
+    if (mountOpts.before instanceof HTMLElement) {
+        const title = mountOpts.before.getAttribute("title") ?? "";
+        const aria = mountOpts.before.getAttribute("aria-label") ?? "";
+        const cls = mountOpts.before.className || "";
+        if (
+            title.includes("关闭")
+            || aria.includes("关闭")
+            || /close/i.test(cls)
+        ) {
+            return mountOpts.before;
+        }
+    }
+    if (mountOpts.floatingIn) {
+        const directClose = sheetHost.querySelector<HTMLElement>(
+            ":scope > button[aria-label*='关闭'], :scope > button[title*='关闭'], :scope > [class*='__close'], [data-sitools-drag-handle='1'] > [class*='__close']",
+        ) ?? mountOpts.dragHandle.querySelector<HTMLElement>(
+            "button[aria-label*='关闭'], button[title*='关闭'], [class*='__close']",
+        );
+        if (directClose) {
+            return directClose;
+        }
+    }
+    return null;
 }
 
 export function createDockableWindow(options: DockableWindowOptions): DockableWindowHandle {
@@ -1657,10 +2070,13 @@ export function createDockableWindow(options: DockableWindowOptions): DockableWi
         dragX: 0,
         dragY: 0,
         zIndex: ++topZIndex,
-        controlsEl: null,
+        sheetBarEl: null,
+        grabberBtn: null,
         minimizeBtn: null,
-        dockBtn: null,
+        closeBtn: null,
+        replacedCloseEl: null,
         pillEl: null,
+        sheetDragCleanup: null,
         dragCleanup: null,
         elementPointerListener: () => {
             if (!win.destroyed && !win.minimized) {
@@ -1697,57 +2113,98 @@ export function createDockableWindow(options: DockableWindowOptions): DockableWi
         if (win.destroyed) {
             return;
         }
+        win.sheetDragCleanup?.();
+        win.sheetDragCleanup = null;
         win.dragCleanup?.();
         win.dragCleanup = null;
-        win.controlsEl?.remove();
+        win.sheetBarEl?.remove();
+        win.sheetBarEl = null;
+        if (win.replacedCloseEl) {
+            delete win.replacedCloseEl.dataset.sitoolsReplacedClose;
+            win.replacedCloseEl = null;
+        }
 
-        const controls = document.createElement("div");
-        controls.className = mountOpts.floatingIn
-            ? "sitools-dock-controls sitools-dock-controls--floating"
-            : "sitools-dock-controls";
+        const sheetHost = mountOpts.floatingIn
+            ?? mountOpts.dragHandle.parentElement
+            ?? (win.element.firstElementChild as HTMLElement | null)
+            ?? win.element;
 
-        const dockBtn = document.createElement("button");
-        dockBtn.type = "button";
-        dockBtn.className = "sitools-dock-ctrl-btn";
-        dockBtn.title = "窗口停靠位置（居中 / 左侧 / 右侧 / 右下角）";
-        dockBtn.setAttribute("aria-label", "切换窗口停靠位置");
-        dockBtn.innerHTML = ICON_DOCK;
-        dockBtn.addEventListener("click", ev => {
-            ev.stopPropagation();
-            bringManagedWindowToFront(win);
-            openPlacementPopover(win, dockBtn);
-        });
+        // 统一手机 QQ 风格顶部条：居中交互式拖拽手柄（单击选停靠 / 拖动移位 / 拖至底边收折）+ 右上角精简收折与关闭按钮
+        const sheetBar = document.createElement("div");
+        sheetBar.className = "sitools-dock-sheetbar";
+        sheetBar.dataset.sitoolsSheetbar = "1";
+        if (mountOpts.sheetSurface) {
+            sheetBar.dataset.surface = mountOpts.sheetSurface;
+        }
+        if (mountOpts.sheetBleedX && mountOpts.sheetBleedX > 0) {
+            sheetBar.style.marginLeft = `-${mountOpts.sheetBleedX}px`;
+            sheetBar.style.marginRight = `-${mountOpts.sheetBleedX}px`;
+        }
+
+        const grabberBtn = document.createElement("button");
+        grabberBtn.type = "button";
+        grabberBtn.className = "sitools-dock-grabber";
+        grabberBtn.dataset.sitoolsGrabber = "1";
+        grabberBtn.title = "拖动移动 · 单击切换停靠 · 双击或拖至底边收折";
+        grabberBtn.setAttribute("aria-label", "拖动窗口或切换停靠位置");
+        const grabberBar = document.createElement("span");
+        grabberBar.className = "sitools-dock-grabber__bar";
+        grabberBtn.append(grabberBar);
+
+        const winBtns = document.createElement("div");
+        winBtns.className = "sitools-dock-winbtns";
 
         const minimizeBtn = document.createElement("button");
         minimizeBtn.type = "button";
-        minimizeBtn.className = "sitools-dock-ctrl-btn";
+        minimizeBtn.className = "sitools-dock-winbtn sitools-dock-winbtn--min";
         minimizeBtn.innerHTML = ICON_MINIMIZE;
         minimizeBtn.addEventListener("click", ev => {
             ev.stopPropagation();
+            closePlacementPopover();
             minimizeManagedWindow(win);
         });
 
-        controls.append(dockBtn, minimizeBtn);
+        const closeBtn = document.createElement("button");
+        closeBtn.type = "button";
+        closeBtn.className = "sitools-dock-winbtn sitools-dock-winbtn--close";
+        closeBtn.title = "关闭（Esc）";
+        closeBtn.setAttribute("aria-label", `关闭${win.title}`);
+        closeBtn.innerHTML = ICON_CLOSE;
+        closeBtn.addEventListener("click", ev => {
+            ev.stopPropagation();
+            closePlacementPopover();
+            win.onClose();
+        });
 
-        if (mountOpts.floatingIn) {
-            controls.style.top = `${mountOpts.topOffset ?? 12}px`;
-            controls.style.right = `${mountOpts.rightOffset ?? 42}px`;
-            mountOpts.floatingIn.append(controls);
-            mountOpts.dragHandle.dataset.sitoolsFloatingPad = "1";
+        winBtns.append(minimizeBtn, closeBtn);
+        sheetBar.append(grabberBtn, winBtns);
+
+        if (sheetHost.firstChild) {
+            sheetHost.insertBefore(sheetBar, sheetHost.firstChild);
         }
-        else if (mountOpts.container) {
-            if (mountOpts.before && mountOpts.before.parentElement === mountOpts.container) {
-                mountOpts.container.insertBefore(controls, mountOpts.before);
-            }
-            else {
-                mountOpts.container.append(controls);
-            }
+        else {
+            sheetHost.append(sheetBar);
         }
 
-        win.controlsEl = controls;
-        win.dockBtn = dockBtn;
+        const legacyClose = resolveLegacyCloseButton(mountOpts, sheetHost);
+        if (legacyClose && legacyClose !== closeBtn) {
+            legacyClose.dataset.sitoolsReplacedClose = "1";
+            win.replacedCloseEl = legacyClose;
+        }
+
+        win.sheetBarEl = sheetBar;
+        win.grabberBtn = grabberBtn;
         win.minimizeBtn = minimizeBtn;
-        win.dragCleanup = bindDragHandle(win, mountOpts.dragHandle);
+        win.closeBtn = closeBtn;
+        win.sheetDragCleanup = bindDragHandle(win, sheetBar, {
+            onGrabberClick: anchor => openPlacementPopover(win, anchor),
+            enableMiddleClose: true,
+        });
+        if (mountOpts.dragHandle !== sheetBar) {
+            win.dragCleanup = bindDragHandle(win, mountOpts.dragHandle, {
+                enableMiddleClose: true,
+            });
+        }
         applyWindowLayout(win);
     };
 
@@ -1786,12 +2243,19 @@ export function createDockableWindow(options: DockableWindowOptions): DockableWi
         }
         win.destroyed = true;
         notifyClosed();
+        win.sheetDragCleanup?.();
+        win.sheetDragCleanup = null;
         win.dragCleanup?.();
         win.dragCleanup = null;
-        win.controlsEl?.remove();
-        win.controlsEl = null;
-        win.dockBtn = null;
+        win.sheetBarEl?.remove();
+        win.sheetBarEl = null;
+        win.grabberBtn = null;
         win.minimizeBtn = null;
+        win.closeBtn = null;
+        if (win.replacedCloseEl) {
+            delete win.replacedCloseEl.dataset.sitoolsReplacedClose;
+            win.replacedCloseEl = null;
+        }
         el.removeEventListener("pointerdown", win.elementPointerListener, true);
         el.removeEventListener("sitools-dock-action", win.dockActionListener);
         managedWindows.delete(win);

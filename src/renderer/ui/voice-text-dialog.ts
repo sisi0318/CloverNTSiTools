@@ -46,7 +46,8 @@ dialog.sitools-voice-dialog::backdrop {
         0 18px 44px rgba(0, 0, 0, 0.16),
         0 2px 12px rgba(0, 0, 0, 0.08)
     );
-    padding: 24px 24px 20px;
+    padding: 0 24px 20px;
+    overflow: hidden;
     box-sizing: border-box;
     font-family: inherit;
 }
@@ -223,8 +224,8 @@ function ensureMounted(): void {
     dockHandle.mountControls({
         floatingIn: card,
         dragHandle: head,
-        rightOffset: 42,
-        topOffset: 12,
+        closeButton: closeBtn,
+        sheetBleedX: 24,
     });
     dialog.addEventListener("close", () => {
         dockHandle?.notifyClosed();

@@ -109,7 +109,7 @@ body[q-theme="dark"] .sitools-forward__card {
     align-items: baseline;
     justify-content: space-between;
     gap: 10px;
-    padding: 24px 48px 10px 24px;
+    padding: 4px 24px 10px;
     flex-shrink: 0;
 }
 
@@ -845,8 +845,7 @@ export class ToolbarForwardBuilderController {
         dockHandle.mountControls({
             floatingIn: card,
             dragHandle: head,
-            rightOffset: 42,
-            topOffset: 12,
+            closeButton: closeBtn,
         });
         dialog.addEventListener("close", () => {
             dockHandle.destroy();
