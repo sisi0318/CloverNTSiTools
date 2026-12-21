@@ -1,16 +1,24 @@
 import type {
     AddMarketEmojiRequest,
     AddMarketEmojiResult,
+    AddQzoneGuestbookMsgRequest,
+    BlockQzoneUserRequest,
     CloseGroupPollRequest,
     CommentQzoneFeedRequest,
     CommentQzoneFeedResult,
+    CommentQzoneIntimateFeedRequest,
     CreateGroupPollRequest,
     CreateGroupPollResult,
     DeepPartial,
+    DeleteQzoneCommentRequest,
+    DoQzoneTapRequest,
     DownloadLocalMarketEmojiRequest,
     DownloadLocalMarketEmojiResult,
     ExportVoiceAudioRequest,
     ExportVoiceAudioResult,
+    FavQzoneFeedRequest,
+    FollowQzoneUserRequest,
+    ForwardQzoneFeedRequest,
     GenericLinkPreviewCardData,
     GetAiCharactersRequest,
     GetAiCharactersResult,
@@ -32,10 +40,34 @@ import type {
     GetGroupTodoResult,
     GetMarketEmojiDetailRequest,
     GetMarketEmojiDetailResult,
+    GetQzoneAuthorFeedsRequest,
+    GetQzoneAuthorFeedsResult,
+    GetQzoneContributeFeedsRequest,
+    GetQzoneContributeFeedsResult,
     GetQzoneFeedDetailRequest,
     GetQzoneFeedDetailResult,
+    GetQzoneFollowListRequest,
+    GetQzoneFollowListResult,
+    GetQzoneFollowSummaryResult,
+    GetQzoneGuestbookRequest,
+    GetQzoneGuestbookResult,
+    GetQzoneIntimateAlbumMediasRequest,
+    GetQzoneIntimateAlbumMediasResult,
+    GetQzoneIntimateAlbumsRequest,
+    GetQzoneIntimateAlbumsResult,
+    GetQzoneIntimateFeedsRequest,
+    GetQzoneIntimateFeedsResult,
+    GetQzoneIntimateHeadRequest,
+    GetQzoneIntimateHeadResult,
+    GetQzoneIntimateSpacesResult,
+    GetQzoneMemoryMomentsRequest,
+    GetQzoneMemoryMomentsResult,
     GetQzoneRecomFeedsRequest,
     GetQzoneRecomFeedsResult,
+    GetQzoneTagFeedsRequest,
+    GetQzoneTagFeedsResult,
+    GetQzoneTaptapListRequest,
+    GetQzoneTaptapListResult,
     GetTemplateMsgTemplatesResult,
     GetUniversalBlacklistResult,
     GitHubActionResult,
@@ -52,6 +84,7 @@ import type {
     KeywordAlertEventPayload,
     LikeQzoneFeedRequest,
     LikeQzoneFeedResult,
+    LikeQzoneIntimateFeedRequest,
     LinkPreviewActionResult,
     LinkPreviewFetchResult,
     LinkPreviewImageRequest,
@@ -64,12 +97,20 @@ import type {
     OwnedMarketEmojiListResult,
     PluginStatus,
     PromoteGroupBlacklistRequest,
+    PublishQzoneMoodRequest,
+    PublishQzoneMoodResult,
+    QueryQzoneSuperResRequest,
+    QueryQzoneSuperResResult,
+    QzoneActionResult,
     RefreshTemplateCardDataRequest,
     RefreshTemplateCardDataResult,
     RemoveLocalMarketEmojiRequest,
     RemoveLocalMarketEmojiResult,
     RemoveMarketEmojiRequest,
     RemoveMarketEmojiResult,
+    ReportQzoneDislikeRequest,
+    SearchQzoneTagsRequest,
+    SearchQzoneTagsResult,
     ResolveTemplateMemberNickRequest,
     ResolveTemplateMemberNickResult,
     RevokeGroupPollVoteRequest,
@@ -82,9 +123,13 @@ import type {
     SendProfileLikeRequest,
     SendProfileLikeResult,
     SetGroupTodoRequest,
+    SetQzoneFeedContributeRequest,
+    SetQzoneRcmdSwitchRequest,
     SetSpecialTitleRequest,
     SetSpecialTitleResult,
     ShortVideoStatusEventPayload,
+    StartQzoneSuperResRequest,
+    StartQzoneSuperResResult,
     SiToolsConfig,
     SpecialTitleMemberContext,
     SpecialTitleMemberRequest,
@@ -106,6 +151,8 @@ import type {
     SynthIdSettingsStatus,
     TranslateVoiceRequest,
     TranslateVoiceResult,
+    UpvoteQzoneFeedRequest,
+    UpvoteQzoneFeedResult,
 } from "../shared";
 
 import { bridge, log } from "clover:renderer";
@@ -439,6 +486,24 @@ export const siToolsApi = {
         );
     },
 
+    getQzoneFriendFeeds(
+        req?: GetQzoneRecomFeedsRequest,
+    ): Promise<GetQzoneRecomFeedsResult> {
+        return pluginBridge.call<GetQzoneRecomFeedsResult>(
+            BRIDGE_RPC.GET_QZONE_FRIEND_FEEDS,
+            req ?? {},
+        );
+    },
+
+    getQzoneAuthorFeeds(
+        req: GetQzoneAuthorFeedsRequest,
+    ): Promise<GetQzoneAuthorFeedsResult> {
+        return pluginBridge.call<GetQzoneAuthorFeedsResult>(
+            BRIDGE_RPC.GET_QZONE_AUTHOR_FEEDS,
+            req,
+        );
+    },
+
     getQzoneFeedDetail(
         req: GetQzoneFeedDetailRequest,
     ): Promise<GetQzoneFeedDetailResult> {
@@ -457,11 +522,266 @@ export const siToolsApi = {
         );
     },
 
+    upvoteQzoneFeed(
+        req: UpvoteQzoneFeedRequest,
+    ): Promise<UpvoteQzoneFeedResult> {
+        return pluginBridge.call<UpvoteQzoneFeedResult>(
+            BRIDGE_RPC.UPVOTE_QZONE_FEED,
+            req,
+        );
+    },
+
     commentQzoneFeed(
         req: CommentQzoneFeedRequest,
     ): Promise<CommentQzoneFeedResult> {
         return pluginBridge.call<CommentQzoneFeedResult>(
             BRIDGE_RPC.COMMENT_QZONE_FEED,
+            req,
+        );
+    },
+
+    deleteQzoneComment(
+        req: DeleteQzoneCommentRequest,
+    ): Promise<QzoneActionResult> {
+        return pluginBridge.call<QzoneActionResult>(
+            BRIDGE_RPC.DELETE_QZONE_COMMENT,
+            req,
+        );
+    },
+
+    forwardQzoneFeed(
+        req: ForwardQzoneFeedRequest,
+    ): Promise<QzoneActionResult> {
+        return pluginBridge.call<QzoneActionResult>(
+            BRIDGE_RPC.FORWARD_QZONE_FEED,
+            req,
+        );
+    },
+
+    favQzoneFeed(
+        req: FavQzoneFeedRequest,
+    ): Promise<QzoneActionResult> {
+        return pluginBridge.call<QzoneActionResult>(
+            BRIDGE_RPC.FAV_QZONE_FEED,
+            req,
+        );
+    },
+
+    publishQzoneMood(
+        req: PublishQzoneMoodRequest,
+    ): Promise<PublishQzoneMoodResult> {
+        return pluginBridge.call<PublishQzoneMoodResult>(
+            BRIDGE_RPC.PUBLISH_QZONE_MOOD,
+            req,
+        );
+    },
+
+    followQzoneUser(
+        req: FollowQzoneUserRequest,
+    ): Promise<QzoneActionResult> {
+        return pluginBridge.call<QzoneActionResult>(
+            BRIDGE_RPC.FOLLOW_QZONE_USER,
+            req,
+        );
+    },
+
+    blockQzoneUser(
+        req: BlockQzoneUserRequest,
+    ): Promise<QzoneActionResult> {
+        return pluginBridge.call<QzoneActionResult>(
+            BRIDGE_RPC.BLOCK_QZONE_USER,
+            req,
+        );
+    },
+
+    getQzoneFollowList(
+        req: GetQzoneFollowListRequest,
+    ): Promise<GetQzoneFollowListResult> {
+        return pluginBridge.call<GetQzoneFollowListResult>(
+            BRIDGE_RPC.GET_QZONE_FOLLOW_LIST,
+            req,
+        );
+    },
+
+    getQzoneFollowSummary(): Promise<GetQzoneFollowSummaryResult> {
+        return pluginBridge.call<GetQzoneFollowSummaryResult>(
+            BRIDGE_RPC.GET_QZONE_FOLLOW_SUMMARY,
+        );
+    },
+
+    reportQzoneDislike(
+        req: ReportQzoneDislikeRequest,
+    ): Promise<QzoneActionResult> {
+        return pluginBridge.call<QzoneActionResult>(
+            BRIDGE_RPC.REPORT_QZONE_DISLIKE,
+            req,
+        );
+    },
+
+    setQzoneRcmdSwitch(
+        req: SetQzoneRcmdSwitchRequest,
+    ): Promise<QzoneActionResult> {
+        return pluginBridge.call<QzoneActionResult>(
+            BRIDGE_RPC.SET_QZONE_RCMD_SWITCH,
+            req,
+        );
+    },
+
+    getQzoneContributeFeeds(
+        req?: GetQzoneContributeFeedsRequest,
+    ): Promise<GetQzoneContributeFeedsResult> {
+        return pluginBridge.call<GetQzoneContributeFeedsResult>(
+            BRIDGE_RPC.GET_QZONE_CONTRIBUTE_FEEDS,
+            req ?? {},
+        );
+    },
+
+    setQzoneFeedContribute(
+        req: SetQzoneFeedContributeRequest,
+    ): Promise<QzoneActionResult> {
+        return pluginBridge.call<QzoneActionResult>(
+            BRIDGE_RPC.SET_QZONE_FEED_CONTRIBUTE,
+            req,
+        );
+    },
+
+    getQzoneMemoryMoments(
+        req?: GetQzoneMemoryMomentsRequest,
+    ): Promise<GetQzoneMemoryMomentsResult> {
+        return pluginBridge.call<GetQzoneMemoryMomentsResult>(
+            BRIDGE_RPC.GET_QZONE_MEMORY_MOMENTS,
+            req ?? {},
+        );
+    },
+
+    getQzoneGuestbook(
+        req?: GetQzoneGuestbookRequest,
+    ): Promise<GetQzoneGuestbookResult> {
+        return pluginBridge.call<GetQzoneGuestbookResult>(
+            BRIDGE_RPC.GET_QZONE_GUESTBOOK,
+            req ?? {},
+        );
+    },
+
+    addQzoneGuestbookMsg(
+        req: AddQzoneGuestbookMsgRequest,
+    ): Promise<QzoneActionResult> {
+        return pluginBridge.call<QzoneActionResult>(
+            BRIDGE_RPC.ADD_QZONE_GUESTBOOK_MSG,
+            req,
+        );
+    },
+
+    getQzoneTaptapList(
+        req?: GetQzoneTaptapListRequest,
+    ): Promise<GetQzoneTaptapListResult> {
+        return pluginBridge.call<GetQzoneTaptapListResult>(
+            BRIDGE_RPC.GET_QZONE_TAPTAP_LIST,
+            req ?? {},
+        );
+    },
+
+    doQzoneTap(
+        req: DoQzoneTapRequest,
+    ): Promise<QzoneActionResult> {
+        return pluginBridge.call<QzoneActionResult>(
+            BRIDGE_RPC.DO_QZONE_TAP,
+            req,
+        );
+    },
+
+    getQzoneIntimateSpaces(): Promise<GetQzoneIntimateSpacesResult> {
+        return pluginBridge.call<GetQzoneIntimateSpacesResult>(
+            BRIDGE_RPC.GET_QZONE_INTIMATE_SPACES,
+        );
+    },
+
+    getQzoneIntimateHead(
+        req: GetQzoneIntimateHeadRequest,
+    ): Promise<GetQzoneIntimateHeadResult> {
+        return pluginBridge.call<GetQzoneIntimateHeadResult>(
+            BRIDGE_RPC.GET_QZONE_INTIMATE_HEAD,
+            req,
+        );
+    },
+
+    getQzoneIntimateFeeds(
+        req: GetQzoneIntimateFeedsRequest,
+    ): Promise<GetQzoneIntimateFeedsResult> {
+        return pluginBridge.call<GetQzoneIntimateFeedsResult>(
+            BRIDGE_RPC.GET_QZONE_INTIMATE_FEEDS,
+            req,
+        );
+    },
+
+    getQzoneIntimateAlbums(
+        req: GetQzoneIntimateAlbumsRequest,
+    ): Promise<GetQzoneIntimateAlbumsResult> {
+        return pluginBridge.call<GetQzoneIntimateAlbumsResult>(
+            BRIDGE_RPC.GET_QZONE_INTIMATE_ALBUMS,
+            req,
+        );
+    },
+
+    getQzoneIntimateAlbumMedias(
+        req: GetQzoneIntimateAlbumMediasRequest,
+    ): Promise<GetQzoneIntimateAlbumMediasResult> {
+        return pluginBridge.call<GetQzoneIntimateAlbumMediasResult>(
+            BRIDGE_RPC.GET_QZONE_INTIMATE_ALBUM_MEDIAS,
+            req,
+        );
+    },
+
+    likeQzoneIntimateFeed(
+        req: LikeQzoneIntimateFeedRequest,
+    ): Promise<QzoneActionResult> {
+        return pluginBridge.call<QzoneActionResult>(
+            BRIDGE_RPC.LIKE_QZONE_INTIMATE_FEED,
+            req,
+        );
+    },
+
+    commentQzoneIntimateFeed(
+        req: CommentQzoneIntimateFeedRequest,
+    ): Promise<QzoneActionResult> {
+        return pluginBridge.call<QzoneActionResult>(
+            BRIDGE_RPC.COMMENT_QZONE_INTIMATE_FEED,
+            req,
+        );
+    },
+
+    getQzoneTagFeeds(
+        req: GetQzoneTagFeedsRequest,
+    ): Promise<GetQzoneTagFeedsResult> {
+        return pluginBridge.call<GetQzoneTagFeedsResult>(
+            BRIDGE_RPC.GET_QZONE_TAG_FEEDS,
+            req,
+        );
+    },
+
+    searchQzoneTags(
+        req?: SearchQzoneTagsRequest,
+    ): Promise<SearchQzoneTagsResult> {
+        return pluginBridge.call<SearchQzoneTagsResult>(
+            BRIDGE_RPC.SEARCH_QZONE_TAGS,
+            req ?? {},
+        );
+    },
+
+    startQzoneSuperRes(
+        req: StartQzoneSuperResRequest,
+    ): Promise<StartQzoneSuperResResult> {
+        return pluginBridge.call<StartQzoneSuperResResult>(
+            BRIDGE_RPC.START_QZONE_SUPER_RES,
+            req,
+        );
+    },
+
+    queryQzoneSuperRes(
+        req: QueryQzoneSuperResRequest,
+    ): Promise<QueryQzoneSuperResResult> {
+        return pluginBridge.call<QueryQzoneSuperResResult>(
+            BRIDGE_RPC.QUERY_QZONE_SUPER_RES,
             req,
         );
     },

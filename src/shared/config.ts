@@ -67,9 +67,14 @@ export interface KeywordAlertConfig {
     inAppToast: boolean;
 }
 
+export type QzoneDefaultTab = "last" | "public" | "friend" | "memory" | "intimate";
+
 export interface QzoneRecomConfig {
     enabled: boolean;
+    replaceNativeEntry: boolean;
     sidebarButton: boolean;
+    defaultTab: QzoneDefaultTab;
+    avatarContextMenu: boolean;
     filterAds: boolean;
     autoLoadMore: boolean;
 }
@@ -185,7 +190,10 @@ export const DEFAULT_CONFIG: SiToolsConfig = {
     },
     qzoneRecom: {
         enabled: true,
+        replaceNativeEntry: true,
         sidebarButton: true,
+        defaultTab: "last",
+        avatarContextMenu: true,
         filterAds: true,
         autoLoadMore: true,
     },
@@ -204,7 +212,7 @@ export const DEFAULT_CONFIG: SiToolsConfig = {
         liveUpdate: true,
     },
     superQQShow: {
-        enabled: true,
+        enabled: false,
         replaceChatAvatar: true,
         animateChatAvatar: true,
         clickChatAvatarToOpen: true,
@@ -320,6 +328,19 @@ function asBooleanRecord(
 
 function asDockEdge(value: unknown, fallback: FloatingDockEdge): FloatingDockEdge {
     return value === "bottom-right" || value === "right" || value === "left"
+        ? value
+        : fallback;
+}
+
+function asQzoneDefaultTab(
+    value: unknown,
+    fallback: QzoneDefaultTab,
+): QzoneDefaultTab {
+    return value === "last"
+        || value === "public"
+        || value === "friend"
+        || value === "memory"
+        || value === "intimate"
         ? value
         : fallback;
 }
@@ -482,7 +503,16 @@ export function normalizeConfig(
         },
         qzoneRecom: {
             enabled: asBool(qr.enabled, base.qzoneRecom.enabled),
+            replaceNativeEntry: asBool(
+                qr.replaceNativeEntry,
+                base.qzoneRecom.replaceNativeEntry,
+            ),
             sidebarButton: asBool(qr.sidebarButton, base.qzoneRecom.sidebarButton),
+            defaultTab: asQzoneDefaultTab(qr.defaultTab, base.qzoneRecom.defaultTab),
+            avatarContextMenu: asBool(
+                qr.avatarContextMenu,
+                base.qzoneRecom.avatarContextMenu,
+            ),
             filterAds: asBool(qr.filterAds, base.qzoneRecom.filterAds),
             autoLoadMore: asBool(qr.autoLoadMore, base.qzoneRecom.autoLoadMore),
         },

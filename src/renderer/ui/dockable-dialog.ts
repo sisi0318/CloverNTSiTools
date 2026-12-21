@@ -97,12 +97,14 @@ dialog[data-sitools-dockable="1"][open],
     margin: 0 !important;
     inset: auto !important;
     border-radius: 20px !important;
+    -electron-corner-smoothing: 100% !important;
     transition: opacity 0.14s ease;
 }
 
 dialog[data-sitools-dockable="1"][open] > :first-child,
 [data-sitools-dockable="1"][data-sitools-dock-open="1"] > :first-child {
     border-radius: 20px !important;
+    -electron-corner-smoothing: 100% !important;
 }
 
 dialog[data-sitools-dockable="1"][open][data-sitools-placement="left"],

@@ -6,6 +6,7 @@ import type {
     MarketEmojiClickMode,
     MarketEmojiPlatformMode,
     PluginStatus,
+    QzoneDefaultTab,
     SiToolsConfig,
     SynthIdSettingsStatus,
 } from "../../shared";
@@ -783,10 +784,10 @@ export function registerSiToolsSettingsPage(): () => void {
                     }),
                 ]);
 
-                const qzoneRecomGroup = group("空友爱看", [
+                const qzoneRecomGroup = group("QQ 空间 & 空友爱看", [
                     row({
-                        title: "启用空友爱看",
-                        tip: "空间推荐流浏览与互动（快捷键 Alt+Q）",
+                        title: "启用 QQ 空间 / 空友爱看",
+                        tip: "空友爱看与好友动态浏览及互动（快捷键 Alt+Q）",
                         tail: toggle({
                             checked: qr.enabled,
                             onChange: enabled => {
@@ -795,7 +796,51 @@ export function registerSiToolsSettingsPage(): () => void {
                         }),
                     }),
                     row({
-                        title: "左侧导航栏显示入口",
+                        title: "接管原版「空间」侧边栏入口",
+                        tip: "左键打开/还原面板，右键呼出快捷跳转菜单，中键或 Shift+点击打开原版",
+                        disabled: !qr.enabled,
+                        tail: toggle({
+                            checked: qr.replaceNativeEntry,
+                            disabled: !qr.enabled,
+                            onChange: replaceNativeEntry => {
+                                void applyPatch({ qzoneRecom: { replaceNativeEntry } });
+                            },
+                        }),
+                    }),
+                    row({
+                        title: "默认打开标签页",
+                        tip: "从侧边栏或快捷键打开空间窗口时的默认视图",
+                        disabled: !qr.enabled,
+                        tail: select<QzoneDefaultTab>({
+                            value: qr.defaultTab,
+                            disabled: !qr.enabled,
+                            options: [
+                                { value: "last", label: "记住上次停留" },
+                                { value: "public", label: "空友爱看" },
+                                { value: "friend", label: "好友动态" },
+                                { value: "memory", label: "空间回忆" },
+                                { value: "intimate", label: "亲密空间" },
+                            ],
+                            onChange: defaultTab => {
+                                void applyPatch({ qzoneRecom: { defaultTab } });
+                            },
+                        }),
+                    }),
+                    row({
+                        title: "右键头像显示「查看 TA 的空间」",
+                        tip: "在群聊、私聊及群成员头像右键菜单直达对方 QQ 空间主页",
+                        disabled: !qr.enabled,
+                        tail: toggle({
+                            checked: qr.avatarContextMenu,
+                            disabled: !qr.enabled,
+                            onChange: avatarContextMenu => {
+                                void applyPatch({ qzoneRecom: { avatarContextMenu } });
+                            },
+                        }),
+                    }),
+                    row({
+                        title: "左侧导航栏独立入口（备用）",
+                        tip: "仅在关闭接管或原版「空间」入口被隐藏时显示",
                         disabled: !qr.enabled,
                         tail: toggle({
                             checked: qr.sidebarButton,
@@ -1585,7 +1630,7 @@ export function registerSiToolsSettingsPage(): () => void {
                 const superQQShowGroup = group("新版 2D QQ 秀 (Spine 4.2)", [
                     row({
                         title: "启用 2D QQ 秀",
-                        tip: "支持 2D Spine 4.2 实时动效查看、官方高清图导出与聊天形象替换",
+                        tip: "默认关闭；开启后支持 2D Spine 4.2 实时动效查看、官方高清图导出与聊天形象替换",
                         tail: toggle({
                             checked: sqs.enabled,
                             onChange: enabled => {

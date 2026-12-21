@@ -83,28 +83,41 @@ body[q-theme="dark"] .sitools-grouptools-bar-btn:hover {
 
 .sitools-grouptools-popover[popover] {
     padding: 0;
-    border: var(--border_primary, 1px solid rgba(0, 0, 0, 0.08));
-    border-radius: 12px;
-    background: rgba(255, 255, 255, 0.88);
-    background: color-mix(in srgb, var(--bg_top_light, #ffffff) 88%, transparent);
-    -webkit-backdrop-filter: blur(22px) saturate(135%);
-    backdrop-filter: blur(22px) saturate(135%);
+    border: var(--border_secondary, 1px solid rgba(0, 0, 0, 0.06));
+    border-radius: 16px;
+    -electron-corner-smoothing: 100%;
+    background: var(--nt_bg_white_2_95_2_alpha, color-mix(in srgb, var(--bg_top_light, #ffffff) 92%, transparent));
+    background-clip: padding-box;
+    -webkit-backdrop-filter: blur(28px) saturate(180%);
+    backdrop-filter: blur(28px) saturate(180%);
     color: var(--text_primary, #000000);
-    box-shadow: var(
-        --shadow_bg_middle_primary,
-        0 12px 32px rgba(0, 0, 0, 0.14),
-        0 2px 8px rgba(0, 0, 0, 0.06)
-    );
+    box-shadow:
+        var(--shadow_bg_middle_secondary, 0 14px 36px rgba(0, 0, 0, 0.14)),
+        0 2px 8px rgba(0, 0, 0, 0.05),
+        inset 0 0.5px 0 var(--nt_border_white_2_80_2_alpha, rgba(255, 255, 255, 0.88));
     width: min(368px, calc(100vw - 24px));
     max-height: min(460px, calc(100vh - 96px));
     overflow: hidden;
     box-sizing: border-box;
     font-family: inherit;
+    transform-origin: bottom left;
+}
+
+@keyframes sitools-grouptools-pop-in {
+    from {
+        opacity: 0;
+        transform: translateY(6px) scale(0.97);
+    }
+    to {
+        opacity: 1;
+        transform: translateY(0) scale(1);
+    }
 }
 
 .sitools-grouptools-popover[popover]:is(:popover-open, .\\:popover-open) {
     display: flex;
     flex-direction: column;
+    animation: sitools-grouptools-pop-in 0.16s cubic-bezier(0.2, 0.9, 0.3, 1.05);
 }
 
 @supports not selector(:popover-open) {
@@ -122,12 +135,14 @@ body[q-theme="dark"] .sitools-grouptools-bar-btn:hover {
     }
 }
 
-body[q-theme="dark"] .sitools-grouptools-popover[popover] {
-    background: rgba(38, 38, 38, 0.84);
-    background: color-mix(in srgb, var(--bg_top_light, #262626) 84%, transparent);
+body[q-theme="dark"] .sitools-grouptools-popover[popover],
+body.q-theme-tokens-dark .sitools-grouptools-popover[popover] {
+    background: color-mix(in srgb, var(--bg_top_light, #24262b) 92%, transparent);
     color: var(--text_primary, rgba(255, 255, 255, 0.92));
-    border-color: var(--border_primary, rgba(255, 255, 255, 0.1));
-    box-shadow: 0 16px 42px rgba(0, 0, 0, 0.5), 0 2px 10px rgba(0, 0, 0, 0.28);
+    border-color: rgba(255, 255, 255, 0.12);
+    box-shadow:
+        0 18px 44px rgba(0, 0, 0, 0.52),
+        inset 0 0.5px 0 rgba(255, 255, 255, 0.14);
 }
 
 .sitools-grouptools__header {
@@ -251,7 +266,8 @@ body[q-theme="dark"] .sitools-grouptools__refresh:hover {
 
 .sitools-grouptools__section {
     padding: 10px 12px;
-    border-radius: 9px;
+    border-radius: 12px;
+    -electron-corner-smoothing: 100%;
     background: rgba(255, 255, 255, 0.62);
     border: 1px solid rgba(0, 0, 0, 0.06);
     display: flex;

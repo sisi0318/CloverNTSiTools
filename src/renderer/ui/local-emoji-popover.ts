@@ -55,28 +55,41 @@ body[q-theme="dark"] .sitools-local-bar-btn:hover {
 
 .sitools-local-popover[popover] {
     padding: 0;
-    border: 1px solid var(--border_primary, rgba(0, 0, 0, 0.06));
-    border-radius: 12px;
-    background: rgba(255, 255, 255, 0.82);
-    background: color-mix(in srgb, var(--bg_top_light, #ffffff) 82%, transparent);
-    -webkit-backdrop-filter: blur(22px) saturate(135%);
-    backdrop-filter: blur(22px) saturate(135%);
+    border: var(--border_secondary, 1px solid rgba(0, 0, 0, 0.06));
+    border-radius: 16px;
+    -electron-corner-smoothing: 100%;
+    background: var(--nt_bg_white_2_95_2_alpha, color-mix(in srgb, var(--bg_top_light, #ffffff) 92%, transparent));
+    background-clip: padding-box;
+    -webkit-backdrop-filter: blur(28px) saturate(180%);
+    backdrop-filter: blur(28px) saturate(180%);
     color: var(--text_primary, #000000);
-    box-shadow: var(
-        --shadow_bg_middle_primary,
-        0 12px 32px rgba(0, 0, 0, 0.12),
-        0 2px 8px rgba(0, 0, 0, 0.06)
-    );
+    box-shadow:
+        var(--shadow_bg_middle_secondary, 0 14px 36px rgba(0, 0, 0, 0.14)),
+        0 2px 8px rgba(0, 0, 0, 0.05),
+        inset 0 0.5px 0 var(--nt_border_white_2_80_2_alpha, rgba(255, 255, 255, 0.88));
     width: min(488px, calc(100vw - 24px));
     height: min(378px, calc(100vh - 96px));
     overflow: hidden;
     box-sizing: border-box;
     font-family: inherit;
+    transform-origin: bottom left;
+}
+
+@keyframes sitools-local-pop-in {
+    from {
+        opacity: 0;
+        transform: translateY(6px) scale(0.97);
+    }
+    to {
+        opacity: 1;
+        transform: translateY(0) scale(1);
+    }
 }
 
 .sitools-local-popover[popover]:is(:popover-open, .\\:popover-open) {
     display: flex;
     flex-direction: column;
+    animation: sitools-local-pop-in 0.16s cubic-bezier(0.2, 0.9, 0.3, 1.05);
 }
 
 @supports (position-area: block-start) {
@@ -88,12 +101,14 @@ body[q-theme="dark"] .sitools-local-bar-btn:hover {
     }
 }
 
-body[q-theme="dark"] .sitools-local-popover[popover] {
-    background: rgba(38, 38, 38, 0.82);
-    background: color-mix(in srgb, var(--bg_top_light, #262626) 82%, transparent);
+body[q-theme="dark"] .sitools-local-popover[popover],
+body.q-theme-tokens-dark .sitools-local-popover[popover] {
+    background: color-mix(in srgb, var(--bg_top_light, #24262b) 92%, transparent);
     color: var(--text_primary, rgba(255, 255, 255, 0.92));
-    border-color: var(--border_primary, rgba(255, 255, 255, 0.1));
-    box-shadow: 0 16px 42px rgba(0, 0, 0, 0.5), 0 2px 10px rgba(0, 0, 0, 0.28);
+    border-color: rgba(255, 255, 255, 0.12);
+    box-shadow:
+        0 18px 44px rgba(0, 0, 0, 0.52),
+        inset 0 0.5px 0 rgba(255, 255, 255, 0.14);
 }
 
 .sitools-local-popover__body {

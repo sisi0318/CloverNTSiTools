@@ -51,9 +51,40 @@ export const BRIDGE_RPC = {
     GET_GROUP_POLL_VOTERS: "getGroupPollVoters",
     TEST_KEYWORD_ALERT: "testKeywordAlert",
     GET_QZONE_RECOM_FEEDS: "getQzoneRecomFeeds",
+    GET_QZONE_FRIEND_FEEDS: "getQzoneFriendFeeds",
+    GET_QZONE_AUTHOR_FEEDS: "getQzoneAuthorFeeds",
     GET_QZONE_FEED_DETAIL: "getQzoneFeedDetail",
     LIKE_QZONE_FEED: "likeQzoneFeed",
+    UPVOTE_QZONE_FEED: "upvoteQzoneFeed",
     COMMENT_QZONE_FEED: "commentQzoneFeed",
+    DELETE_QZONE_COMMENT: "deleteQzoneComment",
+    FORWARD_QZONE_FEED: "forwardQzoneFeed",
+    FAV_QZONE_FEED: "favQzoneFeed",
+    PUBLISH_QZONE_MOOD: "publishQzoneMood",
+    FOLLOW_QZONE_USER: "followQzoneUser",
+    BLOCK_QZONE_USER: "blockQzoneUser",
+    GET_QZONE_FOLLOW_LIST: "getQzoneFollowList",
+    GET_QZONE_FOLLOW_SUMMARY: "getQzoneFollowSummary",
+    REPORT_QZONE_DISLIKE: "reportQzoneDislike",
+    SET_QZONE_RCMD_SWITCH: "setQzoneRcmdSwitch",
+    GET_QZONE_CONTRIBUTE_FEEDS: "getQzoneContributeFeeds",
+    SET_QZONE_FEED_CONTRIBUTE: "setQzoneFeedContribute",
+    GET_QZONE_MEMORY_MOMENTS: "getQzoneMemoryMoments",
+    GET_QZONE_GUESTBOOK: "getQzoneGuestbook",
+    ADD_QZONE_GUESTBOOK_MSG: "addQzoneGuestbookMsg",
+    GET_QZONE_TAPTAP_LIST: "getQzoneTaptapList",
+    DO_QZONE_TAP: "doQzoneTap",
+    GET_QZONE_INTIMATE_SPACES: "getQzoneIntimateSpaces",
+    GET_QZONE_INTIMATE_HEAD: "getQzoneIntimateHead",
+    GET_QZONE_INTIMATE_FEEDS: "getQzoneIntimateFeeds",
+    GET_QZONE_INTIMATE_ALBUMS: "getQzoneIntimateAlbums",
+    GET_QZONE_INTIMATE_ALBUM_MEDIAS: "getQzoneIntimateAlbumMedias",
+    LIKE_QZONE_INTIMATE_FEED: "likeQzoneIntimateFeed",
+    COMMENT_QZONE_INTIMATE_FEED: "commentQzoneIntimateFeed",
+    GET_QZONE_TAG_FEEDS: "getQzoneTagFeeds",
+    SEARCH_QZONE_TAGS: "searchQzoneTags",
+    START_QZONE_SUPER_RES: "startQzoneSuperRes",
+    QUERY_QZONE_SUPER_RES: "queryQzoneSuperRes",
     OPEN_EXTERNAL_URL: "openExternalUrl",
     PREVIEW_LINK: "previewLink",
     FETCH_LINK_PREVIEW_IMAGE: "fetchLinkPreviewImage",
@@ -794,6 +825,13 @@ export interface QzoneRecomMediaItem {
     height: number;
     videoUrl?: string;
     duration?: number;
+    albumId?: string;
+    lloc?: string;
+}
+
+export interface QzoneTagRef {
+    tagId: string;
+    name: string;
 }
 
 export interface QzoneRecomReplyItem {
@@ -807,6 +845,7 @@ export interface QzoneRecomReplyItem {
     createdAt: number;
     likeCount: number;
     isLiked: boolean;
+    likeKey?: string;
 }
 
 export interface QzoneRecomCommentItem {
@@ -818,6 +857,7 @@ export interface QzoneRecomCommentItem {
     createdAt: number;
     likeCount: number;
     isLiked: boolean;
+    likeKey?: string;
     images: string[];
     replies: QzoneRecomReplyItem[];
 }
@@ -836,12 +876,22 @@ export interface QzoneRecomFeedItem {
     viewCount: number;
     likeCount: number;
     isLiked: boolean;
+    likeKey?: string;
+    upvoteCount: number;
+    isUpvoted: boolean;
+    canUpvote: boolean;
+    isFollowed: boolean;
     commentCount: number;
     shareCount: number;
     badgeText: string;
     badgeKind: "recom" | "contrib" | "none";
+    archiveStatus: number;
     category: string;
+    publicTrans: string;
     comments: QzoneRecomCommentItem[];
+    tags?: QzoneTagRef[];
+    memorySummary?: string;
+    intimateSpaceId?: string;
     unionIdBase64: string;
     recomInfoBase64: string;
 }
@@ -850,6 +900,24 @@ export interface GetQzoneRecomFeedsRequest {
     attachInfo?: string;
     refreshId?: string;
     filterAds?: boolean;
+}
+
+export interface GetQzoneAuthorFeedsRequest {
+    hostUin: string;
+    attachInfo?: string;
+    mode?: "public" | "mainpage";
+}
+
+export interface GetQzoneAuthorFeedsResult {
+    ok: boolean;
+    hostUin: string;
+    mode: "public" | "mainpage";
+    feeds: QzoneRecomFeedItem[];
+    attachInfo: string;
+    hasMore: boolean;
+    totalCount?: number;
+    packetLocked?: boolean;
+    error?: string;
 }
 
 export interface GetQzoneRecomFeedsResult {
@@ -891,11 +959,31 @@ export interface LikeQzoneFeedRequest {
     appid?: number;
     feedUrl?: string;
     like: boolean;
+    unionIdBase64?: string;
+    recomInfoBase64?: string;
+    likeKey?: string;
+    /** 0=说说点赞, 1=评论/回复点赞 */
+    likeType?: number;
 }
 
 export interface LikeQzoneFeedResult {
     ok: boolean;
     isLiked: boolean;
+    message?: string;
+    error?: string;
+}
+
+export interface UpvoteQzoneFeedRequest {
+    feedId: string;
+    unionIdBase64: string;
+    recomInfoBase64?: string;
+    upvote: boolean;
+}
+
+export interface UpvoteQzoneFeedResult {
+    ok: boolean;
+    isUpvoted: boolean;
+    upvoteCount?: number;
     message?: string;
     error?: string;
 }
@@ -907,12 +995,436 @@ export interface CommentQzoneFeedRequest {
     content: string;
     replyCommentId?: string;
     replyTargetUin?: string;
+    unionIdBase64?: string;
+    recomInfoBase64?: string;
 }
 
 export interface CommentQzoneFeedResult {
     ok: boolean;
     commentId?: string;
     message?: string;
+    error?: string;
+}
+
+export interface DeleteQzoneCommentRequest {
+    unionIdBase64: string;
+    recomInfoBase64?: string;
+    commentId: string;
+    replyId?: string;
+}
+
+export interface QzoneActionResult {
+    ok: boolean;
+    message?: string;
+    error?: string;
+}
+
+export interface ForwardQzoneFeedRequest {
+    unionIdBase64: string;
+    recomInfoBase64?: string;
+    reason?: string;
+    alsoComment?: boolean;
+}
+
+export interface FavQzoneFeedRequest {
+    unionIdBase64: string;
+}
+
+export interface PublishQzoneMoodRequest {
+    content: string;
+    /** 1=所有人可见, 4=好友可见, 64=仅自己可见 */
+    visibility?: 1 | 4 | 64;
+    contributeToPublic?: boolean;
+}
+
+export interface PublishQzoneMoodResult {
+    ok: boolean;
+    feedId?: string;
+    contributed?: boolean;
+    message?: string;
+    error?: string;
+}
+
+export interface FollowQzoneUserRequest {
+    targetUin: string;
+    follow: boolean;
+    feedId?: string;
+    recomInfoBase64?: string;
+    publicTrans?: string;
+}
+
+export interface BlockQzoneUserRequest {
+    targetUin: string;
+}
+
+export interface QzoneFollowUserItem {
+    uin: string;
+    nickname: string;
+    avatarUrl: string;
+    relationStatus: number;
+    followTime: number;
+}
+
+export interface GetQzoneFollowListRequest {
+    kind: "following" | "follower";
+    attachInfo?: string;
+}
+
+export interface GetQzoneFollowListResult {
+    ok: boolean;
+    kind: "following" | "follower";
+    items: QzoneFollowUserItem[];
+    totalCount: number;
+    attachInfo: string;
+    hasMore: boolean;
+    error?: string;
+}
+
+export interface GetQzoneFollowSummaryResult {
+    ok: boolean;
+    followingCount: number;
+    followerCount: number;
+    error?: string;
+}
+
+export interface ReportQzoneDislikeRequest {
+    appid: number;
+    feedId: string;
+    uin: string;
+    createdAt: number;
+    recomInfoBase64?: string;
+    archiveStatus?: number;
+    reason?: string;
+}
+
+export interface SetQzoneRcmdSwitchRequest {
+    enabled: boolean;
+}
+
+export interface GetQzoneContributeFeedsRequest {
+    attachInfo?: string;
+}
+
+export interface GetQzoneContributeFeedsResult {
+    ok: boolean;
+    feeds: QzoneRecomFeedItem[];
+    attachInfo: string;
+    hasMore: boolean;
+    error?: string;
+}
+
+export interface SetQzoneFeedContributeRequest {
+    feedId: string;
+    contribute: boolean;
+}
+
+/* ==================== 空间回忆 / 那年今日 ==================== */
+
+export interface QzoneMemoryMomentItem {
+    id: string;
+    summary: string;
+    musicUrl?: string;
+    type: number;
+    feed?: QzoneRecomFeedItem;
+    album?: {
+        albumId: string;
+        name: string;
+        desc: string;
+        ownerUin: string;
+        ownerNick: string;
+        createdAt: number;
+        coverUrl: string;
+        photos: QzoneRecomMediaItem[];
+    };
+}
+
+export interface GetQzoneMemoryMomentsRequest {
+    attachInfo?: string;
+    startTime?: number;
+    endTime?: number;
+    mode?: "moment" | "feed";
+}
+
+export interface GetQzoneMemoryMomentsResult {
+    ok: boolean;
+    moments: QzoneMemoryMomentItem[];
+    attachInfo: string;
+    hasMore: boolean;
+    musicUrl?: string;
+    error?: string;
+}
+
+/* ==================== 空间留言板 & 贴贴 (TapTap) ==================== */
+
+export interface GetQzoneGuestbookRequest {
+    hostUin?: string;
+    attachInfo?: string;
+    count?: number;
+}
+
+export interface GetQzoneGuestbookResult {
+    ok: boolean;
+    hostUin: string;
+    messages: QzoneRecomFeedItem[];
+    attachInfo: string;
+    hasMore: boolean;
+    summaryText?: string;
+    noRightText?: string;
+    error?: string;
+}
+
+export interface AddQzoneGuestbookMsgRequest {
+    hostUin: string;
+    content: string;
+    secret?: boolean;
+}
+
+export interface QzoneTapRankItem {
+    uin: string;
+    nickname: string;
+    avatarUrl: string;
+    rank: number;
+    count: number;
+    isTapped: boolean;
+    tags: string[];
+    tip?: string;
+    emojiId?: string;
+}
+
+export interface GetQzoneTaptapListRequest {
+    hostUin?: string;
+    tabType?: "week" | "total";
+    attachInfo?: string;
+}
+
+export interface GetQzoneTaptapListResult {
+    ok: boolean;
+    hostUin: string;
+    tabType: "week" | "total";
+    items: QzoneTapRankItem[];
+    attachInfo: string;
+    hasMore: boolean;
+    footerText?: string;
+    error?: string;
+}
+
+export interface DoQzoneTapRequest {
+    targetUin: string;
+    tapType?: number;
+    tapName?: string;
+    count?: number;
+}
+
+/* ==================== 亲密空间 (情侣/闺蜜/死党) ==================== */
+
+export interface QzoneIntimateMember {
+    uin: string;
+    uid: string;
+    nickname: string;
+    avatarUrl: string;
+}
+
+export interface QzoneIntimateSpaceSummary {
+    spaceId: string;
+    spaceType: number;
+    spaceTypeLabel: string;
+    spaceStatus: number;
+    title: string;
+    subtitle: string;
+    relationDays: number;
+    hasCheckinToday: boolean;
+    hasRecentPub?: boolean;
+    relationLabel?: string;
+    relationIcon?: string;
+    themeColor?: string;
+    partnerTypes?: number[];
+    members: QzoneIntimateMember[];
+}
+
+export interface GetQzoneIntimateSpacesResult {
+    ok: boolean;
+    spaces: QzoneIntimateSpaceSummary[];
+    error?: string;
+}
+
+export interface GetQzoneIntimateHeadRequest {
+    spaceId: string;
+}
+
+export interface GetQzoneIntimateHeadResult {
+    ok: boolean;
+    spaceId: string;
+    title: string;
+    spaceType: number;
+    spaceTypeLabel: string;
+    relationMsg: string;
+    relationDays: number;
+    anniversaryTimestamp: number;
+    bgImageLight: string;
+    bgImageDark: string;
+    members: QzoneIntimateMember[];
+    error?: string;
+}
+
+export interface GetQzoneIntimateFeedsRequest {
+    spaceId: string;
+    attachInfo?: string;
+}
+
+export interface GetQzoneIntimateFeedsResult {
+    ok: boolean;
+    spaceId: string;
+    feeds: QzoneRecomFeedItem[];
+    attachInfo: string;
+    hasMore: boolean;
+    error?: string;
+}
+
+export interface QzoneIntimateAlbumItem {
+    albumId: string;
+    name: string;
+    desc: string;
+    uploadNumber: number;
+    createTime: number;
+    modifyTime: number;
+    coverUrl: string;
+    creatorNick: string;
+}
+
+export interface GetQzoneIntimateAlbumsRequest {
+    spaceId: string;
+    attachInfo?: string;
+}
+
+export interface GetQzoneIntimateAlbumsResult {
+    ok: boolean;
+    spaceId: string;
+    albums: QzoneIntimateAlbumItem[];
+    albumNum: number;
+    attachInfo: string;
+    hasMore: boolean;
+    error?: string;
+}
+
+export interface GetQzoneIntimateAlbumMediasRequest {
+    spaceId: string;
+    albumId: string;
+    attachInfo?: string;
+}
+
+export interface GetQzoneIntimateAlbumMediasResult {
+    ok: boolean;
+    spaceId: string;
+    albumId: string;
+    albumName: string;
+    medias: QzoneRecomMediaItem[];
+    attachInfo: string;
+    hasMore: boolean;
+    error?: string;
+}
+
+export interface LikeQzoneIntimateFeedRequest {
+    spaceId: string;
+    feedId: string;
+    feedUin: string;
+    appid?: number;
+    createdAt?: number;
+    like: boolean;
+}
+
+export interface CommentQzoneIntimateFeedRequest {
+    spaceId: string;
+    feedId: string;
+    feedUin: string;
+    appid?: number;
+    createdAt?: number;
+    content: string;
+}
+
+/* ==================== 空间话题 / 标签广场 ==================== */
+
+export interface QzoneEventTagSummary {
+    tagId: string;
+    title: string;
+    showDesc: string;
+    picUrl: string;
+    joinDesc: string;
+    viewCount: number;
+    joinNum: number;
+}
+
+export interface SearchQzoneTagsRequest {
+    keyword?: string;
+    count?: number;
+}
+
+export interface SearchQzoneTagsResult {
+    ok: boolean;
+    tags: QzoneEventTagSummary[];
+    error?: string;
+}
+
+export interface QzoneTagHeadInfo {
+    tagId: string;
+    tagName: string;
+    tagIntro: string;
+    tagCover: string;
+    tagCoverDark: string;
+    tagImage: string;
+    cornerTagType: string;
+    popularityDesc?: string;
+    viewCount?: number;
+    feedCount?: number;
+}
+
+export interface GetQzoneTagFeedsRequest {
+    tagId: string;
+    tagName?: string;
+    tabType?: number;
+    attachInfo?: string;
+    needHead?: boolean;
+}
+
+export interface GetQzoneTagFeedsResult {
+    ok: boolean;
+    tagId: string;
+    head?: QzoneTagHeadInfo;
+    feeds: QzoneRecomFeedItem[];
+    attachInfo: string;
+    hasMore: boolean;
+    error?: string;
+}
+
+/* ==================== 空间照片 AI 超分修复 ==================== */
+
+export interface StartQzoneSuperResRequest {
+    url: string;
+    albumId?: string;
+    lloc?: string;
+    taskId?: string;
+}
+
+export interface StartQzoneSuperResResult {
+    ok: boolean;
+    taskId: string;
+    expectedTimeMs: number;
+    error?: string;
+}
+
+export interface QueryQzoneSuperResRequest {
+    taskId: string;
+}
+
+export interface QueryQzoneSuperResResult {
+    ok: boolean;
+    taskId: string;
+    /** 0=处理中, 1=成功, 2/3=失败 */
+    status: number;
+    nextRetryMs: number;
+    srUrl: string;
+    srWidth: number;
+    srHeight: number;
+    srSize: number;
     error?: string;
 }
 
