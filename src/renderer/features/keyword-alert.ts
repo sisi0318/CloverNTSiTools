@@ -13,10 +13,14 @@ export class KeywordAlertRendererFeature implements RendererFeature {
     private disposed = false;
 
     init(config: SiToolsConfig): void {
+        this.disposed = false;
         this.config = config.keywordAlert;
         void siToolsApi
             .subscribeKeywordAlerts(payload => {
-                if (this.disposed || !this.config.enabled || !this.config.inAppToast) {
+                if (this.disposed) {
+                    return;
+                }
+                if (!payload.force && (!this.config.enabled || !this.config.inAppToast)) {
                     return;
                 }
                 ui.toast(

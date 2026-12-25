@@ -182,7 +182,6 @@ export class TemplateCardsFeature implements MainFeature {
                 };
             }
             catch (err) {
-                this.kernelTemplatesFetchedAt = Date.now();
                 ctx.logger.debug(
                     `getArkToMarkdownMsgTemplate unavailable: ${String(err)}`,
                 );
@@ -219,14 +218,16 @@ export class TemplateCardsFeature implements MainFeature {
         }
 
         const cacheKey = `${appId}|${bizSrc}|${bizData}`;
-        const cached = this.callbackCache.get(cacheKey);
-        if (cached && Date.now() - cached.fetchedAt < CALLBACK_CACHE_TTL_MS) {
-            return cached.result;
-        }
-
-        const inflight = this.callbackInflight.get(cacheKey);
-        if (inflight) {
-            return inflight;
+        const forceRefresh = req?.forceRefresh === true;
+        if (!forceRefresh) {
+            const cached = this.callbackCache.get(cacheKey);
+            if (cached && Date.now() - cached.fetchedAt < CALLBACK_CACHE_TTL_MS) {
+                return cached.result;
+            }
+            const inflight = this.callbackInflight.get(cacheKey);
+            if (inflight) {
+                return inflight;
+            }
         }
 
         const task = (async (): Promise<RefreshTemplateCardDataResult> => {

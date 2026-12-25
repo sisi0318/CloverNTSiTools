@@ -1,8 +1,7 @@
-import type { CloverStyleHandle } from "clover:renderer";
 import type { SiToolsConfig } from "../shared";
 import type { RendererFeature } from "./features/types";
 
-import { dom, page } from "clover:renderer";
+import { page } from "clover:renderer";
 import { DEFAULT_CONFIG, PLUGIN_NAME } from "../shared";
 import { rendererLog, siToolsApi } from "./bridge-client";
 import { AiVoiceRendererFeature } from "./features/ai-voice";
@@ -25,36 +24,12 @@ import { SpecialTitleRendererFeature } from "./features/special-title";
 import { SuperQQShowRendererFeature } from "./features/super-qqshow";
 import { SynthIdRendererFeature } from "./features/synthid";
 import { TemplateCardsRendererFeature } from "./features/template-cards";
+import { ContextMenuOrganizer } from "./ui/context-menu-organizer";
 import { applyDockConfig, disposeDockManager } from "./ui/dockable-dialog";
 import { GroupPollDetailDialog } from "./ui/group-poll-detail-dialog";
 import { installMessageContextObserver } from "./ui/message-target";
 import { registerSiToolsSettingsPage } from "./ui/settings-page";
-
-const SHARED_MENU_STYLE_ID = "clovernt-sitools-context-menu-styles";
-
-const SHARED_MENU_CSS = `
-.q-context-menu-item[data-clovernt-menu-item^="clovernt-sitools:"] {
-    justify-content: flex-start !important;
-    align-items: center !important;
-    gap: 10px !important;
-}
-
-.q-context-menu-item[data-clovernt-menu-item^="clovernt-sitools:"] .q-context-menu-item__icon {
-    display: inline-flex !important;
-    align-items: center !important;
-    justify-content: center !important;
-    width: 16px !important;
-    height: 16px !important;
-    margin: 0 !important;
-    flex-shrink: 0 !important;
-}
-
-.q-context-menu-item[data-clovernt-menu-item^="clovernt-sitools:"] .q-context-menu-item__text {
-    flex: 0 1 auto !important;
-    margin: 0 !important;
-    text-align: left !important;
-}
-`;
+import { disposeSynthIdDialogHost } from "./ui/synthid-dialog";
 
 function shouldSkipChatFeatures(kind: string, url: string): boolean {
     if (kind === "setting" || kind === "login" || kind === "profile") {
@@ -80,7 +55,11 @@ export function initRenderer(): () => void {
         rendererLog.debug(
             `${PLUGIN_NAME} skipped chat features in ${initialPage.kind} window`,
         );
-        return unregisterSettings;
+        return () => {
+            unregisterSettings();
+            disposeSynthIdDialogHost();
+            disposeDockManager();
+        };
     }
 
     const specialTitleFeature = new SpecialTitleRendererFeature();
@@ -139,24 +118,26 @@ export function initRenderer(): () => void {
     let disposed = false;
     let unsubConfig: (() => void) | null = null;
     let unsubOwnedGroups: (() => void) | null = null;
-    let sharedMenuStyle: CloverStyleHandle | null = null;
+    const contextMenuOrganizer = new ContextMenuOrganizer();
 
     const cleanupAll = (): void => {
         if (disposed) {
             return;
         }
         disposed = true;
+        window.removeEventListener("beforeunload", cleanupAll);
         unregisterSettings();
         unsubConfig?.();
         unsubConfig = null;
         unsubOwnedGroups?.();
         unsubOwnedGroups = null;
-        sharedMenuStyle?.();
-        sharedMenuStyle = null;
+        contextMenuOrganizer.dispose();
 
         if (!initialized) {
             groupPollDetailDialog.dispose();
             marketEmojiFeature.dispose();
+            disposeSynthIdDialogHost();
+            disposeDockManager();
             stopEarlyCtxObserver();
             return;
         }
@@ -167,6 +148,7 @@ export function initRenderer(): () => void {
             catch {}
         }
         groupPollDetailDialog.dispose();
+        disposeSynthIdDialogHost();
         disposeDockManager();
         stopEarlyCtxObserver();
     };
@@ -220,9 +202,9 @@ export function initRenderer(): () => void {
         applyDockConfig(currentConfig.floatingUi);
 
         if (isFullChatWindow) {
-            sharedMenuStyle = dom.injectStyle(SHARED_MENU_CSS, {
-                id: SHARED_MENU_STYLE_ID,
-                kinds: ["main", "chat", "guild", "record"],
+            contextMenuOrganizer.start({
+                foldSubmenu: currentConfig.floatingUi.foldContextMenu,
+                pinned: currentConfig.floatingUi.contextMenuPinned,
             });
         }
 
@@ -262,13 +244,17 @@ export function initRenderer(): () => void {
         }
 
         try {
-            unsubConfig = await siToolsApi.subscribeConfig(next => {
+            const unsub = await siToolsApi.subscribeConfig(next => {
                 if (disposed) {
                     return;
                 }
                 const prev = currentConfig;
                 currentConfig = next;
                 applyDockConfig(next.floatingUi);
+                contextMenuOrganizer.updateOptions({
+                    foldSubmenu: next.floatingUi.foldContextMenu,
+                    pinned: next.floatingUi.contextMenuPinned,
+                });
                 for (const feature of activeFeatures) {
                     try {
                         feature.onConfigChange(next, prev);
@@ -280,6 +266,11 @@ export function initRenderer(): () => void {
                     }
                 }
             });
+            if (disposed) {
+                unsub();
+                return;
+            }
+            unsubConfig = unsub;
         }
         catch (err) {
             rendererLog.warn(
@@ -287,9 +278,13 @@ export function initRenderer(): () => void {
             );
         }
 
+        if (disposed) {
+            return;
+        }
+
         if (isFullChatWindow) {
             try {
-                unsubOwnedGroups = await siToolsApi.subscribeOwnedGroups(ids => {
+                const unsub = await siToolsApi.subscribeOwnedGroups(ids => {
                     if (disposed) {
                         return;
                     }
@@ -305,6 +300,11 @@ export function initRenderer(): () => void {
                         }
                     }
                 });
+                if (disposed) {
+                    unsub();
+                    return;
+                }
+                unsubOwnedGroups = unsub;
             }
             catch (err) {
                 rendererLog.debug(

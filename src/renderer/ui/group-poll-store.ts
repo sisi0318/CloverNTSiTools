@@ -219,12 +219,20 @@ export function parseGroupPollArkBytes(
         const id = Math.trunc(asNumber(item.id, i + 1)) || (i + 1);
         const text = typeof item.text === "string" ? item.text : "";
         const count = Math.max(0, Math.trunc(asNumber(item.count ?? item.voteCount, 0)));
-        const percent = Math.max(0, Math.min(100, Math.round(asNumber(item.percent, 0))));
+        const rawPct = asNumber(item.percent, 0);
+        const percent = Math.max(
+            0,
+            Math.min(100, Math.round(rawPct > 100 ? rawPct / 100 : rawPct)),
+        );
+        const resultText = typeof item.resultText === "string" && item.resultText.trim()
+            ? item.resultText.trim()
+            : undefined;
         options.push({
             id,
             text,
             count,
             percent,
+            resultText,
             isChecked: Boolean(item.isChecked),
             isPositive: typeof item.isPositive === "boolean" ? item.isPositive : undefined,
         });

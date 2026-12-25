@@ -56,7 +56,26 @@ export class Spine2DPlayer {
     private speed = 1;
     private rafId = 0;
     private lastFrameTime = 0;
+    private contextLost = false;
     private disposed = false;
+
+    private readonly onVisibilityChange = (): void => {
+        if (this.disposed) {
+            return;
+        }
+        if (document.hidden) {
+            this.stopLoop();
+        }
+        else if (this.playing && !this.contextLost) {
+            this.startLoop();
+        }
+    };
+
+    private readonly onContextLost = (ev: Event): void => {
+        ev.preventDefault();
+        this.contextLost = true;
+        this.stopLoop();
+    };
 
     constructor(canvas: HTMLCanvasElement, options?: Spine2DPlayerOptions) {
         this.canvas = canvas;
@@ -71,66 +90,79 @@ export class Spine2DPlayer {
         this.batcher = new PolygonBatcher(this.context, true);
         this.renderer = new SkeletonRenderer(this.context, true);
         this.renderer.premultipliedAlpha = true;
+        document.addEventListener("visibilitychange", this.onVisibilityChange);
+        this.canvas.addEventListener("webglcontextlost", this.onContextLost);
     }
 
     async loadBundle(bundle: SuperQQShow2DBundleResult): Promise<void> {
         this.clearScene();
-        if (this.disposed) {
+        if (this.disposed || this.contextLost) {
             return;
         }
 
         const atlas = new TextureAtlas(bundle.combinedAtlasText);
-        const pageEntries = atlas.pages.map(async page => {
-            const dataUrl = bundle.textures[page.name];
-            if (!dataUrl) {
-                throw new Error(`缺少图集贴图: ${page.name}`);
-            }
-            const img = await loadImageFromDataUrl(dataUrl);
-            if (this.disposed) {
+        try {
+            const pageEntries = atlas.pages.map(async page => {
+                const dataUrl = bundle.textures[page.name];
+                if (!dataUrl) {
+                    throw new Error(`缺少图集贴图: ${page.name}`);
+                }
+                const img = await loadImageFromDataUrl(dataUrl);
+                if (this.disposed || this.contextLost) {
+                    return;
+                }
+                const glTex = new GLTexture(this.context, img, false);
+                page.setTexture(glTex);
+            });
+            await Promise.all(pageEntries);
+
+            if (this.disposed || this.contextLost) {
+                atlas.dispose();
                 return;
             }
-            const glTex = new GLTexture(this.context, img, false);
-            page.setTexture(glTex);
-        });
-        await Promise.all(pageEntries);
 
-        if (this.disposed) {
-            atlas.dispose();
-            return;
-        }
+            const loader = new AtlasAttachmentLoader(atlas);
+            const jsonParser = new SkeletonJson(loader);
+            const skeletonData = jsonParser.readSkeletonData(JSON.parse(bundle.mergedSkeletonJson));
 
-        const loader = new AtlasAttachmentLoader(atlas);
-        const jsonParser = new SkeletonJson(loader);
-        const skeletonData = jsonParser.readSkeletonData(JSON.parse(bundle.mergedSkeletonJson));
-
-        const skeleton = new Skeleton(skeletonData);
-        skeleton.setToSetupPose();
-        skeleton.updateWorldTransform(Physics.update);
-
-        const stateData = new AnimationStateData(skeletonData);
-        stateData.defaultMix = 0.15;
-        const state = new AnimationState(stateData);
-
-        const animNames = skeletonData.animations.map(a => a.name);
-        this.atlas = atlas;
-        this.skeleton = skeleton;
-        this.state = state;
-        this.animationNames = animNames;
-        this.zoomFactor = 1;
-        this.panX = 0;
-        this.panY = 0;
-
-        if (animNames.length > 0) {
-            this.currentAnim = animNames[0]!;
-            state.setAnimation(0, this.currentAnim, true);
-            state.update(0.016);
-            state.apply(skeleton);
+            const skeleton = new Skeleton(skeletonData);
+            skeleton.setToSetupPose();
             skeleton.updateWorldTransform(Physics.update);
-        }
 
-        this.computeSmartBounds();
-        this.renderFrame(0);
-        this.startLoop();
+            const stateData = new AnimationStateData(skeletonData);
+            stateData.defaultMix = 0.15;
+            const state = new AnimationState(stateData);
+
+            const animNames = skeletonData.animations.map(a => a.name);
+            this.atlas = atlas;
+            this.skeleton = skeleton;
+            this.state = state;
+            this.animationNames = animNames;
+            this.zoomFactor = 1;
+            this.panX = 0;
+            this.panY = 0;
+
+            if (animNames.length > 0) {
+                this.currentAnim = animNames[0]!;
+                state.setAnimation(0, this.currentAnim, true);
+                state.update(0.016);
+                state.apply(skeleton);
+                skeleton.updateWorldTransform(Physics.update);
+            }
+
+            this.computeSmartBounds();
+            this.renderFrame(0);
+            this.startLoop();
+        }
+        catch (err) {
+            if (this.atlas !== atlas) {
+                try {
+                    atlas.dispose();
+                }
+                catch {}
+            }
+            throw err;
+        }
     }
 
     private computeSmartBounds(): void {
@@ -257,18 +289,22 @@ export class Spine2DPlayer {
     }
 
     private startLoop(): void {
-        if (this.disposed || !this.playing || this.rafId) {
+        if (this.disposed || !this.playing || this.rafId || document.hidden || this.contextLost) {
             return;
         }
         this.lastFrameTime = performance.now();
         const tick = (now: number): void => {
-            if (this.disposed || !this.playing) {
+            if (this.disposed || !this.playing || document.hidden || this.contextLost) {
                 this.rafId = 0;
                 return;
             }
             const dt = Math.min(0.05, Math.max(0, (now - this.lastFrameTime) / 1000));
             this.lastFrameTime = now;
             this.renderFrame(dt * this.speed);
+            if (this.contextLost) {
+                this.rafId = 0;
+                return;
+            }
             this.rafId = requestAnimationFrame(tick);
         };
         this.rafId = requestAnimationFrame(tick);
@@ -282,7 +318,12 @@ export class Spine2DPlayer {
     }
 
     private renderFrame(deltaSeconds: number): void {
-        if (this.disposed || !this.skeleton || !this.state) {
+        if (this.disposed || this.contextLost || !this.skeleton || !this.state) {
+            return;
+        }
+        if (this.context.gl.isContextLost()) {
+            this.contextLost = true;
+            this.stopLoop();
             return;
         }
 
@@ -351,6 +392,8 @@ export class Spine2DPlayer {
             return;
         }
         this.disposed = true;
+        document.removeEventListener("visibilitychange", this.onVisibilityChange);
+        this.canvas.removeEventListener("webglcontextlost", this.onContextLost);
         this.clearScene();
         try {
             this.batcher.dispose();

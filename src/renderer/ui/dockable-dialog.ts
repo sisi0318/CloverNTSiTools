@@ -274,6 +274,11 @@ body.q-theme-tokens-dark .sitools-dock-sheetbar[data-surface="topbar"] {
     -webkit-tap-highlight-color: transparent;
 }
 
+.sitools-dock-grabber:focus-visible {
+    outline: 2px solid color-mix(in srgb, var(--brand_standard, #0099ff) 65%, transparent);
+    outline-offset: 1px;
+}
+
 .sitools-dock-grabber:active {
     cursor: grabbing;
 }
@@ -1004,6 +1009,8 @@ interface ManagedWindow {
     pillEl: HTMLDivElement | null;
     sheetDragCleanup: (() => void) | null;
     dragCleanup: (() => void) | null;
+    abortDrag: (() => void) | null;
+    abortPillDrag: (() => void) | null;
     elementPointerListener: (ev: PointerEvent) => void;
     dockActionListener: (ev: Event) => void;
     destroy: () => void;
@@ -1128,7 +1135,7 @@ function ensureGlobalDockRuntime(): void {
 
     if (!globalKeyListener) {
         globalKeyListener = (ev: KeyboardEvent): void => {
-            if (ev.key !== "Escape") {
+            if (ev.key !== "Escape" || ev.isComposing || ev.keyCode === 229) {
                 return;
             }
             if (popoverEl) {
@@ -1354,17 +1361,29 @@ function applyDockTrayPosition(tray: HTMLDivElement): void {
     const clampedX = Math.max(0, Math.min(vw - width, freeTrayPos.x));
     freeTrayPos = { x: clampedX, y: clampedY, snap: isDragging ? "none" : (freeTrayPos.snap ?? "none") };
 
+    const flushRight = !isDragging && clampedX + width >= vw - 4;
+    const flushLeft = !isDragging && clampedX <= 4;
     tray.dataset.free = "1";
     tray.dataset.edge = isDragging
         ? "free"
-        : clampedX <= 4
+        : flushLeft
             ? "left"
-            : clampedX + width >= vw - 4
+            : flushRight
                 ? "right"
                 : "free";
-    tray.style.left = `${Math.round(clampedX)}px`;
+    if (flushRight) {
+        tray.style.left = "auto";
+        tray.style.right = "0";
+    }
+    else if (flushLeft) {
+        tray.style.left = "0";
+        tray.style.right = "auto";
+    }
+    else {
+        tray.style.left = `${Math.round(clampedX)}px`;
+        tray.style.right = "auto";
+    }
     tray.style.top = `${Math.round(clampedY)}px`;
-    tray.style.right = "auto";
     tray.style.bottom = "auto";
     tray.style.transform = "none";
 }
@@ -1559,15 +1578,37 @@ function buildMinimizedPill(win: ManagedWindow): HTMLDivElement {
         }
     });
 
-    const finishDrag = (ev: PointerEvent, cancelled: boolean): void => {
-        if (!dragging) {
-            return;
-        }
-        dragging = false;
+    const abortPillDrag = (): void => {
         if (pillRafId) {
             window.cancelAnimationFrame(pillRafId);
             pillRafId = 0;
         }
+        dragging = false;
+        moved = false;
+        if (dockTrayEl) {
+            delete dockTrayEl.dataset.dragging;
+        }
+    };
+    win.abortPillDrag = abortPillDrag;
+
+    const finishDrag = (ev: PointerEvent, cancelled: boolean): void => {
+        if (!dragging) {
+            return;
+        }
+        if (!cancelled && moved) {
+            pendingClientX = ev.clientX;
+            pendingClientY = ev.clientY;
+            if (pillRafId) {
+                window.cancelAnimationFrame(pillRafId);
+                pillRafId = 0;
+            }
+            flushPillDrag();
+        }
+        else if (pillRafId) {
+            window.cancelAnimationFrame(pillRafId);
+            pillRafId = 0;
+        }
+        dragging = false;
         const tray = dockTrayEl;
         if (tray) {
             delete tray.dataset.dragging;
@@ -1598,6 +1639,7 @@ function buildMinimizedPill(win: ManagedWindow): HTMLDivElement {
 
     pill.addEventListener("pointerup", ev => finishDrag(ev, false));
     pill.addEventListener("pointercancel", ev => finishDrag(ev, true));
+    pill.addEventListener("lostpointercapture", ev => finishDrag(ev, true));
 
     return pill;
 }
@@ -1668,6 +1710,8 @@ function restoreManagedWindow(win: ManagedWindow): void {
         return;
     }
     const wasMinimized = win.minimized;
+    win.abortPillDrag?.();
+    win.abortPillDrag = null;
     win.minimized = false;
     win.pillEl?.remove();
     win.pillEl = null;
@@ -1924,6 +1968,8 @@ function bindDragHandle(
             win.element.dataset.sitoolsDragging = "1";
             if (win.placement !== "center") {
                 win.placement = "center";
+                win.dragX = originDragX;
+                win.dragY = originDragY;
                 applyWindowLayout(win);
                 const centerRect = win.element.getBoundingClientRect();
                 cachedHalfW = Math.max(120, centerRect.width / 2);
@@ -1935,18 +1981,45 @@ function bindDragHandle(
         }
     };
 
+    const abortDragState = (): void => {
+        if (dragRafId) {
+            window.cancelAnimationFrame(dragRafId);
+            dragRafId = 0;
+        }
+        dragging = false;
+        startedDrag = false;
+        pressedGrabber = null;
+        snapCandidate = null;
+        delete win.element.dataset.sitoolsDragging;
+        showSnapGuide(null);
+    };
+    const prevAbort = win.abortDrag;
+    win.abortDrag = () => {
+        prevAbort?.();
+        abortDragState();
+    };
+
     const finishDrag = (ev: PointerEvent, cancelled: boolean): void => {
         if (!dragging) {
             return;
+        }
+        if (!cancelled && startedDrag) {
+            pendingClientX = ev.clientX;
+            pendingClientY = ev.clientY;
+            if (dragRafId) {
+                window.cancelAnimationFrame(dragRafId);
+                dragRafId = 0;
+            }
+            flushWindowDrag();
+        }
+        else if (dragRafId) {
+            window.cancelAnimationFrame(dragRafId);
+            dragRafId = 0;
         }
         dragging = false;
         const clickedGrabber = !cancelled && !startedDrag ? pressedGrabber : null;
         pressedGrabber = null;
 
-        if (dragRafId) {
-            window.cancelAnimationFrame(dragRafId);
-            dragRafId = 0;
-        }
         delete win.element.dataset.sitoolsDragging;
         try {
             if (dragHandle.hasPointerCapture(ev.pointerId)) {
@@ -1990,18 +2063,17 @@ function bindDragHandle(
     dragHandle.addEventListener("pointermove", onPointerMove);
     dragHandle.addEventListener("pointerup", onPointerUp);
     dragHandle.addEventListener("pointercancel", onPointerCancel);
+    dragHandle.addEventListener("lostpointercapture", onPointerCancel);
 
     return () => {
-        if (dragRafId) {
-            window.cancelAnimationFrame(dragRafId);
-            dragRafId = 0;
-        }
+        abortDragState();
         dragHandle.removeEventListener("dblclick", onDblClick);
         dragHandle.removeEventListener("auxclick", onAuxClick);
         dragHandle.removeEventListener("pointerdown", onPointerDown);
         dragHandle.removeEventListener("pointermove", onPointerMove);
         dragHandle.removeEventListener("pointerup", onPointerUp);
         dragHandle.removeEventListener("pointercancel", onPointerCancel);
+        dragHandle.removeEventListener("lostpointercapture", onPointerCancel);
     };
 }
 
@@ -2080,6 +2152,8 @@ export function createDockableWindow(options: DockableWindowOptions): DockableWi
         pillEl: null,
         sheetDragCleanup: null,
         dragCleanup: null,
+        abortDrag: null,
+        abortPillDrag: null,
         elementPointerListener: () => {
             if (!win.destroyed && !win.minimized) {
                 bringManagedWindowToFront(win);
@@ -2152,6 +2226,12 @@ export function createDockableWindow(options: DockableWindowOptions): DockableWi
         const grabberBar = document.createElement("span");
         grabberBar.className = "sitools-dock-grabber__bar";
         grabberBtn.append(grabberBar);
+        grabberBtn.addEventListener("click", ev => {
+            if (ev.detail === 0) {
+                ev.stopPropagation();
+                openPlacementPopover(win, grabberBtn);
+            }
+        });
 
         const winBtns = document.createElement("div");
         winBtns.className = "sitools-dock-winbtns";
@@ -2194,6 +2274,7 @@ export function createDockableWindow(options: DockableWindowOptions): DockableWi
             win.replacedCloseEl = legacyClose;
         }
 
+        win.abortDrag = null;
         win.sheetBarEl = sheetBar;
         win.grabberBtn = grabberBtn;
         win.minimizeBtn = minimizeBtn;
@@ -2227,6 +2308,9 @@ export function createDockableWindow(options: DockableWindowOptions): DockableWi
     };
 
     const notifyClosed = (): void => {
+        win.abortDrag?.();
+        win.abortPillDrag?.();
+        win.abortPillDrag = null;
         if (popoverOwnerId === win.id) {
             closePlacementPopover();
         }

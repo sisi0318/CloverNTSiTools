@@ -922,6 +922,10 @@ function ensureStyle(): void {
     }
 }
 
+export function getSynthIdDialogGeneration(): number {
+    return dialogGeneration;
+}
+
 export function closeSynthIdDialog(): void {
     dialogGeneration += 1;
     currentData = null;
@@ -942,13 +946,16 @@ export function disposeSynthIdDialogHost(): void {
     styleHandle = null;
 }
 
-export function openSynthIdDialog(options: OpenSynthIdDialogOptions): void {
+export function openSynthIdDialog(options: OpenSynthIdDialogOptions): number {
     ensureStyle();
     const gen = ++dialogGeneration;
     currentData = options.data ?? null;
 
     const isNewlyOpened = !hostEl || !hostEl.isConnected;
-    if (!hostEl) {
+    if (!hostEl || !hostEl.isConnected) {
+        dockHandle?.destroy();
+        dockHandle = null;
+        hostEl?.remove();
         hostEl = document.createElement("div");
         hostEl.className = "sitools-synthid-host";
         document.body.append(hostEl);
@@ -1471,6 +1478,9 @@ export function openSynthIdDialog(options: OpenSynthIdDialogOptions): void {
     dialog.append(header, body, footer);
 
     if (hostEl && gen === dialogGeneration) {
+        for (const img of hostEl.querySelectorAll("img")) {
+            img.removeAttribute("src");
+        }
         hostEl.replaceChildren(dialog);
         dockHandle?.mountControls({
             container: headerActions,
@@ -1512,4 +1522,5 @@ export function openSynthIdDialog(options: OpenSynthIdDialogOptions): void {
             }
         }
     }
+    return gen;
 }

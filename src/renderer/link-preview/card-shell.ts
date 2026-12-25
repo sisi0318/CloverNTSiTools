@@ -768,6 +768,16 @@ export function makeSourceLine(label: string, icon: LinkPreviewIconName): HTMLDi
     return line;
 }
 
+function isSafeHttpLink(url: string): boolean {
+    try {
+        const parsed = new URL(url);
+        return parsed.protocol === "http:" || parsed.protocol === "https:";
+    }
+    catch {
+        return false;
+    }
+}
+
 export function addLinkedTitle(
     parent: HTMLElement,
     titleText: string,
@@ -775,9 +785,11 @@ export function addLinkedTitle(
     ariaLabel?: string,
 ): HTMLAnchorElement {
     const title = createEl("a", "sitools-link-card__title", titleText);
-    title.href = url;
-    title.target = "_blank";
-    title.rel = "noopener noreferrer";
+    if (isSafeHttpLink(url)) {
+        title.href = url;
+        title.target = "_blank";
+        title.rel = "noopener noreferrer";
+    }
     title.title = titleText;
     title.setAttribute("aria-label", ariaLabel ?? `打开 ${titleText}`);
     parent.append(title);
@@ -885,6 +897,7 @@ export function appendSafeAvatar(
     fallbackText: string,
     shape: "square" | "circle" | "profile" = "square",
     isSafeUrl: (candidate: string) => boolean = candidate => isSafeHttpsMediaUrl(candidate),
+    providerId?: LinkPreviewProviderId,
 ): void {
     const shapeClass = shape === "profile"
         ? " sitools-link-card__avatar--profile"
@@ -911,7 +924,7 @@ export function appendSafeAvatar(
     avatar.alt = "";
     avatar.loading = "lazy";
     parent.append(avatar);
-    attachCardImageLoader(avatar, url, undefined, () => {
+    attachCardImageLoader(avatar, url, providerId, () => {
         if (avatar.isConnected) {
             avatar.replaceWith(createFallback());
         }
@@ -1026,6 +1039,7 @@ export function renderGenericLinkCardContent(
             data.title || data.providerLabel,
             data.avatarShape ?? "square",
             allowMedia,
+            data.providerId,
         );
     }
 
@@ -1264,6 +1278,14 @@ export function createLinkPreviewCard(
             }
             if (result.status === "ok") {
                 renderReady(result.data);
+            }
+            else if (result.status === "skipped") {
+                if (options?.onDismiss) {
+                    options.onDismiss(card);
+                }
+                else {
+                    card.remove();
+                }
             }
             else if (result.status === "rate-limited") {
                 handleFailure(

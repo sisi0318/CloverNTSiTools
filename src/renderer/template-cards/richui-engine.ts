@@ -1018,7 +1018,9 @@ function createTokenDrawableElement(rawTokenUrl: string): HTMLElement {
     const span = document.createElement("span");
     span.className = "sitools-rui-token-icon";
     span.style.color = resolveRichUiColor(colorToken) || "var(--rui-text-secondary)";
-    span.innerHTML = TOKEN_ICON_SVGS[name] ?? TOKEN_ICON_SVGS.ranking_list;
+    span.innerHTML = Object.hasOwn(TOKEN_ICON_SVGS, name)
+        ? TOKEN_ICON_SVGS[name]!
+        : TOKEN_ICON_SVGS.ranking_list;
     return span;
 }
 

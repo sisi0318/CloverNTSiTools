@@ -824,6 +824,11 @@ export class GitHubLinkPreviewProvider implements MainLinkPreviewProvider {
         };
     }
 
+    getProxyConfig(): { proxyPartition: string; proxyAddress: string } | null {
+        const addr = normalizeProxyAddress(this.storedSettings.proxyAddress) ?? "";
+        return addr ? { proxyPartition: PROXY_PARTITION, proxyAddress: addr } : null;
+    }
+
     private async requestGitHubApi(
         path: string,
         providedToken = this.token,

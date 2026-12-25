@@ -17,7 +17,9 @@ import {
     resolveFullMessageRecord,
 } from "../ui/message-target";
 import {
+    closeSynthIdDialog,
     disposeSynthIdDialogHost,
+    getSynthIdDialogGeneration,
     openSynthIdDialog,
 } from "../ui/synthid-dialog";
 
@@ -240,8 +242,8 @@ function resolveMediaCandidate(
         }
 
         const pe = chosen.data;
-        const localPath = extractLocalPicPath(pe)
-            || decodeFileSrcPath(clickedImg?.getAttribute("src") || "");
+        // filePath 严格仅传原图 sourcePath，避免误把低清缩略图送去 SynthID 检测导致漏检或污染缓存
+        const sourcePath = asStr(pe.sourcePath);
         const previewPath = extractThumbPicPath(pe)
             || decodeFileSrcPath(clickedImg?.getAttribute("src") || "");
         const fileName = asStr(pe.fileName) || "image.jpg";
@@ -252,8 +254,8 @@ function resolveMediaCandidate(
             req: {
                 mediaKind: "image",
                 elementId: chosen.elementId || undefined,
-                filePath: localPath || undefined,
-                previewPath: previewPath && previewPath !== localPath ? previewPath : undefined,
+                filePath: sourcePath || undefined,
+                previewPath: previewPath && previewPath !== sourcePath ? previewPath : undefined,
                 fileName,
                 fileUuid: asStr(pe.fileUuid) || undefined,
                 md5HexStr,
@@ -358,8 +360,10 @@ export class SynthIdRendererFeature implements RendererFeature {
     private config: SynthIdConfig = structuredClone(DEFAULT_CONFIG.synthId);
     private stopMsgMenu: Cleanup | null = null;
     private releaseContextTracker: (() => void) | null = null;
+    private disposed = false;
 
     init(config: SiToolsConfig): void {
+        this.disposed = false;
         this.config = config.synthId;
         this.releaseContextTracker = acquireMessageContextTargetTracker();
 
@@ -395,7 +399,10 @@ export class SynthIdRendererFeature implements RendererFeature {
                         icon: SPARKLE_SCAN_ICON_SVG,
                         onClick: () => {
                             const runDetect = (forceRefresh: boolean): void => {
-                                openSynthIdDialog({
+                                if (this.disposed) {
+                                    return;
+                                }
+                                const dlgGen = openSynthIdDialog({
                                     loading: true,
                                     loadingLabel: forceRefresh
                                         ? `正在强制重新检测 ${candidate.label}…`
@@ -411,6 +418,9 @@ export class SynthIdRendererFeature implements RendererFeature {
                                         forceRefresh,
                                     })
                                     .then(res => {
+                                        if (this.disposed || getSynthIdDialogGeneration() !== dlgGen) {
+                                            return;
+                                        }
                                         if (res.ok && res.data) {
                                             openSynthIdDialog({
                                                 data: res.data,
@@ -425,6 +435,9 @@ export class SynthIdRendererFeature implements RendererFeature {
                                         }
                                     })
                                     .catch(err => {
+                                        if (this.disposed || getSynthIdDialogGeneration() !== dlgGen) {
+                                            return;
+                                        }
                                         rendererLog.error(`detectSynthIdMessage threw: ${String(err)}`);
                                         openSynthIdDialog({ error: "SynthID 检测请求异常" });
                                     });
@@ -439,9 +452,13 @@ export class SynthIdRendererFeature implements RendererFeature {
 
     onConfigChange(next: SiToolsConfig): void {
         this.config = next.synthId;
+        if (!next.synthId.enabled) {
+            closeSynthIdDialog();
+        }
     }
 
     dispose(): void {
+        this.disposed = true;
         this.stopMsgMenu?.();
         this.stopMsgMenu = null;
         this.releaseContextTracker?.();

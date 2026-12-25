@@ -67,11 +67,13 @@ const GROUP_TOOLS_CSS = `
     color: var(--brand_standard, #0099ff);
 }
 
-body[q-theme="dark"] .sitools-grouptools-bar-btn {
+body[q-theme="dark"] .sitools-grouptools-bar-btn,
+body.q-theme-tokens-dark .sitools-grouptools-bar-btn {
     color: var(--icon_primary, rgba(255, 255, 255, 0.8));
 }
 
-body[q-theme="dark"] .sitools-grouptools-bar-btn:hover {
+body[q-theme="dark"] .sitools-grouptools-bar-btn:hover,
+body.q-theme-tokens-dark .sitools-grouptools-bar-btn:hover {
     background: var(--overlay_hover, rgba(255, 255, 255, 0.09));
 }
 
@@ -155,7 +157,8 @@ body.q-theme-tokens-dark .sitools-grouptools-popover[popover] {
     flex-shrink: 0;
 }
 
-body[q-theme="dark"] .sitools-grouptools__header {
+body[q-theme="dark"] .sitools-grouptools__header,
+body.q-theme-tokens-dark .sitools-grouptools__header {
     border-bottom-color: rgba(255, 255, 255, 0.09);
 }
 
@@ -189,7 +192,8 @@ body[q-theme="dark"] .sitools-grouptools__header {
     background: rgba(0, 0, 0, 0.06);
 }
 
-body[q-theme="dark"] .sitools-grouptools__tabs {
+body[q-theme="dark"] .sitools-grouptools__tabs,
+body.q-theme-tokens-dark .sitools-grouptools__tabs {
     background: rgba(255, 255, 255, 0.09);
 }
 
@@ -212,11 +216,13 @@ body[q-theme="dark"] .sitools-grouptools__tabs {
     box-shadow: 0 1px 2px rgba(0, 0, 0, 0.08);
 }
 
-body[q-theme="dark"] .sitools-grouptools__tab {
+body[q-theme="dark"] .sitools-grouptools__tab,
+body.q-theme-tokens-dark .sitools-grouptools__tab {
     color: rgba(255, 255, 255, 0.66);
 }
 
-body[q-theme="dark"] .sitools-grouptools__tab.is-active {
+body[q-theme="dark"] .sitools-grouptools__tab.is-active,
+body.q-theme-tokens-dark .sitools-grouptools__tab.is-active {
     background: rgba(255, 255, 255, 0.16);
     color: rgba(255, 255, 255, 0.94);
 }
@@ -240,11 +246,13 @@ body[q-theme="dark"] .sitools-grouptools__tab.is-active {
     color: var(--text_primary, #000000);
 }
 
-body[q-theme="dark"] .sitools-grouptools__refresh {
+body[q-theme="dark"] .sitools-grouptools__refresh,
+body.q-theme-tokens-dark .sitools-grouptools__refresh {
     color: rgba(255, 255, 255, 0.65);
 }
 
-body[q-theme="dark"] .sitools-grouptools__refresh:hover {
+body[q-theme="dark"] .sitools-grouptools__refresh:hover,
+body.q-theme-tokens-dark .sitools-grouptools__refresh:hover {
     background: rgba(255, 255, 255, 0.1);
     color: rgba(255, 255, 255, 0.92);
 }
@@ -275,7 +283,8 @@ body[q-theme="dark"] .sitools-grouptools__refresh:hover {
     gap: 8px;
 }
 
-body[q-theme="dark"] .sitools-grouptools__section {
+body[q-theme="dark"] .sitools-grouptools__section,
+body.q-theme-tokens-dark .sitools-grouptools__section {
     background: rgba(255, 255, 255, 0.05);
     border-color: rgba(255, 255, 255, 0.08);
 }
@@ -293,7 +302,8 @@ body[q-theme="dark"] .sitools-grouptools__section {
     color: var(--text_primary, #000000);
 }
 
-body[q-theme="dark"] .sitools-grouptools__sec-title {
+body[q-theme="dark"] .sitools-grouptools__sec-title,
+body.q-theme-tokens-dark .sitools-grouptools__sec-title {
     color: rgba(255, 255, 255, 0.92);
 }
 
@@ -303,7 +313,8 @@ body[q-theme="dark"] .sitools-grouptools__sec-title {
     color: var(--text_secondary, rgba(0, 0, 0, 0.54));
 }
 
-body[q-theme="dark"] .sitools-grouptools__muted {
+body[q-theme="dark"] .sitools-grouptools__muted,
+body.q-theme-tokens-dark .sitools-grouptools__muted {
     color: rgba(255, 255, 255, 0.56);
 }
 
@@ -358,7 +369,8 @@ body[q-theme="dark"] .sitools-grouptools__muted {
     background: rgba(0, 0, 0, 0.1);
 }
 
-body[q-theme="dark"] .sitools-grouptools__btn--secondary {
+body[q-theme="dark"] .sitools-grouptools__btn--secondary,
+body.q-theme-tokens-dark .sitools-grouptools__btn--secondary {
     background: rgba(255, 255, 255, 0.1);
     color: rgba(255, 255, 255, 0.9);
 }
@@ -377,7 +389,8 @@ body[q-theme="dark"] .sitools-grouptools__btn--secondary {
     color: #15803d;
 }
 
-body[q-theme="dark"] .sitools-grouptools__btn--ok {
+body[q-theme="dark"] .sitools-grouptools__btn--ok,
+body.q-theme-tokens-dark .sitools-grouptools__btn--ok {
     background: rgba(22, 163, 74, 0.24);
     color: #86efac;
 }
@@ -396,7 +409,8 @@ body[q-theme="dark"] .sitools-grouptools__btn--ok {
     padding-top: 0;
 }
 
-body[q-theme="dark"] .sitools-grouptools__row {
+body[q-theme="dark"] .sitools-grouptools__row,
+body.q-theme-tokens-dark .sitools-grouptools__row {
     border-top-color: rgba(255, 255, 255, 0.07);
 }
 
@@ -434,7 +448,8 @@ body[q-theme="dark"] .sitools-grouptools__row {
     color: var(--text_secondary, rgba(0, 0, 0, 0.52));
 }
 
-body[q-theme="dark"] .sitools-grouptools__empty {
+body[q-theme="dark"] .sitools-grouptools__empty,
+body.q-theme-tokens-dark .sitools-grouptools__empty {
     color: rgba(255, 255, 255, 0.56);
 }
 
@@ -472,17 +487,15 @@ body[q-theme="dark"] .sitools-grouptools__empty {
     border-color: color-mix(in srgb, var(--brand_standard, #0099ff) 38%, transparent);
 }
 
-body[q-theme="dark"] .sitools-grouptools__quick-card {
+body[q-theme="dark"] .sitools-grouptools__quick-card,
+body.q-theme-tokens-dark .sitools-grouptools__quick-card {
     background: rgba(255, 255, 255, 0.05);
     border-color: rgba(255, 255, 255, 0.09);
     color: rgba(255, 255, 255, 0.92);
 }
 
-body[q-theme="dark"] .sitools-grouptools__quick-card--wide {
-    grid-column: 1 / -1;
-}
-
-.sitools-grouptools__quick-card:hover {
+body[q-theme="dark"] .sitools-grouptools__quick-card:hover,
+body.q-theme-tokens-dark .sitools-grouptools__quick-card:hover {
     background: color-mix(in srgb, var(--brand_standard, #0099ff) 16%, rgba(255, 255, 255, 0.05));
     border-color: color-mix(in srgb, var(--brand_standard, #0099ff) 42%, transparent);
 }
@@ -499,7 +512,8 @@ body[q-theme="dark"] .sitools-grouptools__quick-card--wide {
     color: var(--text_brand, var(--brand_standard, #0099ff));
 }
 
-body[q-theme="dark"] .sitools-grouptools__quick-icon {
+body[q-theme="dark"] .sitools-grouptools__quick-icon,
+body.q-theme-tokens-dark .sitools-grouptools__quick-icon {
     background: color-mix(in srgb, var(--brand_standard, #0099ff) 18%, transparent);
     color: var(--brand_standard, #5eb5ff);
 }
@@ -531,7 +545,8 @@ body[q-theme="dark"] .sitools-grouptools__quick-icon {
     text-overflow: ellipsis;
 }
 
-body[q-theme="dark"] .sitools-grouptools__quick-desc {
+body[q-theme="dark"] .sitools-grouptools__quick-desc,
+body.q-theme-tokens-dark .sitools-grouptools__quick-desc {
     color: rgba(255, 255, 255, 0.56);
 }
 `;
@@ -1056,12 +1071,20 @@ export class ToolbarGroupToolsPopoverController {
             bodyEl.scrollTop = prevScroll;
         };
 
+        let slotDisposed = false;
+
+        const makeUnmuteKey = (gid: string, uin: string): string => `${gid}:${uin}`;
+
         const loadAll = async (options?: { silent?: boolean }): Promise<void> => {
+            if (slotDisposed) {
+                return;
+            }
             const peer = resolveCurrentChatPeer();
             const nextGroupId = peer?.chatType === 2 ? peer.peerUid : "";
             if (nextGroupId !== currentGroupId) {
                 clearSyncAfterUnmuteTimer();
                 unmutingUins.clear();
+                overviewState = null;
             }
             currentGroupId = nextGroupId;
             if (!currentGroupId) {
@@ -1079,19 +1102,19 @@ export class ToolbarGroupToolsPopoverController {
                 const overview = await siToolsApi.getGroupOverview({
                     groupId: currentGroupId,
                 });
-                if (token !== loadSeq) {
+                if (slotDisposed || token !== loadSeq) {
                     return;
                 }
                 if (unmutingUins.size > 0 && overview?.shutUpMembers) {
                     overview.shutUpMembers = overview.shutUpMembers.filter(
-                        m => !unmutingUins.has(m.uin),
+                        m => !unmutingUins.has(makeUnmuteKey(overview.groupId, m.uin)),
                     );
                 }
                 overviewState = overview;
             }
             catch (err) {
                 rendererLog.debug(`getGroupOverview(${currentGroupId}) failed: ${String(err)}`);
-                if (token !== loadSeq) {
+                if (slotDisposed || token !== loadSeq) {
                     return;
                 }
                 if (!options?.silent) {
@@ -1099,7 +1122,7 @@ export class ToolbarGroupToolsPopoverController {
                 }
             }
             finally {
-                if (token === loadSeq) {
+                if (!slotDisposed && token === loadSeq) {
                     loading = false;
                     renderBody();
                 }
@@ -1107,10 +1130,13 @@ export class ToolbarGroupToolsPopoverController {
         };
 
         const scheduleQuietSync = (): void => {
+            if (slotDisposed) {
+                return;
+            }
             clearSyncAfterUnmuteTimer();
             syncAfterUnmuteTimer = setTimeout(() => {
                 syncAfterUnmuteTimer = null;
-                if (unmutingUins.size === 0 && currentGroupId && isPopoverOpen()) {
+                if (!slotDisposed && unmutingUins.size === 0 && currentGroupId && isPopoverOpen()) {
                     void loadAll({ silent: true });
                 }
             }, 1_200);
@@ -1120,7 +1146,7 @@ export class ToolbarGroupToolsPopoverController {
             targetGroupId: string,
             member: GroupShutUpMemberItem,
         ): void => {
-            if (!overviewState || overviewState.groupId !== targetGroupId) {
+            if (slotDisposed || !overviewState || overviewState.groupId !== targetGroupId) {
                 return;
             }
             if (overviewState.shutUpMembers.some(m => m.uin === member.uin)) {
@@ -1133,18 +1159,20 @@ export class ToolbarGroupToolsPopoverController {
         };
 
         const runUnmute = async (member: GroupShutUpMemberItem): Promise<void> => {
+            if (slotDisposed || !overviewState || overviewState.groupId !== currentGroupId) {
+                return;
+            }
             const targetGroupId = currentGroupId;
-            if (!targetGroupId || unmutingUins.has(member.uin)) {
+            const key = makeUnmuteKey(targetGroupId, member.uin);
+            if (!targetGroupId || unmutingUins.has(key)) {
                 return;
             }
             // 乐观移出列表，允许连续快速点击其他成员而无需阻塞等待
-            unmutingUins.add(member.uin);
-            if (overviewState && overviewState.groupId === targetGroupId) {
-                overviewState.shutUpMembers = overviewState.shutUpMembers.filter(
-                    m => m.uin !== member.uin,
-                );
-                renderBody();
-            }
+            unmutingUins.add(key);
+            overviewState.shutUpMembers = overviewState.shutUpMembers.filter(
+                m => m.uin !== member.uin,
+            );
+            renderBody();
 
             try {
                 const res = await siToolsApi.groupAdminMute({
@@ -1152,6 +1180,9 @@ export class ToolbarGroupToolsPopoverController {
                     targetUin: member.uin,
                     durationSeconds: 0,
                 });
+                if (slotDisposed) {
+                    return;
+                }
                 if (!res.ok) {
                     restoreMutedMember(targetGroupId, member);
                     ui.toast(
@@ -1162,12 +1193,14 @@ export class ToolbarGroupToolsPopoverController {
             }
             catch (err) {
                 rendererLog.error(`unmute(${member.uin}) threw: ${String(err)}`);
-                restoreMutedMember(targetGroupId, member);
-                ui.toast(`${member.displayName}：解除禁言失败`, "error");
+                if (!slotDisposed) {
+                    restoreMutedMember(targetGroupId, member);
+                    ui.toast(`${member.displayName}：解除禁言失败`, "error");
+                }
             }
             finally {
-                unmutingUins.delete(member.uin);
-                if (unmutingUins.size === 0) {
+                unmutingUins.delete(key);
+                if (!slotDisposed && unmutingUins.size === 0) {
                     scheduleQuietSync();
                 }
             }
@@ -1176,22 +1209,23 @@ export class ToolbarGroupToolsPopoverController {
         const runUnmuteBatch = async (
             members: GroupShutUpMemberItem[],
         ): Promise<void> => {
+            if (slotDisposed || !overviewState || overviewState.groupId !== currentGroupId) {
+                return;
+            }
             const targetGroupId = currentGroupId;
-            const pending = members.filter(m => !unmutingUins.has(m.uin));
+            const pending = members.filter(m => !unmutingUins.has(makeUnmuteKey(targetGroupId, m.uin)));
             if (!targetGroupId || pending.length === 0) {
                 return;
             }
 
             const pendingSet = new Set(pending.map(m => m.uin));
             for (const m of pending) {
-                unmutingUins.add(m.uin);
+                unmutingUins.add(makeUnmuteKey(targetGroupId, m.uin));
             }
-            if (overviewState && overviewState.groupId === targetGroupId) {
-                overviewState.shutUpMembers = overviewState.shutUpMembers.filter(
-                    m => !pendingSet.has(m.uin),
-                );
-                renderBody();
-            }
+            overviewState.shutUpMembers = overviewState.shutUpMembers.filter(
+                m => !pendingSet.has(m.uin),
+            );
+            renderBody();
 
             let okCount = 0;
             let failCount = 0;
@@ -1199,14 +1233,18 @@ export class ToolbarGroupToolsPopoverController {
             let cursor = 0;
 
             const worker = async (): Promise<void> => {
-                while (cursor < pending.length) {
+                while (!slotDisposed && cursor < pending.length) {
                     const member = pending[cursor++]!;
+                    const key = makeUnmuteKey(targetGroupId, member.uin);
                     try {
                         const res = await siToolsApi.groupAdminMute({
                             groupId: targetGroupId,
                             targetUin: member.uin,
                             durationSeconds: 0,
                         });
+                        if (slotDisposed) {
+                            return;
+                        }
                         if (res.ok) {
                             okCount += 1;
                         }
@@ -1218,10 +1256,12 @@ export class ToolbarGroupToolsPopoverController {
                     catch (err) {
                         rendererLog.error(`batch unmute(${member.uin}) threw: ${String(err)}`);
                         failCount += 1;
-                        restoreMutedMember(targetGroupId, member);
+                        if (!slotDisposed) {
+                            restoreMutedMember(targetGroupId, member);
+                        }
                     }
                     finally {
-                        unmutingUins.delete(member.uin);
+                        unmutingUins.delete(key);
                     }
                 }
             };
@@ -1230,6 +1270,9 @@ export class ToolbarGroupToolsPopoverController {
                 Array.from({ length: Math.min(concurrency, pending.length) }, () => worker()),
             );
 
+            if (slotDisposed) {
+                return;
+            }
             if (failCount === 0) {
                 ui.toast(`已解除 ${okCount} 位成员的禁言`, "success");
             }
@@ -1311,6 +1354,8 @@ export class ToolbarGroupToolsPopoverController {
         return {
             wrapper,
             cleanup: () => {
+                slotDisposed = true;
+                loadSeq += 1;
                 clearSyncAfterUnmuteTimer();
                 unmutingUins.clear();
                 unsubShared();

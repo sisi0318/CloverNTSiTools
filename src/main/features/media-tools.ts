@@ -12,6 +12,8 @@ import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
 import { BRIDGE_RPC, normalizeNumericId, normalizeUid } from "../../shared";
+import { sanitizeSafeFileName } from "../utils/net-safety";
+import { detectAudioExtensionFromFile } from "./voice-fix-audio";
 
 function formatMediaError(err: unknown, fallback: string): string {
     const raw = err instanceof Error ? err.message : String(err);
@@ -25,28 +27,59 @@ function formatMediaError(err: unknown, fallback: string): string {
     return raw || fallback;
 }
 
-function sanitizeFileName(raw: string, fallback: string): string {
-    const cleaned = raw
-        .replace(/[<>:"/\\|?*\x00-\x1F]/g, "_")
-        .trim();
-    return cleaned || fallback;
-}
-
 function buildVoiceDefaultName(
     rawName: string | undefined,
     sourcePath: string | undefined,
     msgId: string,
+    detectedExt?: string,
 ): string {
-    const extFromSrc = sourcePath ? path.extname(sourcePath) : "";
+    const extFromSrc = sourcePath ? path.extname(sourcePath).toLowerCase() : "";
+    const effectiveExt = (detectedExt && /^\.[a-z0-9]{1,8}$/i.test(detectedExt))
+        ? detectedExt.toLowerCase()
+        : (/^\.[a-z0-9]{1,8}$/i.test(extFromSrc) ? extFromSrc : ".mp3");
     const baseRaw = rawName?.trim() || (sourcePath ? path.basename(sourcePath) : "");
+    const fallback = `voice_${msgId.slice(-8) || Date.now()}${effectiveExt}`;
     if (baseRaw) {
-        const sanitized = sanitizeFileName(baseRaw, `voice_${msgId.slice(-8)}`);
-        if (path.extname(sanitized)) {
+        const sanitized = sanitizeSafeFileName(baseRaw, `voice_${msgId.slice(-8) || Date.now()}`);
+        const rawExt = path.extname(sanitized).toLowerCase();
+        if (effectiveExt && rawExt && rawExt !== effectiveExt) {
+            return `${sanitized.slice(0, -rawExt.length)}${effectiveExt}`;
+        }
+        if (rawExt) {
             return sanitized;
         }
-        return `${sanitized}${extFromSrc || ".mp3"}`;
+        return `${sanitized}${effectiveExt}`;
     }
-    return `voice_${msgId.slice(-8) || Date.now()}${extFromSrc || ".mp3"}`;
+    return fallback;
+}
+
+const TRUSTED_VOICE_EXTS = new Set([".mp3", ".amr", ".silk", ".slk", ".wav", ".ogg", ".m4a", ".aac", ".pcm"]);
+
+function isAllowedRendererVoicePath(rawPath: string, dataDir: string): boolean {
+    if (!rawPath || !path.isAbsolute(rawPath)) {
+        return false;
+    }
+    const resolved = path.resolve(rawPath);
+    const ext = path.extname(resolved).toLowerCase();
+    if (!TRUSTED_VOICE_EXTS.has(ext)) {
+        return false;
+    }
+    const lower = resolved.toLowerCase();
+    const tmpLower = path.resolve(os.tmpdir()).toLowerCase();
+    const dataLower = dataDir ? path.resolve(dataDir).toLowerCase() : "";
+    if (
+        lower.startsWith(`${tmpLower}${path.sep}`)
+        || (dataLower && lower.startsWith(`${dataLower}${path.sep}`))
+        || /[\\/](?:tencent files|nt_qq|qq|nt_data|ptt|audio)[\\/]/i.test(resolved)
+    ) {
+        try {
+            return fs.statSync(resolved).isFile();
+        }
+        catch {
+            return false;
+        }
+    }
+    return false;
 }
 
 export class MediaToolsFeature implements MainFeature {
@@ -241,7 +274,7 @@ export class MediaToolsFeature implements MainFeature {
         let localSource = typeof req?.filePath === "string" ? req.filePath.trim() : "";
         let remoteUrl = "";
 
-        if (localSource && !fs.existsSync(localSource)) {
+        if (localSource && !isAllowedRendererVoicePath(localSource, ctx.dataDir)) {
             localSource = "";
         }
 
@@ -328,7 +361,13 @@ export class MediaToolsFeature implements MainFeature {
             };
         }
 
-        const defaultName = buildVoiceDefaultName(fileName || req?.fileName, localSource, msgId);
+        const detectedExt = localSource ? await detectAudioExtensionFromFile(localSource) : "";
+        const defaultName = buildVoiceDefaultName(
+            fileName || req?.fileName,
+            localSource,
+            msgId,
+            detectedExt,
+        );
         let savePath = "";
 
         if (ctx.env.hasUI) {
@@ -338,7 +377,7 @@ export class MediaToolsFeature implements MainFeature {
                     title: "保存语音音频",
                     defaultPath: path.join(os.homedir(), "Downloads", defaultName),
                     filters: [
-                        { name: "音频文件", extensions: ["mp3", "amr", "silk", "wav", "ogg", "m4a"] },
+                        { name: "音频文件", extensions: ["wav", "mp3", "amr", "silk", "ogg", "m4a", "flac", "aac", "webm"] },
                         { name: "所有文件", extensions: ["*"] },
                     ],
                 });
@@ -360,7 +399,11 @@ export class MediaToolsFeature implements MainFeature {
 
         try {
             if (localSource) {
-                fs.copyFileSync(localSource, savePath);
+                const st = await fs.promises.stat(localSource);
+                if (!st.isFile()) {
+                    return { ok: false, error: "语音源文件无效" };
+                }
+                await fs.promises.copyFile(localSource, savePath);
                 return {
                     ok: true,
                     savedPath: savePath,

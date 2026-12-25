@@ -11,7 +11,7 @@ const DEFAULT_RETRY_DELAY_MS = 350;
 const DEFAULT_MAX_REDIRECTS = 3;
 const DEFAULT_MAX_RESPONSE_BYTES = 2_000_000;
 
-export type RedirectValidator = (nextUrl: URL, currentUrl: URL) => boolean;
+export type RedirectValidator = (nextUrl: URL, currentUrl: URL) => boolean | Promise<boolean>;
 
 export interface LinkPreviewHttpRequestOptions {
     method?: "GET" | "POST";
@@ -66,7 +66,11 @@ interface RawHopResponse {
 
 export function hostMatches(rawUrl: string, domains: readonly string[]): boolean {
     try {
-        const host = new URL(rawUrl).hostname.toLowerCase();
+        const parsed = new URL(rawUrl);
+        if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
+            return false;
+        }
+        const host = parsed.hostname.toLowerCase();
         return domains.some(domain => {
             const clean = domain.toLowerCase();
             return host === clean || host.endsWith(`.${clean}`);
@@ -91,7 +95,7 @@ export function normalizeProxyAddress(value: unknown): string | null {
     if (!candidate) {
         return "";
     }
-    if (candidate.length > 255 || /[\s@\\]/.test(candidate)) {
+    if (candidate.length > 255 || /[\s@\\;,=]/.test(candidate)) {
         return null;
     }
     const scheme = candidate.match(/^([a-z][a-z\d+.-]*):\/\//i)?.[1]?.toLowerCase();
@@ -102,30 +106,32 @@ export function normalizeProxyAddress(value: unknown): string | null {
         return null;
     }
     try {
-        const url = new URL(scheme ? candidate : `http://${candidate}`);
+        const rawHostPort = scheme ? candidate.slice(scheme.length + 3) : candidate;
+        if (!rawHostPort || /[/?#]/.test(rawHostPort)) {
+            return null;
+        }
+        const url = new URL(`http://${rawHostPort}`);
         const port = Number(url.port);
         if (!url.hostname || !url.port || !Number.isInteger(port) || port < 1 || port > 65535) {
             return null;
         }
-        const validPath = url.pathname === "/"
-            || (["socks4", "socks5"].includes(scheme ?? "") && url.pathname === "");
-        if (url.username || url.password || !validPath || url.search || url.hash) {
+        if (url.username || url.password || url.pathname !== "/" || url.search || url.hash) {
             return null;
         }
-        return (scheme ? `${url.protocol}//` : "") + url.host;
+        return (scheme ? `${scheme}://` : "") + url.host;
     }
     catch {
         return null;
     }
 }
 
-function isRedirectAllowed(
+async function isRedirectAllowed(
     nextUrl: URL,
     currentUrl: URL,
     rule?: string[] | RedirectValidator,
-): boolean {
+): Promise<boolean> {
     if (typeof rule === "function") {
-        return rule(nextUrl, currentUrl);
+        return Boolean(await rule(nextUrl, currentUrl));
     }
     if (Array.isArray(rule)) {
         return rule.includes(nextUrl.origin);
@@ -631,10 +637,9 @@ export class LinkPreviewHttpClient {
                         };
                     }
                     const nextUrl = new URL(hopRes.redirectUrl, currentUrl);
-                    if (
-                        (nextUrl.protocol !== "https:" && nextUrl.protocol !== "http:")
-                        || !isRedirectAllowed(nextUrl, currentUrl, options.allowedRedirectOrigins)
-                    ) {
+                    const allowed = (nextUrl.protocol === "https:" || nextUrl.protocol === "http:")
+                        && await isRedirectAllowed(nextUrl, currentUrl, options.allowedRedirectOrigins);
+                    if (!allowed) {
                         return {
                             status: hopRes.status,
                             ok: false,
@@ -642,6 +647,14 @@ export class LinkPreviewHttpClient {
                             data: null,
                             finalUrl: currentUrl.href,
                         };
+                    }
+                    if (nextUrl.origin !== currentUrl.origin) {
+                        for (const k of Object.keys(headers)) {
+                            const lk = k.toLowerCase();
+                            if (lk === "authorization" || lk === "cookie") {
+                                delete headers[k];
+                            }
+                        }
                     }
                     currentUrl = nextUrl;
                     continue;

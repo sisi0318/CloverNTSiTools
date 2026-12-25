@@ -6,9 +6,12 @@ import { chat, page } from "clover:renderer";
 import { DEFAULT_CONFIG, normalizeNumericId } from "../../shared";
 
 const AVATAR_URL_ATTR = "sitoolsFwdAvatar";
+const AVATAR_MSG_ID_ATTR = "sitoolsFwdMsgId";
 const AVATAR_ORIG_BG_ATTR = "sitoolsFwdOrigBg";
 const AVATAR_ORIG_SRC_ATTR = "sitoolsFwdOrigSrc";
 const MAX_URL_CACHE_SIZE = 500;
+const PROBE_TIMEOUT_MS = 6_000;
+const NEGATIVE_CACHE_TTL_MS = 20_000;
 
 /** QQNT 合并转发中常见的匿名/占位虚拟 UIN（其 qlogo 头像为默认企鹅头） */
 const PLACEHOLDER_UINS = new Set(["1094950020", "80000000", "10000"]);
@@ -144,16 +147,67 @@ function extractBackgroundUrl(el: HTMLElement): string {
 function probeImageUrl(url: string): Promise<boolean> {
     return new Promise(resolve => {
         const img = new Image();
+        let settled = false;
+        const finish = (ok: boolean): void => {
+            if (settled) {
+                return;
+            }
+            settled = true;
+            clearTimeout(timer);
+            img.onload = null;
+            img.onerror = null;
+            if (!ok) {
+                try {
+                    img.removeAttribute("src");
+                }
+                catch {}
+            }
+            resolve(ok);
+        };
+        const timer = setTimeout(() => finish(false), PROBE_TIMEOUT_MS);
         img.decoding = "async";
         img.referrerPolicy = "no-referrer";
         img.onload = () => {
-            resolve(img.naturalWidth > 0 && img.naturalHeight > 0);
+            finish(img.naturalWidth > 0 && img.naturalHeight > 0);
         };
         img.onerror = () => {
-            resolve(false);
+            finish(false);
         };
         img.src = url;
     });
+}
+
+function escapeCssUrl(url: string): string {
+    return url.replace(/\\/g, "\\\\").replace(/"/g, "\\\"");
+}
+
+function restoreAvatarElement(el: HTMLElement): void {
+    if (el instanceof HTMLImageElement) {
+        const origSrc = el.dataset[AVATAR_ORIG_SRC_ATTR];
+        if (origSrc !== undefined) {
+            if (origSrc) {
+                el.setAttribute("src", origSrc);
+            }
+            else {
+                el.removeAttribute("src");
+            }
+        }
+        delete el.dataset[AVATAR_ORIG_SRC_ATTR];
+    }
+    else {
+        const origBg = el.dataset[AVATAR_ORIG_BG_ATTR];
+        if (origBg !== undefined) {
+            if (origBg) {
+                el.style.setProperty("background-image", origBg);
+            }
+            else {
+                el.style.removeProperty("background-image");
+            }
+        }
+        delete el.dataset[AVATAR_ORIG_BG_ATTR];
+    }
+    delete el.dataset[AVATAR_URL_ATTR];
+    delete el.dataset[AVATAR_MSG_ID_ATTR];
 }
 
 export class ForwardAvatarRendererFeature implements RendererFeature {
@@ -169,8 +223,8 @@ export class ForwardAvatarRendererFeature implements RendererFeature {
     private activeRoute = false;
     private disposed = false;
 
-    private readonly resolvedUrlCache = new Map<string, Promise<string | null>>();
-    private readonly brokenLocalCache = new Map<string, Promise<boolean>>();
+    private readonly resolvedUrlCache = new Map<string, { promise: Promise<string | null>; expiresAt: number }>();
+    private readonly brokenLocalCache = new Map<string, { promise: Promise<boolean>; expiresAt: number }>();
 
     init(config: SiToolsConfig): void {
         this.disposed = false;
@@ -222,9 +276,16 @@ export class ForwardAvatarRendererFeature implements RendererFeature {
                 if (rec.type === "attributes" && rec.target instanceof HTMLElement) {
                     const applied = rec.target.dataset[AVATAR_URL_ATTR];
                     if (applied) {
-                        const currentBg = rec.target.style.getPropertyValue("background-image");
-                        if (currentBg.includes(applied)) {
-                            continue;
+                        if (rec.target instanceof HTMLImageElement) {
+                            if (rec.target.getAttribute("src") === applied || rec.target.src === applied) {
+                                continue;
+                            }
+                        }
+                        else {
+                            const currentBg = rec.target.style.getPropertyValue("background-image");
+                            if (currentBg.includes(applied)) {
+                                continue;
+                            }
                         }
                     }
                 }
@@ -251,26 +312,7 @@ export class ForwardAvatarRendererFeature implements RendererFeature {
 
         if (restoreAvatars) {
             for (const el of document.querySelectorAll<HTMLElement>("[data-sitools-fwd-avatar]")) {
-                if (el instanceof HTMLImageElement) {
-                    const origSrc = el.dataset[AVATAR_ORIG_SRC_ATTR];
-                    if (origSrc !== undefined) {
-                        el.src = origSrc;
-                    }
-                    delete el.dataset[AVATAR_ORIG_SRC_ATTR];
-                }
-                else {
-                    const origBg = el.dataset[AVATAR_ORIG_BG_ATTR];
-                    if (origBg !== undefined) {
-                        if (origBg) {
-                            el.style.setProperty("background-image", origBg);
-                        }
-                        else {
-                            el.style.removeProperty("background-image");
-                        }
-                    }
-                    delete el.dataset[AVATAR_ORIG_BG_ATTR];
-                }
-                delete el.dataset[AVATAR_URL_ATTR];
+                restoreAvatarElement(el);
             }
         }
     }
@@ -311,6 +353,10 @@ export class ForwardAvatarRendererFeature implements RendererFeature {
         rec: Record<string, unknown>,
     ): void {
         const msgId = typeof rec.msgId === "string" ? rec.msgId.trim() : "";
+        const prevMsgId = avatarEl.dataset[AVATAR_MSG_ID_ATTR];
+        if (prevMsgId && msgId && prevMsgId !== msgId) {
+            restoreAvatarElement(avatarEl);
+        }
         const multiTrans = isRecord(rec.multiTransInfo) ? rec.multiTransInfo : null;
         const fromFaceUrl = asHttpUrl(multiTrans?.fromFaceUrl);
         const avatarMetaUrl = asHttpUrl(rec.avatarMeta);
@@ -332,7 +378,7 @@ export class ForwardAvatarRendererFeature implements RendererFeature {
                         return;
                     }
                 }
-                this.applyAvatarUrl(avatarEl, resolved);
+                this.applyAvatarUrl(avatarEl, resolved, msgId);
             });
             return;
         }
@@ -359,7 +405,14 @@ export class ForwardAvatarRendererFeature implements RendererFeature {
             }
             const fallbackUrl = `https://q1.qlogo.cn/g?b=qq&nk=${senderUin}&s=100`;
             return this.resolveFirstWorkingUrl(fallbackUrl).then(resolved => {
-                if (!resolved || !rowEl.isConnected || !avatarEl.isConnected) {
+                if (
+                    !resolved
+                    || this.disposed
+                    || !this.activeRoute
+                    || !this.config.fixForwardAvatar
+                    || !rowEl.isConnected
+                    || !avatarEl.isConnected
+                ) {
                     return;
                 }
                 if (msgId) {
@@ -369,14 +422,29 @@ export class ForwardAvatarRendererFeature implements RendererFeature {
                         return;
                     }
                 }
-                this.applyAvatarUrl(avatarEl, resolved);
+                this.applyAvatarUrl(avatarEl, resolved, msgId);
             });
         });
     }
 
-    private applyAvatarUrl(avatarEl: HTMLElement, url: string): void {
+    private applyAvatarUrl(avatarEl: HTMLElement, rawUrl: string, msgId: string): void {
+        let url = rawUrl;
+        try {
+            const parsed = new URL(rawUrl);
+            if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
+                return;
+            }
+            url = parsed.href;
+        }
+        catch {
+            return;
+        }
+
         if (avatarEl instanceof HTMLImageElement) {
-            if (avatarEl.dataset[AVATAR_URL_ATTR] === url && avatarEl.src === url) {
+            if (avatarEl.dataset[AVATAR_URL_ATTR] === url && avatarEl.getAttribute("src") === url) {
+                if (msgId) {
+                    avatarEl.dataset[AVATAR_MSG_ID_ATTR] = msgId;
+                }
                 return;
             }
             if (avatarEl.dataset[AVATAR_ORIG_SRC_ATTR] === undefined) {
@@ -384,26 +452,37 @@ export class ForwardAvatarRendererFeature implements RendererFeature {
             }
             avatarEl.referrerPolicy = "no-referrer";
             avatarEl.dataset[AVATAR_URL_ATTR] = url;
-            avatarEl.src = url;
+            if (msgId) {
+                avatarEl.dataset[AVATAR_MSG_ID_ATTR] = msgId;
+            }
+            avatarEl.setAttribute("src", url);
             return;
         }
 
-        const cssBg = `url("${url}")`;
+        const safeCssUrl = escapeCssUrl(url);
+        const cssBg = `url("${safeCssUrl}")`;
         const current = avatarEl.style.getPropertyValue("background-image");
-        if (avatarEl.dataset[AVATAR_URL_ATTR] === url && current.includes(url)) {
+        if (avatarEl.dataset[AVATAR_URL_ATTR] === url && current.includes(safeCssUrl)) {
+            if (msgId) {
+                avatarEl.dataset[AVATAR_MSG_ID_ATTR] = msgId;
+            }
             return;
         }
         if (avatarEl.dataset[AVATAR_ORIG_BG_ATTR] === undefined) {
             avatarEl.dataset[AVATAR_ORIG_BG_ATTR] = current;
         }
         avatarEl.dataset[AVATAR_URL_ATTR] = url;
+        if (msgId) {
+            avatarEl.dataset[AVATAR_MSG_ID_ATTR] = msgId;
+        }
         avatarEl.style.setProperty("background-image", cssBg, "important");
     }
 
     private resolveFirstWorkingUrl(rawUrl: string): Promise<string | null> {
+        const now = Date.now();
         const cached = this.resolvedUrlCache.get(rawUrl);
-        if (cached) {
-            return cached;
+        if (cached && (cached.expiresAt === 0 || now < cached.expiresAt)) {
+            return cached.promise;
         }
         if (this.resolvedUrlCache.size >= MAX_URL_CACHE_SIZE) {
             const firstKey = this.resolvedUrlCache.keys().next().value;
@@ -413,23 +492,29 @@ export class ForwardAvatarRendererFeature implements RendererFeature {
         }
 
         const candidates = buildAvatarCandidates(rawUrl);
-        const task = (async (): Promise<string | null> => {
+        const entry: { promise: Promise<string | null>; expiresAt: number } = {
+            promise: Promise.resolve(null),
+            expiresAt: 0,
+        };
+        entry.promise = (async (): Promise<string | null> => {
             for (const cand of candidates) {
                 if (await probeImageUrl(cand)) {
                     return cand;
                 }
             }
+            entry.expiresAt = Date.now() + NEGATIVE_CACHE_TTL_MS;
             return null;
         })();
 
-        this.resolvedUrlCache.set(rawUrl, task);
-        return task;
+        this.resolvedUrlCache.set(rawUrl, entry);
+        return entry.promise;
     }
 
     private isLocalAvatarBroken(localUrl: string): Promise<boolean> {
+        const now = Date.now();
         const cached = this.brokenLocalCache.get(localUrl);
-        if (cached) {
-            return cached;
+        if (cached && (cached.expiresAt === 0 || now < cached.expiresAt)) {
+            return cached.promise;
         }
         if (this.brokenLocalCache.size >= MAX_URL_CACHE_SIZE) {
             const firstKey = this.brokenLocalCache.keys().next().value;
@@ -437,8 +522,17 @@ export class ForwardAvatarRendererFeature implements RendererFeature {
                 this.brokenLocalCache.delete(firstKey);
             }
         }
-        const task = probeImageUrl(localUrl).then(ok => !ok);
-        this.brokenLocalCache.set(localUrl, task);
-        return task;
+        const entry: { promise: Promise<boolean>; expiresAt: number } = {
+            promise: Promise.resolve(false),
+            expiresAt: 0,
+        };
+        entry.promise = probeImageUrl(localUrl).then(ok => {
+            if (!ok) {
+                entry.expiresAt = Date.now() + NEGATIVE_CACHE_TTL_MS;
+            }
+            return !ok;
+        });
+        this.brokenLocalCache.set(localUrl, entry);
+        return entry.promise;
     }
 }

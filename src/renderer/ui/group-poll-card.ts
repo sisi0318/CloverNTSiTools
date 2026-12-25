@@ -20,7 +20,12 @@ const ICON_REFRESH = `<svg viewBox="0 0 16 16" width="13" height="13" fill="none
 
 const ICON_FOOTER_POLL = `<svg viewBox="0 0 16 16" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2.2" y="7.5" width="3.1" height="6.2" rx="0.8"/><rect x="6.45" y="2.8" width="3.1" height="10.9" rx="0.8"/><rect x="10.7" y="5.6" width="3.1" height="8.1" rx="0.8"/></svg>`;
 
-const WATERMARK_SVG = `<svg viewBox="0 0 74 68" width="74" height="68" fill="none" xmlns="http://www.w3.org/2000/svg" aria-hidden="true"><defs><linearGradient id="sitools-poll-wm-grad" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stop-color="#86CCFF" stop-opacity="0.34"/><stop offset="100%" stop-color="#86CCFF" stop-opacity="0.02"/></linearGradient></defs><rect x="2" y="14" width="18" height="52" rx="5" fill="url(#sitools-poll-wm-grad)"/><rect x="28" y="2" width="18" height="64" rx="5" fill="url(#sitools-poll-wm-grad)"/><rect x="54" y="24" width="18" height="42" rx="5" fill="url(#sitools-poll-wm-grad)"/></svg>`;
+let pollWatermarkSeq = 0;
+
+function createWatermarkSvg(): string {
+    const gradId = `sitools-poll-wm-grad-${++pollWatermarkSeq}`;
+    return `<svg viewBox="0 0 74 68" width="74" height="68" fill="none" xmlns="http://www.w3.org/2000/svg" aria-hidden="true"><defs><linearGradient id="${gradId}" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stop-color="#86CCFF" stop-opacity="0.34"/><stop offset="100%" stop-color="#86CCFF" stop-opacity="0.02"/></linearGradient></defs><rect x="2" y="14" width="18" height="52" rx="5" fill="url(#${gradId})"/><rect x="28" y="2" width="18" height="64" rx="5" fill="url(#${gradId})"/><rect x="54" y="24" width="18" height="42" rx="5" fill="url(#${gradId})"/></svg>`;
+}
 
 export const GROUP_POLL_CARD_STYLES = `
 [data-sitools-poll-hidden="1"] {
@@ -517,7 +522,7 @@ export function createGroupPollCard(
 
     const wm = document.createElement("div");
     wm.className = "sitools-poll-card__wm";
-    wm.innerHTML = WATERMARK_SVG;
+    wm.innerHTML = createWatermarkSvg();
 
     const bodyEl = document.createElement("div");
     bodyEl.className = "sitools-poll-card__body";

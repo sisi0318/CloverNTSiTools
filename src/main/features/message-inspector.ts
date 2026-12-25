@@ -10,6 +10,8 @@ import type {
 import type { MainFeature, MainFeatureEnv } from "./types";
 
 import * as fs from "node:fs";
+import * as os from "node:os";
+import * as path from "node:path";
 import { BRIDGE_RPC, normalizeNumericId, normalizeUid } from "../../shared";
 
 const NT_LOOKUP_TIMEOUT_MS = 2_500;
@@ -407,11 +409,30 @@ function buildResultFromSdkRecord(rec: MessageRecord): InspectMessageResult {
     };
 }
 
+function isAllowedLocalThumbPath(rawPath: string, dataDir: string): boolean {
+    if (!rawPath || !path.isAbsolute(rawPath)) {
+        return false;
+    }
+    const resolved = path.resolve(rawPath);
+    const lower = resolved.toLowerCase();
+    const tmpLower = path.resolve(os.tmpdir()).toLowerCase();
+    const dataLower = dataDir ? path.resolve(dataDir).toLowerCase() : "";
+    return (
+        lower.startsWith(`${tmpLower}${path.sep}`)
+        || (Boolean(dataLower) && lower.startsWith(`${dataLower}${path.sep}`))
+        || /[\\/](?:tencent files|nt_qq|qq|nt_data|pic|image|thumb|cache)[\\/]/i.test(resolved)
+    );
+}
+
 async function buildLocalImageThumbDataUrl(filePath: string): Promise<string> {
-    if (!filePath || !fs.existsSync(filePath)) {
+    if (!filePath) {
         return "";
     }
     try {
+        const st = await fs.promises.stat(filePath);
+        if (!st.isFile() || st.size <= 0 || st.size > 32 * 1024 * 1024) {
+            return "";
+        }
         const electronMod = await import("electron");
         const img = electronMod.nativeImage.createFromPath(filePath);
         if (img.isEmpty()) {
@@ -656,15 +677,20 @@ export class MessageInspectorFeature implements MainFeature {
                 }))
             : (Array.isArray(req?.images) ? req.images : []);
 
+        const fromTrustedRecord = Boolean(fullRecord);
         for (const item of imgQueries.slice(0, 12)) {
+            const rawSourcePath = item.sourcePath || "";
+            const safeSourcePath = fromTrustedRecord || isAllowedLocalThumbPath(rawSourcePath, ctx.dataDir)
+                ? rawSourcePath
+                : "";
             tasks.push(
                 this.resolveImageUrlAndThumb(
                     item.fileUuid || "",
                     item.md5 || "",
                     isGroup,
                     item.originUrl || "",
-                    item.sourcePath || "",
-                    true,
+                    safeSourcePath,
+                    !item.hasDomPreview,
                 ).then(({ url, thumbUrl }) => {
                     if (url) {
                         imageUrls[item.index] = url;

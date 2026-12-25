@@ -59,6 +59,7 @@ export interface LinkCardRenderHelpers {
         fallbackText: string,
         shape?: "square" | "circle" | "profile",
         isSafeUrl?: (url: string) => boolean,
+        providerId?: LinkPreviewProviderId,
     ) => void;
 }
 

@@ -582,7 +582,16 @@ function toAppImgUrl(filePath: string): string {
     if (/^[a-z][a-z0-9+.-]*:\/\//i.test(trimmed)) {
         return trimmed;
     }
-    return `appimg://${trimmed.replace(/\\/g, "/")}`;
+    const normalized = trimmed.replace(/\\/g, "/");
+    const encoded = normalized
+        .split("/")
+        .map((segment, idx) => (
+            idx === 0 && /^[A-Za-z]:$/.test(segment)
+                ? segment
+                : encodeURIComponent(segment)
+        ))
+        .join("/");
+    return `appimg://${encoded}`;
 }
 
 function createThumbnailNode(candidates: string[]): HTMLElement {

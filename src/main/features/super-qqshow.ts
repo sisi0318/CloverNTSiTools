@@ -29,6 +29,7 @@ import {
 } from "../proto/super-qqshow";
 import { SuperQQShowAssetCache, unzipBuffer } from "../super-qqshow/asset-cache";
 import { mergeSpine42Packages } from "../super-qqshow/spine-merger";
+import { parseSafeExternalUrl } from "../utils/net-safety";
 
 const SSO_TIMEOUT_MS = 12_000;
 const PROFILE_CACHE_TTL_MS = 5 * 60_000;
@@ -40,6 +41,10 @@ const DEFAULT_2D_ACTION_ID = "2000000086";
 
 const SPINE_CDN_BASE = "https://res.qqshow.gtimg.com/qqshow/resources/1.9/spine_4.2/v03";
 const SPINE_AIGC_CDN_BASE = "https://qqshow.gtimg.com/resources";
+const SPINE_CDN_HOSTS = new Set(["res.qqshow.gtimg.com", "qqshow.gtimg.com"]);
+const SAFE_SEGMENT_ID_RE = /^[A-Za-z0-9_-]{1,64}$/;
+const SAFE_AIGC_PATH_RE = /^[A-Za-z0-9_-]+(?:\/[A-Za-z0-9_-]+)*$/;
+const MAX_2D_BUNDLE_ITEMS = 64;
 
 const ALLOWED_IMAGE_HOSTS = new Set([
     "images.qqshow.gtimg.com",
@@ -53,6 +58,7 @@ const ALLOWED_IMAGE_HOSTS = new Set([
     "qh.qlogo.cn",
     "thirdqq.qlogo.cn",
 ]);
+const ALLOWED_IMAGE_HOST_SUFFIXES = ["qlogo.cn", "gtimg.com", "qpic.cn"] as const;
 
 interface CachedProfileEntry {
     fetchedAt: number;
@@ -64,7 +70,7 @@ interface CachedAioAvatarMeta {
     entry: Omit<SuperQQShowAioAvatarEntry, "imageDataUrl">;
 }
 
-function sniffImageMime(buf: Buffer): string {
+function sniffImageMime(buf: Buffer): string | null {
     if (buf.length >= 8 && buf[0] === 0x89 && buf[1] === 0x50 && buf[2] === 0x4E && buf[3] === 0x47) {
         return "image/png";
     }
@@ -77,21 +83,44 @@ function sniffImageMime(buf: Buffer): string {
     if (buf.length >= 6 && buf.subarray(0, 4).toString("ascii") === "GIF8") {
         return "image/gif";
     }
-    return "image/png";
+    return null;
 }
 
-function isAllowedImageUrl(rawUrl: string): boolean {
-    try {
-        const parsed = new URL(rawUrl);
-        if (parsed.protocol !== "https:" && parsed.protocol !== "http:") {
-            return false;
-        }
-        const host = parsed.hostname.toLowerCase();
-        return ALLOWED_IMAGE_HOSTS.has(host) || host.endsWith(".qlogo.cn") || host.endsWith(".gtimg.com") || host.endsWith(".qq.com");
+function normalizeAllowedImageUrl(rawUrl: string): URL | null {
+    const trimmed = (rawUrl ?? "").trim();
+    if (!trimmed) {
+        return null;
     }
-    catch {
-        return false;
-    }
+    const upgraded = trimmed.startsWith("http://") ? `https://${trimmed.slice(7)}` : trimmed;
+    return parseSafeExternalUrl(upgraded, {
+        httpsOnly: true,
+        allowedExactHosts: ALLOWED_IMAGE_HOSTS,
+        allowedHostSuffixes: ALLOWED_IMAGE_HOST_SUFFIXES,
+    });
+}
+
+function isAllowedImageUrl(parsed: URL): boolean {
+    return parseSafeExternalUrl(parsed.href, {
+        httpsOnly: true,
+        allowedExactHosts: ALLOWED_IMAGE_HOSTS,
+        allowedHostSuffixes: ALLOWED_IMAGE_HOST_SUFFIXES,
+    }) !== null;
+}
+
+function isAllowedSpineCdnUrl(parsed: URL): boolean {
+    return parsed.protocol === "https:" && SPINE_CDN_HOSTS.has(parsed.hostname.toLowerCase());
+}
+
+function isSafeAigcId(raw: string): boolean {
+    return raw.length > 0 && raw.length <= 128 && SAFE_AIGC_PATH_RE.test(raw);
+}
+
+function isSafeReplacementDst(raw: string): boolean {
+    return raw.length > 0
+        && raw.length <= 128
+        && !raw.includes("..")
+        && !/[\r\n\0\\]/.test(raw)
+        && raw.toLowerCase().endsWith(".png");
 }
 
 function formatPacketErr(err: unknown, fallback: string): string {
@@ -649,15 +678,18 @@ export class SuperQQShowFeature implements MainFeature {
     }
 
     private async fetchImageDataUrl(url: string): Promise<SuperQQShowImageResult> {
-        const trimmed = (url ?? "").trim();
-        if (!trimmed || !isAllowedImageUrl(trimmed)) {
+        const parsed = normalizeAllowedImageUrl(url);
+        if (!parsed) {
             return { ok: false, error: "不支持的图片地址" };
         }
-        const buf = await this.cache.fetchBinary(trimmed);
+        const buf = await this.cache.fetchBinary(parsed.href, parsed.href, isAllowedImageUrl);
         if (!buf) {
             return { ok: false, error: "图片下载失败" };
         }
         const mime = sniffImageMime(buf);
+        if (!mime) {
+            return { ok: false, error: "响应内容不是有效图片" };
+        }
         return {
             ok: true,
             dataUrl: `data:${mime};base64,${buf.toString("base64")}`,
@@ -667,8 +699,9 @@ export class SuperQQShowFeature implements MainFeature {
     private async get2DBundle(
         req: SuperQQShow2DBundleRequest,
     ): Promise<SuperQQShow2DBundleResult> {
-        const requestedActionId = (req.actionId ?? "").trim() || DEFAULT_2D_ACTION_ID;
-        const items = Array.isArray(req.items) ? req.items : [];
+        const rawActionId = (req.actionId ?? "").trim();
+        const requestedActionId = SAFE_SEGMENT_ID_RE.test(rawActionId) ? rawActionId : DEFAULT_2D_ACTION_ID;
+        const items = Array.isArray(req.items) ? req.items.slice(0, MAX_2D_BUNDLE_ITEMS) : [];
 
         const skipStatic = Boolean(req.skipStaticImages);
         const hdPromise = !skipStatic && req.hdImage
@@ -679,14 +712,12 @@ export class SuperQQShowFeature implements MainFeature {
             : Promise.resolve({ ok: false } as SuperQQShowImageResult);
 
         let resolvedActionId = requestedActionId;
-        let actionZipBuf = await this.cache.fetchBinary(
-            `${SPINE_CDN_BASE}/actions/${requestedActionId}.sasset`,
-        );
+        const actionUrl = `${SPINE_CDN_BASE}/actions/${requestedActionId}.sasset`;
+        let actionZipBuf = await this.cache.fetchBinary(actionUrl, actionUrl, isAllowedSpineCdnUrl);
         if (!actionZipBuf && requestedActionId !== DEFAULT_2D_ACTION_ID) {
             resolvedActionId = DEFAULT_2D_ACTION_ID;
-            actionZipBuf = await this.cache.fetchBinary(
-                `${SPINE_CDN_BASE}/actions/${DEFAULT_2D_ACTION_ID}.sasset`,
-            );
+            const defaultActionUrl = `${SPINE_CDN_BASE}/actions/${DEFAULT_2D_ACTION_ID}.sasset`;
+            actionZipBuf = await this.cache.fetchBinary(defaultActionUrl, defaultActionUrl, isAllowedSpineCdnUrl);
         }
 
         const [hdRes, firstRes] = await Promise.all([hdPromise, firstPromise]);
@@ -751,13 +782,18 @@ export class SuperQQShowFeature implements MainFeature {
         await Promise.all(
             items.map(async item => {
                 const itemId = (item.itemId ?? "").trim();
-                if (!itemId)
+                if (!itemId || !SAFE_SEGMENT_ID_RE.test(itemId)) {
                     return;
+                }
+                const cleanAigcId = typeof item.aigcId === "string" ? item.aigcId.trim() : "";
+                const validAigcId = isSafeAigcId(cleanAigcId) ? cleanAigcId : "";
 
+                const itemUrl = `${SPINE_CDN_BASE}/items/${itemId}.sasset`;
+                const aigcUrl = validAigcId ? `${SPINE_AIGC_CDN_BASE}/${validAigcId}.sasset` : "";
                 const [itemBuf, aigcBuf] = await Promise.all([
-                    this.cache.fetchBinary(`${SPINE_CDN_BASE}/items/${itemId}.sasset`),
-                    item.aigcId
-                        ? this.cache.fetchBinary(`${SPINE_AIGC_CDN_BASE}/${item.aigcId}.sasset`)
+                    this.cache.fetchBinary(itemUrl, itemUrl, isAllowedSpineCdnUrl),
+                    aigcUrl
+                        ? this.cache.fetchBinary(aigcUrl, aigcUrl, isAllowedSpineCdnUrl)
                         : Promise.resolve(null),
                 ]);
 
@@ -792,7 +828,7 @@ export class SuperQQShowFeature implements MainFeature {
                                 replace?: Array<{ src?: string; dst?: string }>;
                             };
                             for (const rep of cfg.replace ?? []) {
-                                if (rep.src && rep.dst) {
+                                if (rep.src && rep.dst && isSafeReplacementDst(rep.dst)) {
                                     const replacement = aigcFiles.get(rep.src);
                                     if (replacement) {
                                         pngs.set(rep.dst, replacement);

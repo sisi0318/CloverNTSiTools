@@ -499,12 +499,14 @@ function renderGitHubContent(
 
     if (data.kind === "repo") {
         const ownerName = info?.author || data.title.split("/")[0] || data.title;
-        helpers.appendSafeAvatar(identity, data.avatarUrl, ownerName, "square", isSafeGitHubAvatarUrl);
+        helpers.appendSafeAvatar(identity, data.avatarUrl, ownerName, "square", isSafeGitHubAvatarUrl, "github");
         const content = helpers.createEl("div", "sitools-link-card__identity-text");
         const title = helpers.createEl("a", "sitools-link-card__title sitools-link-card__title--repo");
-        title.href = data.url;
-        title.target = "_blank";
-        title.rel = "noopener noreferrer";
+        if (/^https?:\/\//i.test(data.url)) {
+            title.href = data.url;
+            title.target = "_blank";
+            title.rel = "noopener noreferrer";
+        }
         title.title = data.title;
         title.setAttribute("aria-label", `在 GitHub 打开 ${data.title}`);
         const [owner, repo] = data.title.split("/", 2);
@@ -516,7 +518,7 @@ function renderGitHubContent(
         identity.append(content);
     }
     else if (data.kind === "profile") {
-        helpers.appendSafeAvatar(identity, data.avatarUrl, data.title, "profile", isSafeGitHubAvatarUrl);
+        helpers.appendSafeAvatar(identity, data.avatarUrl, data.title, "profile", isSafeGitHubAvatarUrl, "github");
         const content = helpers.createEl("div", "sitools-link-card__identity-text");
         const heading = helpers.createEl("div", "sitools-link-card__profile-heading");
         helpers.addLinkedTitle(heading, data.title, data.url, `在 GitHub 打开 ${data.title}`);
@@ -670,14 +672,25 @@ function renderGitHubContent(
 
 let cachedSettings: GitHubLinkSettings | null = null;
 let cachedSettingsAt = 0;
+let inflightSettingsPromise: Promise<GitHubLinkSettings> | null = null;
 
 async function fetchGitHubRuntimeOptions(): Promise<Record<string, unknown>> {
     if (cachedSettings && Date.now() - cachedSettingsAt < 2_000) {
         return { enhanced: cachedSettings.enhanced };
     }
-    cachedSettings = await siToolsApi.getGithubLinkSettings();
-    cachedSettingsAt = Date.now();
-    return { enhanced: cachedSettings.enhanced };
+    if (!inflightSettingsPromise) {
+        inflightSettingsPromise = siToolsApi.getGithubLinkSettings()
+            .then(settings => {
+                cachedSettings = settings;
+                cachedSettingsAt = Date.now();
+                return settings;
+            })
+            .finally(() => {
+                inflightSettingsPromise = null;
+            });
+    }
+    const settings = await inflightSettingsPromise;
+    return { enhanced: settings.enhanced };
 }
 
 export const githubLinkPreviewProvider: RendererLinkPreviewProvider<GitHubLinkTarget> = {

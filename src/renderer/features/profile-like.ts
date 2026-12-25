@@ -3,7 +3,7 @@ import type { ProfileLikeConfig, SiToolsConfig } from "../../shared";
 import type { RendererFeature } from "./types";
 
 import { chat, ui } from "clover:renderer";
-import { DEFAULT_CONFIG, normalizeNumericId } from "../../shared";
+import { DEFAULT_CONFIG, normalizeNumericId, normalizeUid } from "../../shared";
 import { rendererLog, siToolsApi } from "../bridge-client";
 import {
     extractAvatarTargetFromMemberElement,
@@ -20,6 +20,7 @@ export class ProfileLikeRendererFeature implements RendererFeature {
     private config: ProfileLikeConfig = structuredClone(DEFAULT_CONFIG.profileLike);
     private stopAvatarMenu: Cleanup | null = null;
     private selfUin = "";
+    private selfUid = "";
 
     init(config: SiToolsConfig): void {
         this.config = config.profileLike;
@@ -28,6 +29,7 @@ export class ProfileLikeRendererFeature implements RendererFeature {
             .getStatus()
             .then(st => {
                 this.selfUin = normalizeNumericId(st.selfUin);
+                this.selfUid = normalizeUid(st.selfUid);
             })
             .catch(() => {});
 
@@ -47,7 +49,10 @@ export class ProfileLikeRendererFeature implements RendererFeature {
                 if (!target) {
                     return null;
                 }
-                if (this.selfUin && target.targetUin === this.selfUin) {
+                if (
+                    (this.selfUin && target.targetUin === this.selfUin)
+                    || (this.selfUid && target.targetUid === this.selfUid)
+                ) {
                     return null;
                 }
 

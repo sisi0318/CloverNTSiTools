@@ -17,6 +17,7 @@ import type {
 import type { DockableWindowHandle } from "./dockable-dialog";
 
 import { dom, ui } from "clover:renderer";
+import { normalizeNumericId } from "../../shared";
 import { rendererLog, siToolsApi } from "../bridge-client";
 import { createDockableWindow } from "./dockable-dialog";
 import {
@@ -69,6 +70,9 @@ const ICON_MENU_FAV = `<svg viewBox="0 0 20 20" width="16" height="16" fill="non
 const ICON_MENU_USER = `<svg viewBox="0 0 20 20" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.55" stroke-linecap="round" stroke-linejoin="round"><circle cx="10" cy="7.2" r="3.1"/><path d="M4.2 16.4c.9-2.7 3-4.1 5.8-4.1s4.9 1.4 5.8 4.1"/></svg>`;
 const ICON_MENU_COPY = `<svg viewBox="0 0 20 20" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.55" stroke-linecap="round" stroke-linejoin="round"><rect x="7" y="7" width="9" height="9" rx="1.8"/><path d="M13 7V5.2A1.7 1.7 0 0 0 11.3 3.5H5.2A1.7 1.7 0 0 0 3.5 5.2v6.1A1.7 1.7 0 0 0 5.2 13H7"/></svg>`;
 const ICON_MENU_LINK = `<svg viewBox="0 0 20 20" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.55" stroke-linecap="round" stroke-linejoin="round"><path d="M8.5 11.5l3-3"/><path d="M10.8 6.4l1.4-1.4a2.8 2.8 0 0 1 4 4l-1.4 1.4"/><path d="M9.2 13.6l-1.4 1.4a2.8 2.8 0 0 1-4-4l1.4-1.4"/></svg>`;
+const ICON_MENU_IMAGE = `<svg viewBox="0 0 20 20" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.55" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="14" height="12" rx="2.2"/><circle cx="7.5" cy="8.2" r="1.25"/><path d="M3.5 13.8l3.6-3.2 2.6 2.3 2.5-2.1 4.3 3.9"/></svg>`;
+const ICON_MENU_DOWNLOAD = `<svg viewBox="0 0 20 20" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.55" stroke-linecap="round" stroke-linejoin="round"><path d="M10 3.6v9.2"/><polyline points="6.6 9.6 10 13 13.4 9.6"/><path d="M4.2 15.8h11.6"/></svg>`;
+const ICON_MENU_ZOOM = `<svg viewBox="0 0 20 20" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.55" stroke-linecap="round" stroke-linejoin="round"><circle cx="9.2" cy="9.2" r="5.2"/><line x1="13.1" y1="13.1" x2="16.6" y2="16.6"/><line x1="7.2" y1="9.2" x2="11.2" y2="9.2"/><line x1="9.2" y1="7.2" x2="9.2" y2="11.2"/></svg>`;
 const ICON_MENU_BLOCK = `<svg viewBox="0 0 20 20" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.55" stroke-linecap="round" stroke-linejoin="round"><circle cx="10" cy="10" r="6.8"/><line x1="5.4" y1="5.4" x2="14.6" y2="14.6"/></svg>`;
 
 const QZONE_RECOM_CSS = `
@@ -1042,7 +1046,7 @@ body.q-theme-tokens-dark .sitools-qz-load-btn {
 /* 毛玻璃悬浮菜单（对齐 QQNT / dockable-dialog 质感） */
 .sitools-qz-menu {
     position: fixed;
-    z-index: 10150;
+    z-index: 2147483645;
     min-width: 196px;
     max-width: 268px;
     padding: 6px;
@@ -1934,6 +1938,14 @@ function formatTimestamp(sec: number): string {
     return `${d.getFullYear()}-${mm}-${dd} ${hh}:${mi}`;
 }
 
+function toSafeCssUrl(raw?: string): string {
+    const clean = (raw || "").trim();
+    if (!/^https?:\/\//i.test(clean) || /[\r\n]/.test(clean)) {
+        return "";
+    }
+    return `url("${clean.replace(/\\/g, "\\\\").replace(/"/g, "\\\"")}")`;
+}
+
 function appendTextWithInlineTags(
     container: HTMLElement,
     segment: string,
@@ -2035,6 +2047,124 @@ async function copyTextSafe(text: string, successTip: string): Promise<void> {
     }
     catch {
         ui.toast("复制失败，请手动复制", "error");
+    }
+}
+
+function convertDataUrlToPngBase64(dataUrl: string): Promise<string> {
+    return new Promise((resolve, reject) => {
+        const img = new Image();
+        img.onload = () => {
+            try {
+                const w = img.naturalWidth || img.width;
+                const h = img.naturalHeight || img.height;
+                if (!w || !h) {
+                    reject(new Error("图片尺寸无效"));
+                    return;
+                }
+                const canvas = document.createElement("canvas");
+                canvas.width = w;
+                canvas.height = h;
+                const ctx2d = canvas.getContext("2d");
+                if (!ctx2d) {
+                    reject(new Error("无法初始化画布"));
+                    return;
+                }
+                ctx2d.drawImage(img, 0, 0);
+                const pngDataUrl = canvas.toDataURL("image/png");
+                canvas.width = 0;
+                canvas.height = 0;
+                const idx = pngDataUrl.indexOf(",");
+                resolve(idx >= 0 ? pngDataUrl.slice(idx + 1) : pngDataUrl);
+            }
+            catch (err) {
+                reject(err instanceof Error ? err : new Error(String(err)));
+            }
+        };
+        img.onerror = () => reject(new Error("图片解码失败"));
+        img.src = dataUrl;
+    });
+}
+
+async function copyQzoneImageSafe(
+    url: string,
+    fallbackUrl?: string,
+    label = "图片",
+): Promise<void> {
+    const cleanUrl = (url || "").trim();
+    const cleanFallback = (fallbackUrl || "").trim();
+    if (!cleanUrl && !cleanFallback) {
+        ui.toast("未找到可复制的图片地址", "error");
+        return;
+    }
+    try {
+        const res = await siToolsApi.copyQzoneImage({
+            url: cleanUrl || cleanFallback,
+            fallbackUrl: cleanFallback && cleanFallback !== cleanUrl ? cleanFallback : undefined,
+        });
+        if (!res.ok) {
+            ui.toast(res.error || "复制图片失败", "error");
+            return;
+        }
+        if (res.copied) {
+            ui.toast(
+                res.isAnimatedGif
+                    ? "已复制动图首帧到剪贴板（另存为可保留动图）"
+                    : `已复制${label}到剪贴板`,
+                "success",
+            );
+            return;
+        }
+        if (res.fallbackDataUrl) {
+            const pngBase64 = await convertDataUrlToPngBase64(res.fallbackDataUrl);
+            const res2 = await siToolsApi.copyQzoneImage({ pngBase64 });
+            if (res2.ok && res2.copied) {
+                ui.toast(
+                    res.isAnimatedGif
+                        ? "已复制动图首帧到剪贴板（另存为可保留动图）"
+                        : `已复制${label}到剪贴板`,
+                    "success",
+                );
+                return;
+            }
+            ui.toast(res2.error || "写入剪贴板失败", "error");
+            return;
+        }
+        ui.toast("复制图片失败", "error");
+    }
+    catch (err) {
+        ui.toast(err instanceof Error ? err.message : "复制图片失败", "error");
+    }
+}
+
+async function saveQzoneMediaSafe(
+    url: string,
+    mediaType: "image" | "video",
+    fallbackUrl?: string,
+): Promise<void> {
+    const cleanUrl = (url || "").trim();
+    const cleanFallback = (fallbackUrl || "").trim();
+    if (!cleanUrl && !cleanFallback) {
+        ui.toast("未找到可保存的媒体地址", "error");
+        return;
+    }
+    try {
+        const res = await siToolsApi.saveQzoneMedia({
+            url: cleanUrl || cleanFallback,
+            fallbackUrl: cleanFallback && cleanFallback !== cleanUrl ? cleanFallback : undefined,
+            mediaType,
+        });
+        if (res.cancelled) {
+            return;
+        }
+        if (res.ok) {
+            ui.toast(mediaType === "video" ? "视频已保存" : "图片已保存", "success");
+        }
+        else {
+            ui.toast(res.error || "保存失败", "error");
+        }
+    }
+    catch (err) {
+        ui.toast(err instanceof Error ? err.message : "保存失败", "error");
     }
 }
 
@@ -2156,6 +2286,7 @@ interface FeedStreamState {
     loading: boolean;
     error: string;
     savedScrollTop: number;
+    emptyPageStreak: number;
 }
 
 function createEmptyStream(kind: "public" | "friend"): FeedStreamState {
@@ -2174,6 +2305,7 @@ function createEmptyStream(kind: "public" | "friend"): FeedStreamState {
         loading: false,
         error: "",
         savedScrollTop: 0,
+        emptyPageStreak: 0,
     };
 }
 
@@ -2252,6 +2384,7 @@ export class QzoneRecomDialog {
     private authorAvatarUrl = "";
     private authorFollowed = false;
     private authorMode: "public" | "mainpage" = "public";
+    private authorAllowFallback = true;
     private authorFeeds: QzoneRecomFeedItem[] = [];
     private authorFeedIds = new Set<string>();
     private authorAttachInfo = "";
@@ -2279,6 +2412,7 @@ export class QzoneRecomDialog {
 
     // 空间回忆 / 那年今日
     private memoryMode: "moment" | "feed" = "moment";
+    private memoryEffectiveMode: "moment" | "feed" = "moment";
     private memoryRange: MemoryRangeKey = "1y";
     private memoryMoments: QzoneMemoryMomentItem[] = [];
     private memoryAttachInfo = "";
@@ -2352,6 +2486,25 @@ export class QzoneRecomDialog {
     private searchingTags = false;
     private tagError = "";
 
+    // 异步会话代数、单调请求序号与交互防重锁
+    private sessionGen = 0;
+    private streamSeq: Record<"public" | "friend", number> = { public: 0, friend: 0 };
+    private detailSeq = 0;
+    private authorSeq = 0;
+    private contributeSeq = 0;
+    private followSeq = 0;
+    private memorySeq = 0;
+    private intimateSpacesSeq = 0;
+    private intimateFeedsSeq = 0;
+    private intimateAlbumsSeq = 0;
+    private intimateAlbumMediasSeq = 0;
+    private guestbookSeq = 0;
+    private taptapSeq = 0;
+    private hotTagsSeq = 0;
+    private tagSearchSeq = 0;
+    private tagFeedsSeq = 0;
+    private pendingMutations = new Set<string>();
+
     private get curStream(): FeedStreamState {
         return this.streams[this.activeTab === "friend" ? "friend" : "public"];
     }
@@ -2360,6 +2513,10 @@ export class QzoneRecomDialog {
         if (this.activeMenuEl && e.target instanceof Node && !this.activeMenuEl.contains(e.target)) {
             this.closeContextMenu();
         }
+    };
+
+    private readonly onMenuPassiveDismiss = (): void => {
+        this.closeContextMenu();
     };
 
     private readonly onDialogKeyDown = (e: KeyboardEvent): void => {
@@ -2477,9 +2634,14 @@ export class QzoneRecomDialog {
         if (!this.ensureSelfUinPromise) {
             this.ensureSelfUinPromise = siToolsApi.getStatus()
                 .then(st => {
-                    if (st.selfUin) {
-                        this.selfUin = st.selfUin;
-                        this.selfAvatarUrl = `https://q1.qlogo.cn/g?b=qq&nk=${st.selfUin}&s=100`;
+                    const normalized = normalizeNumericId(st.selfUin);
+                    if (normalized) {
+                        const changed = !this.selfUin;
+                        this.selfUin = normalized;
+                        this.selfAvatarUrl = `https://q1.qlogo.cn/g?b=qq&nk=${normalized}&s=100`;
+                        if (changed && this.isOpen() && !this.dockHandle?.isMinimized()) {
+                            this.render();
+                        }
                     }
                     return this.selfUin;
                 })
@@ -2660,6 +2822,7 @@ export class QzoneRecomDialog {
     }
 
     close(): void {
+        this.sessionGen += 1;
         this.closeContextMenu();
         this.closeModal();
         this.closeLightbox();
@@ -2685,7 +2848,31 @@ export class QzoneRecomDialog {
         }
     }
 
+    private resetLoadingFlags(): void {
+        this.streams.public.loading = false;
+        this.streams.friend.loading = false;
+        this.loadingDetail = false;
+        this.sendingComment = false;
+        this.loadingAuthor = false;
+        this.loadingContribute = false;
+        this.loadingFollows = false;
+        this.loadingMemory = false;
+        this.loadingIntimateSpaces = false;
+        this.loadingIntimateFeeds = false;
+        this.loadingIntimateAlbums = false;
+        this.loadingIntimateAlbum = false;
+        this.loadingGuestbook = false;
+        this.sendingGuestbook = false;
+        this.loadingTaptap = false;
+        this.loadingTag = false;
+        this.loadingHotTags = false;
+        this.searchingTags = false;
+    }
+
     dispose(): void {
+        this.sessionGen += 1;
+        this.pendingMutations.clear();
+        this.resetLoadingFlags();
         if (this.windowKeyBound) {
             window.removeEventListener("keydown", this.onDialogKeyDown, true);
             this.windowKeyBound = false;
@@ -2818,6 +3005,13 @@ export class QzoneRecomDialog {
         if (this.dialogEl && this.dialogEl.isConnected) {
             return this.dialogEl;
         }
+        if (this.dockHandle) {
+            this.dockHandle.destroy();
+            this.dockHandle = null;
+        }
+        this.dialogEl?.remove();
+        this.dialogEl = null;
+        this.shellEl = null;
         const dlg = document.createElement("dialog");
         dlg.className = "sitools-qzone-dialog";
         dlg.tabIndex = -1;
@@ -2850,6 +3044,11 @@ export class QzoneRecomDialog {
             }
         });
         dlg.addEventListener("cancel", e => {
+            if (this.activeMenuEl) {
+                e.preventDefault();
+                this.closeContextMenu();
+                return;
+            }
             if (this.lightboxEl) {
                 e.preventDefault();
                 this.closeLightbox();
@@ -2866,6 +3065,8 @@ export class QzoneRecomDialog {
             }
         });
         dlg.addEventListener("close", () => {
+            this.sessionGen += 1;
+            this.resetLoadingFlags();
             this.dockHandle?.notifyClosed();
             this.closeContextMenu();
             this.closeModal();
@@ -2937,16 +3138,16 @@ export class QzoneRecomDialog {
                 }
             },
             onEscape: () => {
+                if (this.activeMenuEl) {
+                    this.closeContextMenu();
+                    return;
+                }
                 if (this.lightboxEl) {
                     this.closeLightbox();
                     return;
                 }
                 if (this.modalEl) {
                     this.closeModal();
-                    return;
-                }
-                if (this.activeMenuEl) {
-                    this.closeContextMenu();
                     return;
                 }
                 if (this.viewMode !== "list") {
@@ -2964,6 +3165,8 @@ export class QzoneRecomDialog {
         this.activeMenuEl = null;
         if (this.menuListenerBound) {
             document.removeEventListener("mousedown", this.onGlobalMouseDown, true);
+            window.removeEventListener("blur", this.onMenuPassiveDismiss);
+            window.removeEventListener("resize", this.onMenuPassiveDismiss);
             this.menuListenerBound = false;
         }
     }
@@ -2974,7 +3177,7 @@ export class QzoneRecomDialog {
     }
 
     private showPopoverMenu(
-        anchor: HTMLElement,
+        anchor: HTMLElement | { x: number; y: number },
         items: Array<
             | {
                 label: string;
@@ -3088,28 +3291,154 @@ export class QzoneRecomDialog {
             menu.append(btn);
         }
 
-        const rect = anchor.getBoundingClientRect();
         document.body.append(menu);
         const menuRect = menu.getBoundingClientRect();
-        const left = Math.max(8, Math.min(window.innerWidth - menuRect.width - 8, rect.right - menuRect.width));
-        const spaceBelow = window.innerHeight - rect.bottom - 8;
-        const spaceAbove = rect.top - 8;
-        let top = rect.bottom + 6;
-        if (menuRect.height + 6 > spaceBelow && spaceAbove > spaceBelow) {
-            top = Math.max(8, rect.top - menuRect.height - 6);
-            menu.style.transformOrigin = "bottom right";
+        let left = 8;
+        let top = 8;
+        if (anchor instanceof HTMLElement) {
+            const rect = anchor.getBoundingClientRect();
+            left = Math.max(8, Math.min(window.innerWidth - menuRect.width - 8, rect.right - menuRect.width));
+            const spaceBelow = window.innerHeight - rect.bottom - 8;
+            const spaceAbove = rect.top - 8;
+            if (menuRect.height + 6 > spaceBelow && spaceAbove > spaceBelow) {
+                top = Math.max(8, rect.top - menuRect.height - 6);
+                menu.style.transformOrigin = "bottom right";
+            }
+            else {
+                top = Math.max(8, Math.min(window.innerHeight - menuRect.height - 8, rect.bottom + 6));
+                menu.style.transformOrigin = "top right";
+            }
         }
         else {
-            top = Math.max(8, Math.min(window.innerHeight - menuRect.height - 8, rect.bottom + 6));
-            menu.style.transformOrigin = "top right";
+            const flipX = anchor.x + menuRect.width + 10 > window.innerWidth;
+            const flipY = anchor.y + menuRect.height + 10 > window.innerHeight;
+            left = flipX
+                ? Math.max(8, anchor.x - menuRect.width - 4)
+                : Math.min(window.innerWidth - menuRect.width - 8, anchor.x + 4);
+            top = flipY
+                ? Math.max(8, anchor.y - menuRect.height - 4)
+                : Math.min(window.innerHeight - menuRect.height - 8, anchor.y + 4);
+            menu.style.transformOrigin = `${flipY ? "bottom" : "top"} ${flipX ? "right" : "left"}`;
         }
         menu.style.left = `${Math.round(left)}px`;
         menu.style.top = `${Math.round(top)}px`;
         this.activeMenuEl = menu;
         if (!this.menuListenerBound) {
             document.addEventListener("mousedown", this.onGlobalMouseDown, true);
+            window.addEventListener("blur", this.onMenuPassiveDismiss);
+            window.addEventListener("resize", this.onMenuPassiveDismiss);
             this.menuListenerBound = true;
         }
+    }
+
+    private openMediaContextMenu(
+        e: MouseEvent,
+        media: QzoneRecomMediaItem,
+        opts?: {
+            overrideImageUrl?: string;
+            inLightbox?: boolean;
+            onOpenLightbox?: () => void;
+        },
+    ): void {
+        e.preventDefault();
+        e.stopPropagation();
+
+        const isVideo = media.type === "video";
+        const imgUrl = (opts?.overrideImageUrl || media.originUrl || media.thumbUrl || "").trim();
+        const fallbackCandidate = opts?.overrideImageUrl
+            ? (media.originUrl || media.thumbUrl || "").trim()
+            : (media.thumbUrl || "").trim();
+        const fallbackImgUrl = fallbackCandidate && fallbackCandidate !== imgUrl
+            ? fallbackCandidate
+            : undefined;
+        const videoUrl = (media.videoUrl || "").trim();
+
+        const items: Parameters<QzoneRecomDialog["showPopoverMenu"]>[1] = [];
+        if (isVideo) {
+            if (videoUrl) {
+                items.push({
+                    icon: ICON_MENU_LINK,
+                    label: "复制视频链接",
+                    hint: opts?.inLightbox ? "Ctrl+C" : undefined,
+                    onClick: () => void copyTextSafe(videoUrl, "已复制视频链接"),
+                });
+            }
+            if (imgUrl) {
+                items.push({
+                    icon: ICON_MENU_IMAGE,
+                    label: "复制封面图片",
+                    onClick: () => void copyQzoneImageSafe(imgUrl, fallbackImgUrl, "封面图片"),
+                });
+            }
+            if (videoUrl) {
+                items.push({
+                    icon: ICON_MENU_DOWNLOAD,
+                    label: "另存为视频...",
+                    onClick: () => void saveQzoneMediaSafe(videoUrl, "video"),
+                });
+            }
+            if (!opts?.inLightbox && opts?.onOpenLightbox) {
+                items.push({
+                    icon: ICON_MENU_ZOOM,
+                    label: "播放视频",
+                    onClick: () => opts.onOpenLightbox?.(),
+                });
+            }
+            const extTarget = videoUrl || imgUrl;
+            if (extTarget) {
+                if (items.length > 0) {
+                    items.push("sep");
+                }
+                items.push({
+                    icon: ICON_EXTERNAL,
+                    label: "在浏览器打开",
+                    onClick: () => void siToolsApi.openExternalUrl(extTarget),
+                });
+            }
+        }
+        else {
+            const isSr = Boolean(opts?.overrideImageUrl);
+            if (imgUrl) {
+                items.push({
+                    icon: ICON_MENU_IMAGE,
+                    label: isSr ? "复制超分图片" : "复制图片",
+                    hint: opts?.inLightbox ? "Ctrl+C" : undefined,
+                    onClick: () => void copyQzoneImageSafe(imgUrl, fallbackImgUrl, isSr ? "超分图片" : "图片"),
+                });
+                items.push({
+                    icon: ICON_MENU_LINK,
+                    label: isSr ? "复制超分图片链接" : "复制图片链接",
+                    onClick: () => void copyTextSafe(imgUrl, isSr ? "已复制超分图片链接" : "已复制图片链接"),
+                });
+                items.push({
+                    icon: ICON_MENU_DOWNLOAD,
+                    label: isSr ? "另存为超分图片..." : "另存为图片...",
+                    onClick: () => void saveQzoneMediaSafe(imgUrl, "image", fallbackImgUrl),
+                });
+            }
+            if (!opts?.inLightbox && opts?.onOpenLightbox) {
+                items.push({
+                    icon: ICON_MENU_ZOOM,
+                    label: "查看大图",
+                    onClick: () => opts.onOpenLightbox?.(),
+                });
+            }
+            if (imgUrl) {
+                if (items.length > 0) {
+                    items.push("sep");
+                }
+                items.push({
+                    icon: ICON_EXTERNAL,
+                    label: "在浏览器打开",
+                    onClick: () => void siToolsApi.openExternalUrl(imgUrl),
+                });
+            }
+        }
+
+        if (items.length === 0) {
+            return;
+        }
+        this.showPopoverMenu({ x: e.clientX, y: e.clientY }, items);
     }
 
     private openInfoModal(): void {
@@ -3287,24 +3616,37 @@ export class QzoneRecomDialog {
                 return;
             submitBtn.disabled = true;
             submitBtn.textContent = "发表中...";
-            const res = await siToolsApi.publishQzoneMood({
-                content,
-                visibility,
-                contributeToPublic: visibility === 1 && contributeChecked,
-            });
-            if (!res.ok) {
-                ui.toast(res.error || "发表说说失败", "error");
-                submitBtn.disabled = false;
-                submitBtn.textContent = "发表";
-                return;
+            let succeeded = false;
+            try {
+                const res = await siToolsApi.publishQzoneMood({
+                    content,
+                    visibility,
+                    contributeToPublic: visibility === 1 && contributeChecked,
+                });
+                if (!res.ok) {
+                    ui.toast(res.error || "发表说说失败", "error");
+                    return;
+                }
+                succeeded = true;
+                ui.toast(res.message || "说说发表成功", "success");
+                if (this.modalEl === backdrop) {
+                    this.closeModal();
+                }
+                if (this.viewMode === "contribute") {
+                    void this.loadContributeFeeds(true);
+                }
+                else if (this.activeTab === "friend" && this.viewMode === "list") {
+                    void this.loadFeeds(true);
+                }
             }
-            ui.toast(res.message || "说说发表成功", "success");
-            this.closeModal();
-            if (this.viewMode === "contribute") {
-                void this.loadContributeFeeds(true);
+            catch (err) {
+                ui.toast(err instanceof Error ? err.message : "发表说说失败", "error");
             }
-            else if (this.activeTab === "friend" && this.viewMode === "list") {
-                void this.loadFeeds(true);
+            finally {
+                if (!succeeded && this.modalEl === backdrop) {
+                    submitBtn.disabled = !textarea.value.trim();
+                    submitBtn.textContent = "发表";
+                }
             }
         });
 
@@ -3392,24 +3734,37 @@ export class QzoneRecomDialog {
         submitBtn.addEventListener("click", async () => {
             submitBtn.disabled = true;
             submitBtn.textContent = "转发中...";
-            const res = await siToolsApi.forwardQzoneFeed({
-                unionIdBase64: feed.unionIdBase64,
-                recomInfoBase64: feed.recomInfoBase64,
-                reason: textarea.value.trim(),
-                alsoComment,
-            });
-            if (!res.ok) {
-                ui.toast(res.error || "转发说说失败", "error");
-                submitBtn.disabled = false;
-                submitBtn.textContent = "确认转发";
-                return;
+            let succeeded = false;
+            try {
+                const res = await siToolsApi.forwardQzoneFeed({
+                    unionIdBase64: feed.unionIdBase64,
+                    recomInfoBase64: feed.recomInfoBase64,
+                    reason: textarea.value.trim(),
+                    alsoComment,
+                });
+                if (!res.ok) {
+                    ui.toast(res.error || "转发说说失败", "error");
+                    return;
+                }
+                succeeded = true;
+                this.mutateFeedAcrossLists(feed.feedId, f => {
+                    f.shareCount += 1;
+                });
+                ui.toast(res.message || "已转发到我的 QQ 空间", "success");
+                if (this.modalEl === backdrop) {
+                    this.closeModal();
+                }
+                this.render();
             }
-            this.mutateFeedAcrossLists(feed.feedId, f => {
-                f.shareCount += 1;
-            });
-            ui.toast(res.message || "已转发到我的 QQ 空间", "success");
-            this.closeModal();
-            this.render();
+            catch (err) {
+                ui.toast(err instanceof Error ? err.message : "转发说说失败", "error");
+            }
+            finally {
+                if (!succeeded && this.modalEl === backdrop) {
+                    submitBtn.disabled = false;
+                    submitBtn.textContent = "确认转发";
+                }
+            }
         });
 
         foot.append(cancelBtn, submitBtn);
@@ -3431,7 +3786,7 @@ export class QzoneRecomDialog {
                 label: "留言板与贴贴",
                 desc: "查看空间留言与好友贴贴榜",
                 chevron: true,
-                onClick: () => this.openGuestbookView(this.selfUin, "我的空间", this.selfAvatarUrl, "messages"),
+                onClick: () => this.openToSubView("guestbook"),
             },
             {
                 icon: ICON_HASH_TAG,
@@ -3513,7 +3868,7 @@ export class QzoneRecomDialog {
 
     private openShareMenu(anchor: HTMLElement, feed: QzoneRecomFeedItem): void {
         const items: Parameters<QzoneRecomDialog["showPopoverMenu"]>[1] = [];
-        if (feed.unionIdBase64) {
+        if (feed.unionIdBase64 && !feed.intimateSpaceId) {
             items.push({
                 icon: ICON_SHARE,
                 label: "转发到我的空间",
@@ -3536,6 +3891,7 @@ export class QzoneRecomDialog {
     }
 
     private closeLightbox(): void {
+        this.closeContextMenu();
         this.lightboxSessionId += 1;
         if (this.lightboxKeyHandler) {
             window.removeEventListener("keydown", this.lightboxKeyHandler, true);
@@ -3568,6 +3924,7 @@ export class QzoneRecomDialog {
 
         const overlay = document.createElement("div");
         overlay.className = "sitools-qz-lightbox";
+        overlay.tabIndex = -1;
 
         const sleep = (ms: number): Promise<void> => new Promise(resolve => setTimeout(resolve, ms));
 
@@ -3653,6 +4010,7 @@ export class QzoneRecomDialog {
         };
 
         const renderSlide = (): void => {
+            this.closeContextMenu();
             releaseMediaNodes(overlay);
             overlay.replaceChildren();
             const item = items[currentIdx]!;
@@ -3701,6 +4059,9 @@ export class QzoneRecomDialog {
                 video.controls = true;
                 video.autoplay = true;
                 video.addEventListener("click", e => e.stopPropagation());
+                video.addEventListener("contextmenu", e => {
+                    this.openMediaContextMenu(e, item, { inLightbox: true });
+                });
                 overlay.append(top, video);
             }
             else {
@@ -3709,7 +4070,28 @@ export class QzoneRecomDialog {
                 img.src = activeUrl;
                 img.alt = "";
                 img.referrerPolicy = "no-referrer";
+                const fbCandidates = Array.from(
+                    new Set(
+                        [
+                            isShowingSr ? origUrl : "",
+                            item.thumbUrl && item.thumbUrl !== activeUrl ? item.thumbUrl : "",
+                        ].filter(u => Boolean(u) && u !== activeUrl),
+                    ),
+                );
+                let fbIdx = 0;
+                img.onerror = () => {
+                    if (fbIdx < fbCandidates.length) {
+                        const nextFb = fbCandidates[fbIdx++]!;
+                        img.src = nextFb;
+                    }
+                };
                 img.addEventListener("click", e => e.stopPropagation());
+                img.addEventListener("contextmenu", e => {
+                    this.openMediaContextMenu(e, item, {
+                        overrideImageUrl: isShowingSr && srInfo ? srInfo.srUrl : undefined,
+                        inLightbox: true,
+                    });
+                });
                 overlay.append(top, img);
             }
 
@@ -3776,14 +4158,53 @@ export class QzoneRecomDialog {
                 }
             }
 
+            const fallbackImgUrl = isShowingSr
+                ? (origUrl && origUrl !== activeUrl ? origUrl : undefined)
+                : (item.thumbUrl && item.thumbUrl !== activeUrl ? item.thumbUrl : undefined);
+
+            if (item.type !== "video") {
+                const copyImgBtn = document.createElement("button");
+                copyImgBtn.type = "button";
+                copyImgBtn.className = "sitools-qz-lightbox__pill";
+                copyImgBtn.title = "复制图片到剪贴板 (Ctrl+C)";
+                copyImgBtn.textContent = isShowingSr ? "复制超分图" : "复制图片";
+                copyImgBtn.addEventListener("click", e => {
+                    e.stopPropagation();
+                    void copyQzoneImageSafe(
+                        activeUrl,
+                        fallbackImgUrl,
+                        isShowingSr ? "超分图片" : "图片",
+                    );
+                });
+                bottom.append(copyImgBtn);
+            }
+
             const copyUrlBtn = document.createElement("button");
             copyUrlBtn.type = "button";
             copyUrlBtn.className = "sitools-qz-lightbox__pill";
-            copyUrlBtn.textContent = isShowingSr ? "复制超分链接" : (item.type === "video" ? "复制视频链接" : "复制图片链接");
+            copyUrlBtn.textContent = isShowingSr ? "复制超分链接" : "复制链接";
             copyUrlBtn.addEventListener("click", e => {
                 e.stopPropagation();
                 const target = item.type === "video" && item.videoUrl ? item.videoUrl : activeUrl;
                 void copyTextSafe(target, isShowingSr ? "已复制 AI 超分图片链接" : "已复制媒体链接");
+            });
+
+            const saveBtn = document.createElement("button");
+            saveBtn.type = "button";
+            saveBtn.className = "sitools-qz-lightbox__pill";
+            saveBtn.textContent = "保存";
+            saveBtn.addEventListener("click", e => {
+                e.stopPropagation();
+                if (item.type === "video" && item.videoUrl) {
+                    void saveQzoneMediaSafe(item.videoUrl, "video");
+                }
+                else {
+                    void saveQzoneMediaSafe(
+                        activeUrl,
+                        "image",
+                        fallbackImgUrl,
+                    );
+                }
             });
 
             const openBrowserBtn = document.createElement("button");
@@ -3795,7 +4216,7 @@ export class QzoneRecomDialog {
                 const target = item.type === "video" && item.videoUrl ? item.videoUrl : activeUrl;
                 void siToolsApi.openExternalUrl(target);
             });
-            bottom.append(copyUrlBtn, openBrowserBtn);
+            bottom.append(copyUrlBtn, saveBtn, openBrowserBtn);
             overlay.append(bottom);
         };
 
@@ -3806,6 +4227,62 @@ export class QzoneRecomDialog {
         });
 
         this.lightboxKeyHandler = (e: KeyboardEvent) => {
+            if (
+                !this.isOpen()
+                || this.dockHandle?.isMinimized()
+                || !this.lightboxEl?.isConnected
+                || this.lightboxSessionId !== sessionId
+            ) {
+                return;
+            }
+            const active = document.activeElement;
+            if (
+                active instanceof HTMLInputElement
+                || active instanceof HTMLTextAreaElement
+                || active instanceof HTMLSelectElement
+                || (active instanceof HTMLElement && active.isContentEditable)
+            ) {
+                return;
+            }
+            const focusInsideDialog = Boolean(
+                (active instanceof Node && this.dialogEl?.contains(active))
+                || active === document.body
+                || active === document.documentElement
+                || active === null,
+            );
+            if (!focusInsideDialog) {
+                return;
+            }
+            if ((e.ctrlKey || e.metaKey) && !e.altKey && !e.shiftKey && e.key.toLowerCase() === "c") {
+                const selText = window.getSelection?.()?.toString();
+                if (selText && selText.length > 0) {
+                    return;
+                }
+                const item = items[currentIdx];
+                if (!item) {
+                    return;
+                }
+                e.preventDefault();
+                e.stopPropagation();
+                if (item.type === "video" && item.videoUrl) {
+                    void copyTextSafe(item.videoUrl, "已复制视频链接");
+                }
+                else {
+                    const srInfo = srCache.get(currentIdx);
+                    const isShowingSr = Boolean(srInfo && !showingOrigin.has(currentIdx));
+                    const origUrl = item.originUrl || item.thumbUrl;
+                    const targetUrl = isShowingSr && srInfo ? srInfo.srUrl : origUrl;
+                    const fbUrl = isShowingSr
+                        ? (origUrl && origUrl !== targetUrl ? origUrl : undefined)
+                        : (item.thumbUrl && item.thumbUrl !== targetUrl ? item.thumbUrl : undefined);
+                    void copyQzoneImageSafe(
+                        targetUrl,
+                        fbUrl,
+                        isShowingSr ? "超分图片" : "图片",
+                    );
+                }
+                return;
+            }
             if (items.length <= 1) {
                 return;
             }
@@ -3825,12 +4302,21 @@ export class QzoneRecomDialog {
         renderSlide();
         this.shellEl.append(overlay);
         this.lightboxEl = overlay;
+        requestAnimationFrame(() => {
+            if (this.lightboxEl === overlay && overlay.isConnected) {
+                try {
+                    overlay.focus({ preventScroll: true });
+                }
+                catch {}
+            }
+        });
     }
 
     private openFeedMenu(anchor: HTMLElement, feed: QzoneRecomFeedItem): void {
         const items: Parameters<QzoneRecomDialog["showPopoverMenu"]>[1] = [];
+        const hasNumericUin = /^\d+$/.test(feed.uin);
 
-        if (this.activeTab === "public" && this.viewMode !== "author") {
+        if (this.activeTab === "public" && this.viewMode !== "author" && !feed.intimateSpaceId) {
             items.push({
                 icon: ICON_MENU_DISLIKE,
                 label: "不感兴趣",
@@ -3838,7 +4324,7 @@ export class QzoneRecomDialog {
                 onClick: () => void this.dislikeFeed(feed),
             });
         }
-        if (feed.unionIdBase64) {
+        if (feed.unionIdBase64 && !feed.intimateSpaceId) {
             items.push({
                 icon: ICON_SHARE,
                 label: "转发到空间",
@@ -3850,7 +4336,7 @@ export class QzoneRecomDialog {
                 onClick: () => void this.favFeed(feed),
             });
         }
-        if (feed.uin && this.viewMode !== "author") {
+        if (hasNumericUin && this.viewMode !== "author") {
             items.push({
                 icon: ICON_MENU_USER,
                 label: "查看 Ta 的主页",
@@ -3882,7 +4368,7 @@ export class QzoneRecomDialog {
                 onClick: () => void siToolsApi.openExternalUrl(feed.feedUrl),
             });
         }
-        if (feed.uin) {
+        if (hasNumericUin) {
             items.push({
                 icon: ICON_MENU_COPY,
                 label: "复制 QQ 号",
@@ -3890,7 +4376,7 @@ export class QzoneRecomDialog {
                 onClick: () => void copyTextSafe(feed.uin, "已复制对方 QQ 号"),
             });
         }
-        if (this.activeTab === "public" && feed.uin && feed.uin !== this.selfUin) {
+        if (this.activeTab === "public" && !feed.intimateSpaceId && hasNumericUin && feed.uin !== this.selfUin) {
             items.push("sep");
             items.push({
                 icon: ICON_MENU_BLOCK,
@@ -3949,20 +4435,43 @@ export class QzoneRecomDialog {
         this.loadMoreBtnEl = null;
 
         if (s.hasMore) {
+            if (s.error) {
+                const errHint = document.createElement("div");
+                errHint.style.cssText = "font-size:12px;color:#ef4444;";
+                errHint.textContent = s.error;
+                this.footerEl.append(errHint);
+            }
             const moreBtn = document.createElement("button");
             moreBtn.type = "button";
             moreBtn.className = "sitools-qz-load-btn";
             moreBtn.disabled = s.loading;
-            moreBtn.textContent = s.loading ? "正在加载更多..." : "加载更多动态";
-            moreBtn.addEventListener("click", () => void this.loadFeeds(false));
+            moreBtn.textContent = s.loading
+                ? "正在加载更多..."
+                : s.error
+                    ? "重试加载更多"
+                    : "加载更多动态";
+            moreBtn.addEventListener("click", () => {
+                s.error = "";
+                s.emptyPageStreak = 0;
+                void this.loadFeeds(false);
+            });
             this.footerEl.append(moreBtn);
             this.loadMoreBtnEl = moreBtn;
 
-            if (this.config.autoLoadMore && !s.loading) {
+            if (this.config.autoLoadMore && !s.loading && !s.error && s.emptyPageStreak < 2) {
                 const scrollRoot = this.scrollEl;
                 this.sentinelObserver = new IntersectionObserver(
                     entries => {
-                        if (entries.some(e => e.isIntersecting) && !this.curStream.loading && this.curStream.hasMore && this.isOpen()) {
+                        const cur = this.curStream;
+                        if (
+                            entries.some(e => e.isIntersecting)
+                            && !cur.loading
+                            && !cur.error
+                            && cur.hasMore
+                            && cur.emptyPageStreak < 2
+                            && this.isOpen()
+                            && !this.dockHandle?.isMinimized()
+                        ) {
                             void this.loadFeeds(false);
                         }
                     },
@@ -4012,6 +4521,11 @@ export class QzoneRecomDialog {
                     break;
                 }
                 removedHeight += firstCard.offsetHeight + listGap;
+                if (this.mediaObserver) {
+                    for (const img of firstCard.querySelectorAll<HTMLImageElement>("img[data-qz-src]")) {
+                        this.mediaObserver.unobserve(img);
+                    }
+                }
                 releaseMediaNodes(firstCard);
                 firstCard.remove();
             }
@@ -4101,7 +4615,13 @@ export class QzoneRecomDialog {
             void this.loadIntimateAlbumMedias(true);
         }
         else if (this.viewMode === "tag") {
-            void this.loadTagFeeds(true);
+            if (this.tagId || this.tagName) {
+                void this.loadTagFeeds(true);
+            }
+            else {
+                this.hotTagsLoaded = false;
+                void this.loadHotTags();
+            }
         }
         else if (this.activeTab === "memory") {
             void this.loadMemoryMoments(true);
@@ -4164,15 +4684,19 @@ export class QzoneRecomDialog {
         }
         const targetTab: "public" | "friend" = this.activeTab;
         const s = this.streams[targetTab];
-        if (s.loading) {
+        if (!reset && s.loading) {
             return;
         }
+        const mySession = this.sessionGen;
+        const mySeq = ++this.streamSeq[targetTab];
+        const prevAttach = reset ? "" : s.attachInfo;
         s.loading = true;
         if (reset) {
             s.error = "";
             s.attachInfo = "";
             s.refreshId = "";
             s.hasMore = true;
+            s.emptyPageStreak = 0;
             if (s.feeds.length === 0) {
                 this.render();
             }
@@ -4181,6 +4705,7 @@ export class QzoneRecomDialog {
             }
         }
         else {
+            s.error = "";
             this.disconnectSentinel();
             this.syncListChrome();
         }
@@ -4189,13 +4714,16 @@ export class QzoneRecomDialog {
         const newlyAdded: QzoneRecomFeedItem[] = [];
         try {
             const reqPayload = {
-                attachInfo: reset ? "" : s.attachInfo,
+                attachInfo: prevAttach,
                 refreshId: reset ? "" : s.refreshId,
                 filterAds: this.config.filterAds,
             };
             const res = targetTab === "friend"
                 ? await siToolsApi.getQzoneFriendFeeds(reqPayload)
                 : await siToolsApi.getQzoneRecomFeeds(reqPayload);
+            if (this.sessionGen !== mySession || this.streamSeq[targetTab] !== mySeq) {
+                return;
+            }
             if (!res.ok) {
                 s.error = res.error || (targetTab === "friend" ? "拉取好友动态失败" : "拉取空友爱看动态失败");
                 if (!reset) {
@@ -4214,7 +4742,7 @@ export class QzoneRecomDialog {
                 s.footerText = res.footerText;
             s.attachInfo = res.attachInfo;
             s.refreshId = res.refreshId;
-            s.hasMore = res.hasMore;
+            s.hasMore = Boolean(res.hasMore && res.attachInfo && (reset || res.attachInfo !== prevAttach));
 
             if (reset) {
                 s.feeds = [];
@@ -4229,27 +4757,37 @@ export class QzoneRecomDialog {
                     newlyAdded.push(item);
                 }
             }
-            if (!reset && newlyAdded.length === 0 && !res.attachInfo) {
-                s.hasMore = false;
+            if (newlyAdded.length === 0) {
+                s.emptyPageStreak += 1;
+                if (!reset && !res.attachInfo) {
+                    s.hasMore = false;
+                }
+            }
+            else {
+                s.emptyPageStreak = 0;
             }
             s.error = "";
             succeeded = true;
         }
         catch (err) {
+            if (this.sessionGen !== mySession || this.streamSeq[targetTab] !== mySeq) {
+                return;
+            }
             const msg = err instanceof Error ? err.message : String(err);
             rendererLog.warn(`loadFeeds(${targetTab}) error: ${msg}`);
             s.error = msg || "拉取动态失败";
         }
         finally {
-            s.loading = false;
-            if (!this.isOpen() || this.activeTab !== targetTab) {
-                return;
-            }
-            if (!reset && this.viewMode === "list" && this.feedListEl?.isConnected) {
-                this.appendFeedsIncrementally(newlyAdded);
-            }
-            else if (this.viewMode === "list") {
-                this.render({ scrollToTop: reset && succeeded });
+            if (this.sessionGen === mySession && this.streamSeq[targetTab] === mySeq) {
+                s.loading = false;
+                if (this.isOpen() && this.activeTab === targetTab) {
+                    if (!reset && this.viewMode === "list" && this.feedListEl?.isConnected) {
+                        this.appendFeedsIncrementally(newlyAdded);
+                    }
+                    else if (this.viewMode === "list") {
+                        this.render({ scrollToTop: reset && succeeded });
+                    }
+                }
             }
         }
     }
@@ -4333,6 +4871,7 @@ export class QzoneRecomDialog {
         this.authorAvatarUrl = avatarUrl || `https://q1.qlogo.cn/g?b=qq&nk=${uin}&s=100`;
         this.authorFollowed = isFollowed;
         this.authorMode = preferredMode ?? (this.activeTab === "friend" ? "mainpage" : "public");
+        this.authorAllowFallback = !preferredMode;
         this.authorFeeds = [];
         this.authorFeedIds.clear();
         this.authorAttachInfo = "";
@@ -4344,10 +4883,14 @@ export class QzoneRecomDialog {
     }
 
     private async loadAuthorFeeds(reset: boolean): Promise<void> {
-        if (!this.authorUin || this.loadingAuthor) {
+        if (!this.authorUin || (!reset && this.loadingAuthor)) {
             return;
         }
+        const mySession = this.sessionGen;
+        const mySeq = ++this.authorSeq;
         const targetUin = this.authorUin;
+        const targetMode = this.authorMode;
+        const allowFallback = this.authorAllowFallback;
         this.loadingAuthor = true;
         if (reset) {
             this.authorError = "";
@@ -4358,9 +4901,10 @@ export class QzoneRecomDialog {
             const res = await siToolsApi.getQzoneAuthorFeeds({
                 hostUin: targetUin,
                 attachInfo: reset ? "" : this.authorAttachInfo,
-                mode: this.authorMode,
+                mode: targetMode,
+                allowFallback,
             });
-            if (this.authorUin !== targetUin)
+            if (this.sessionGen !== mySession || this.authorSeq !== mySeq || this.authorUin !== targetUin)
                 return;
             if (!res.ok) {
                 this.authorError = res.error || "拉取作者动态失败";
@@ -4369,8 +4913,11 @@ export class QzoneRecomDialog {
             this.authorMode = res.mode;
             this.authorAttachInfo = res.attachInfo;
             this.authorHasMore = res.hasMore;
-            if (res.totalCount) {
-                this.authorTotalCount = res.totalCount;
+            if (res.mode === "public") {
+                this.authorTotalCount = res.totalCount || (reset ? 0 : this.authorTotalCount);
+            }
+            else {
+                this.authorTotalCount = 0;
             }
             if (reset) {
                 this.authorFeeds = [];
@@ -4384,12 +4931,16 @@ export class QzoneRecomDialog {
             }
         }
         catch (err) {
+            if (this.sessionGen !== mySession || this.authorSeq !== mySeq)
+                return;
             this.authorError = err instanceof Error ? err.message : String(err);
         }
         finally {
-            this.loadingAuthor = false;
-            if (this.isOpen() && this.viewMode === "author") {
-                this.render({ scrollToTop: reset });
+            if (this.sessionGen === mySession && this.authorSeq === mySeq) {
+                this.loadingAuthor = false;
+                if (this.isOpen() && this.viewMode === "author") {
+                    this.render({ scrollToTop: reset });
+                }
             }
         }
     }
@@ -4406,8 +4957,10 @@ export class QzoneRecomDialog {
     }
 
     private async loadContributeFeeds(reset: boolean): Promise<void> {
-        if (this.loadingContribute)
+        if (!reset && this.loadingContribute)
             return;
+        const mySession = this.sessionGen;
+        const mySeq = ++this.contributeSeq;
         this.loadingContribute = true;
         if (reset) {
             this.contributeError = "";
@@ -4418,6 +4971,8 @@ export class QzoneRecomDialog {
             const res = await siToolsApi.getQzoneContributeFeeds({
                 attachInfo: reset ? "" : this.contributeAttachInfo,
             });
+            if (this.sessionGen !== mySession || this.contributeSeq !== mySeq)
+                return;
             if (!res.ok) {
                 this.contributeError = res.error || "拉取可投稿说说失败";
                 return;
@@ -4438,12 +4993,16 @@ export class QzoneRecomDialog {
             }
         }
         catch (err) {
+            if (this.sessionGen !== mySession || this.contributeSeq !== mySeq)
+                return;
             this.contributeError = err instanceof Error ? err.message : String(err);
         }
         finally {
-            this.loadingContribute = false;
-            if (this.isOpen() && this.viewMode === "contribute") {
-                this.render({ scrollToTop: reset });
+            if (this.sessionGen === mySession && this.contributeSeq === mySeq) {
+                this.loadingContribute = false;
+                if (this.isOpen() && this.viewMode === "contribute") {
+                    this.render({ scrollToTop: reset });
+                }
             }
         }
     }
@@ -4487,15 +5046,17 @@ export class QzoneRecomDialog {
     }
 
     private async loadMemoryMoments(reset: boolean): Promise<void> {
-        if (this.loadingMemory) {
+        if (!reset && this.loadingMemory) {
             return;
         }
+        const mySession = this.sessionGen;
+        const mySeq = ++this.memorySeq;
         this.loadingMemory = true;
-        this.memoryLoadedOnce = true;
         if (reset) {
             this.memoryError = "";
             this.memoryAttachInfo = "";
             this.memoryHasMore = false;
+            this.memoryEffectiveMode = this.memoryMode;
         }
         this.render();
         try {
@@ -4504,11 +5065,18 @@ export class QzoneRecomDialog {
                 attachInfo: reset ? "" : this.memoryAttachInfo,
                 startTime,
                 endTime,
-                mode: this.memoryMode,
+                mode: reset ? this.memoryMode : this.memoryEffectiveMode,
             });
+            if (this.sessionGen !== mySession || this.memorySeq !== mySeq) {
+                return;
+            }
             if (!res.ok) {
                 this.memoryError = res.error || "拉取空间回忆失败";
                 return;
+            }
+            this.memoryLoadedOnce = true;
+            if (res.effectiveMode) {
+                this.memoryEffectiveMode = res.effectiveMode;
             }
             this.memoryAttachInfo = res.attachInfo;
             this.memoryHasMore = res.hasMore;
@@ -4527,12 +5095,17 @@ export class QzoneRecomDialog {
             }
         }
         catch (err) {
+            if (this.sessionGen !== mySession || this.memorySeq !== mySeq) {
+                return;
+            }
             this.memoryError = err instanceof Error ? err.message : String(err);
         }
         finally {
-            this.loadingMemory = false;
-            if (this.isOpen() && this.viewMode === "list" && this.activeTab === "memory") {
-                this.render({ scrollToTop: reset });
+            if (this.sessionGen === mySession && this.memorySeq === mySeq) {
+                this.loadingMemory = false;
+                if (this.isOpen() && this.viewMode === "list" && this.activeTab === "memory") {
+                    this.render({ scrollToTop: reset });
+                }
             }
         }
     }
@@ -4540,28 +5113,35 @@ export class QzoneRecomDialog {
     /* ==================== 亲密空间 ==================== */
 
     private async loadIntimateSpaces(): Promise<void> {
-        if (this.loadingIntimateSpaces) {
-            return;
-        }
+        const mySession = this.sessionGen;
+        const mySeq = ++this.intimateSpacesSeq;
         this.loadingIntimateSpaces = true;
-        this.intimateSpacesLoadedOnce = true;
         this.intimateSpacesError = "";
         this.render();
         try {
             const res = await siToolsApi.getQzoneIntimateSpaces();
+            if (this.sessionGen !== mySession || this.intimateSpacesSeq !== mySeq) {
+                return;
+            }
             if (!res.ok) {
                 this.intimateSpacesError = res.error || "拉取亲密空间列表失败";
                 return;
             }
+            this.intimateSpacesLoadedOnce = true;
             this.intimateSpaces = [...res.spaces];
         }
         catch (err) {
+            if (this.sessionGen !== mySession || this.intimateSpacesSeq !== mySeq) {
+                return;
+            }
             this.intimateSpacesError = err instanceof Error ? err.message : String(err);
         }
         finally {
-            this.loadingIntimateSpaces = false;
-            if (this.isOpen() && this.viewMode === "list" && this.activeTab === "intimate") {
-                this.render();
+            if (this.sessionGen === mySession && this.intimateSpacesSeq === mySeq) {
+                this.loadingIntimateSpaces = false;
+                if (this.isOpen() && this.viewMode === "list" && this.activeTab === "intimate") {
+                    this.render();
+                }
             }
         }
     }
@@ -4587,9 +5167,11 @@ export class QzoneRecomDialog {
 
     private async loadIntimateSpaceHeadAndFeeds(reset: boolean): Promise<void> {
         const space = this.activeIntimateSpace;
-        if (!space || this.loadingIntimateFeeds) {
+        if (!space || (!reset && this.loadingIntimateFeeds)) {
             return;
         }
+        const mySession = this.sessionGen;
+        const mySeq = ++this.intimateFeedsSeq;
         const targetSpaceId = space.spaceId;
         this.loadingIntimateFeeds = true;
         if (reset) {
@@ -4606,7 +5188,11 @@ export class QzoneRecomDialog {
                 attachInfo: reset ? "" : this.intimateFeedsAttachInfo,
             });
             const [headRes, feedsRes] = await Promise.all([headPromise, feedsPromise]);
-            if (this.activeIntimateSpace?.spaceId !== targetSpaceId) {
+            if (
+                this.sessionGen !== mySession
+                || this.intimateFeedsSeq !== mySeq
+                || this.activeIntimateSpace?.spaceId !== targetSpaceId
+            ) {
                 return;
             }
             if (headRes?.ok) {
@@ -4633,21 +5219,28 @@ export class QzoneRecomDialog {
             }
         }
         catch (err) {
+            if (this.sessionGen !== mySession || this.intimateFeedsSeq !== mySeq) {
+                return;
+            }
             this.intimateFeedsError = err instanceof Error ? err.message : String(err);
         }
         finally {
-            this.loadingIntimateFeeds = false;
-            if (this.isOpen() && this.viewMode === "intimate-space") {
-                this.render({ scrollToTop: reset });
+            if (this.sessionGen === mySession && this.intimateFeedsSeq === mySeq) {
+                this.loadingIntimateFeeds = false;
+                if (this.isOpen() && this.viewMode === "intimate-space") {
+                    this.render({ scrollToTop: reset });
+                }
             }
         }
     }
 
     private async loadIntimateAlbums(reset: boolean): Promise<void> {
         const space = this.activeIntimateSpace;
-        if (!space || this.loadingIntimateAlbums) {
+        if (!space || (!reset && this.loadingIntimateAlbums)) {
             return;
         }
+        const mySession = this.sessionGen;
+        const mySeq = ++this.intimateAlbumsSeq;
         const targetSpaceId = space.spaceId;
         this.loadingIntimateAlbums = true;
         if (reset) {
@@ -4660,7 +5253,11 @@ export class QzoneRecomDialog {
                 spaceId: targetSpaceId,
                 attachInfo: reset ? "" : this.intimateAlbumsAttachInfo,
             });
-            if (this.activeIntimateSpace?.spaceId !== targetSpaceId) {
+            if (
+                this.sessionGen !== mySession
+                || this.intimateAlbumsSeq !== mySeq
+                || this.activeIntimateSpace?.spaceId !== targetSpaceId
+            ) {
                 return;
             }
             if (!res.ok) {
@@ -4684,12 +5281,17 @@ export class QzoneRecomDialog {
             }
         }
         catch (err) {
+            if (this.sessionGen !== mySession || this.intimateAlbumsSeq !== mySeq) {
+                return;
+            }
             this.intimateAlbumsError = err instanceof Error ? err.message : String(err);
         }
         finally {
-            this.loadingIntimateAlbums = false;
-            if (this.isOpen() && this.viewMode === "intimate-space") {
-                this.render({ scrollToTop: reset });
+            if (this.sessionGen === mySession && this.intimateAlbumsSeq === mySeq) {
+                this.loadingIntimateAlbums = false;
+                if (this.isOpen() && this.viewMode === "intimate-space") {
+                    this.render({ scrollToTop: reset });
+                }
             }
         }
     }
@@ -4709,9 +5311,11 @@ export class QzoneRecomDialog {
     private async loadIntimateAlbumMedias(reset: boolean): Promise<void> {
         const space = this.activeIntimateSpace;
         const album = this.activeIntimateAlbum;
-        if (!space || !album || this.loadingIntimateAlbum) {
+        if (!space || !album || (!reset && this.loadingIntimateAlbum)) {
             return;
         }
+        const mySession = this.sessionGen;
+        const mySeq = ++this.intimateAlbumMediasSeq;
         const targetAlbumId = album.albumId;
         this.loadingIntimateAlbum = true;
         if (reset) {
@@ -4725,7 +5329,11 @@ export class QzoneRecomDialog {
                 albumId: targetAlbumId,
                 attachInfo: reset ? "" : this.intimateAlbumAttachInfo,
             });
-            if (this.activeIntimateAlbum?.albumId !== targetAlbumId) {
+            if (
+                this.sessionGen !== mySession
+                || this.intimateAlbumMediasSeq !== mySeq
+                || this.activeIntimateAlbum?.albumId !== targetAlbumId
+            ) {
                 return;
             }
             if (!res.ok) {
@@ -4738,9 +5346,9 @@ export class QzoneRecomDialog {
                 this.intimateAlbumMedias = [...res.medias];
             }
             else {
-                const seen = new Set(this.intimateAlbumMedias.map(m => m.originUrl || m.thumbUrl));
+                const seen = new Set(this.intimateAlbumMedias.map(m => m.originUrl || m.thumbUrl || m.videoUrl || ""));
                 for (const m of res.medias) {
-                    const key = m.originUrl || m.thumbUrl;
+                    const key = m.originUrl || m.thumbUrl || m.videoUrl || "";
                     if (key && !seen.has(key)) {
                         seen.add(key);
                         this.intimateAlbumMedias.push(m);
@@ -4749,12 +5357,17 @@ export class QzoneRecomDialog {
             }
         }
         catch (err) {
+            if (this.sessionGen !== mySession || this.intimateAlbumMediasSeq !== mySeq) {
+                return;
+            }
             this.intimateAlbumError = err instanceof Error ? err.message : String(err);
         }
         finally {
-            this.loadingIntimateAlbum = false;
-            if (this.isOpen() && this.viewMode === "intimate-album") {
-                this.render({ scrollToTop: reset });
+            if (this.sessionGen === mySession && this.intimateAlbumMediasSeq === mySeq) {
+                this.loadingIntimateAlbum = false;
+                if (this.isOpen() && this.viewMode === "intimate-album") {
+                    this.render({ scrollToTop: reset });
+                }
             }
         }
     }
@@ -4777,7 +5390,9 @@ export class QzoneRecomDialog {
         headIcon.className = "sitools-qz-modal__head-icon";
         headIcon.innerHTML = ICON_COMMENT;
         const title = document.createElement("span");
-        title.textContent = "评论亲密空间动态";
+        title.textContent = feed.comments.length > 0
+            ? `亲密动态评论 (${feed.commentCount || feed.comments.length})`
+            : "评论亲密空间动态";
         headLeft.append(headIcon, title);
         const closeBtn = document.createElement("button");
         closeBtn.type = "button";
@@ -4789,6 +5404,41 @@ export class QzoneRecomDialog {
         const quote = document.createElement("div");
         quote.className = "sitools-qz-modal__quote";
         quote.textContent = `${feed.nickname}：${feed.content || (feed.media.length > 0 ? `[${feed.media.length} 张照片/视频]` : "亲密动态")}`;
+
+        let existingCmtList: HTMLDivElement | null = null;
+        if (feed.comments.length > 0) {
+            existingCmtList = document.createElement("div");
+            existingCmtList.style.cssText = "max-height:190px;overflow-y:auto;display:flex;flex-direction:column;gap:6px;padding:8px 10px;border-radius:10px;background:var(--fill_light_primary,rgba(0,0,0,0.035));";
+            for (const cmt of feed.comments) {
+                const line = document.createElement("div");
+                line.className = "sitools-qz-preview-line";
+                const uSpan = document.createElement("span");
+                uSpan.className = "sitools-qz-preview-user";
+                uSpan.textContent = cmt.nickname || cmt.uin || "好友";
+                line.append(uSpan, document.createTextNode("："));
+                appendRichText(line, cmt.content);
+                existingCmtList.append(line);
+                for (const rep of cmt.replies) {
+                    const rLine = document.createElement("div");
+                    rLine.className = "sitools-qz-preview-line";
+                    rLine.style.paddingLeft = "12px";
+                    const rUser = document.createElement("span");
+                    rUser.className = "sitools-qz-preview-user";
+                    rUser.textContent = rep.nickname || rep.uin || "好友";
+                    rLine.append(rUser);
+                    if (rep.targetNickname) {
+                        rLine.append(document.createTextNode(" 回复 "));
+                        const tUser = document.createElement("span");
+                        tUser.className = "sitools-qz-preview-user";
+                        tUser.textContent = rep.targetNickname;
+                        rLine.append(tUser);
+                    }
+                    rLine.append(document.createTextNode("："));
+                    appendRichText(rLine, rep.content);
+                    existingCmtList.append(rLine);
+                }
+            }
+        }
 
         const textarea = document.createElement("textarea");
         textarea.className = "sitools-qz-modal__textarea";
@@ -4819,45 +5469,63 @@ export class QzoneRecomDialog {
                 return;
             submitBtn.disabled = true;
             submitBtn.textContent = "发送中...";
-            const res = await siToolsApi.commentQzoneIntimateFeed({
-                spaceId: feed.intimateSpaceId,
-                feedId: feed.feedId,
-                feedUin: feed.uin,
-                appid: feed.appid,
-                createdAt: feed.createdAt,
-                content,
-            });
-            if (!res.ok) {
-                ui.toast(res.error || "发送评论失败", "error");
-                submitBtn.disabled = false;
-                submitBtn.textContent = "发送评论";
-                return;
+            let succeeded = false;
+            try {
+                const res = await siToolsApi.commentQzoneIntimateFeed({
+                    spaceId: feed.intimateSpaceId,
+                    feedId: feed.feedId,
+                    feedUin: feed.uin,
+                    appid: feed.appid,
+                    createdAt: feed.createdAt,
+                    content,
+                });
+                if (!res.ok) {
+                    ui.toast(res.error || "发送评论失败", "error");
+                    return;
+                }
+                succeeded = true;
+                this.mutateFeedAcrossLists(feed.feedId, f => {
+                    f.commentCount += 1;
+                    f.comments = [
+                        ...f.comments,
+                        {
+                            id: String(Date.now()),
+                            uin: this.selfUin,
+                            nickname: "我",
+                            avatarUrl: this.selfAvatarUrl,
+                            content,
+                            createdAt: Math.floor(Date.now() / 1000),
+                            likeCount: 0,
+                            isLiked: false,
+                            images: [],
+                            replies: [],
+                        },
+                    ];
+                });
+                ui.toast(res.message || "评论已发送", "success");
+                if (this.modalEl === backdrop) {
+                    this.closeModal();
+                }
+                this.render();
             }
-            this.mutateFeedAcrossLists(feed.feedId, f => {
-                f.commentCount += 1;
-                f.comments = [
-                    ...f.comments,
-                    {
-                        id: String(Date.now()),
-                        uin: this.selfUin,
-                        nickname: "我",
-                        avatarUrl: this.selfAvatarUrl,
-                        content,
-                        createdAt: Math.floor(Date.now() / 1000),
-                        likeCount: 0,
-                        isLiked: false,
-                        images: [],
-                        replies: [],
-                    },
-                ];
-            });
-            ui.toast(res.message || "评论已发送", "success");
-            this.closeModal();
-            this.render();
+            catch (err) {
+                ui.toast(err instanceof Error ? err.message : "发送评论失败", "error");
+            }
+            finally {
+                if (!succeeded && this.modalEl === backdrop) {
+                    submitBtn.disabled = !textarea.value.trim();
+                    submitBtn.textContent = "发送评论";
+                }
+            }
         });
 
         foot.append(cancelBtn, submitBtn);
-        modal.append(head, quote, textarea, foot);
+        if (existingCmtList) {
+            modal.append(head, quote, existingCmtList, textarea, foot);
+        }
+        else {
+            modal.append(head, quote, textarea, foot);
+        }
         backdrop.append(modal);
         backdrop.addEventListener("click", e => {
             if (e.target === backdrop)
@@ -4905,9 +5573,11 @@ export class QzoneRecomDialog {
     }
 
     private async loadGuestbook(reset: boolean): Promise<void> {
-        if (this.loadingGuestbook) {
+        if (!reset && this.loadingGuestbook) {
             return;
         }
+        const mySession = this.sessionGen;
+        const mySeq = ++this.guestbookSeq;
         const hostUin = this.guestbookHostUin || this.selfUin;
         this.loadingGuestbook = true;
         if (reset) {
@@ -4921,15 +5591,24 @@ export class QzoneRecomDialog {
                 hostUin,
                 attachInfo: reset ? "" : this.guestbookAttachInfo,
             });
-            if (this.guestbookHostUin !== hostUin && hostUin) {
+            if (
+                this.sessionGen !== mySession
+                || this.guestbookSeq !== mySeq
+                || (hostUin && this.guestbookHostUin !== hostUin)
+            ) {
                 return;
             }
             if (!res.ok) {
                 this.guestbookError = res.error || "拉取留言板失败";
                 return;
             }
-            if (res.hostUin && !this.guestbookHostUin) {
-                this.guestbookHostUin = res.hostUin;
+            if (res.hostUin) {
+                if (!this.guestbookHostUin) {
+                    this.guestbookHostUin = res.hostUin;
+                }
+                if (!this.guestbookHostAvatar) {
+                    this.guestbookHostAvatar = `https://q1.qlogo.cn/g?b=qq&nk=${res.hostUin}&s=100`;
+                }
             }
             this.guestbookAttachInfo = res.attachInfo;
             this.guestbookHasMore = res.hasMore;
@@ -4950,12 +5629,17 @@ export class QzoneRecomDialog {
             }
         }
         catch (err) {
+            if (this.sessionGen !== mySession || this.guestbookSeq !== mySeq) {
+                return;
+            }
             this.guestbookError = err instanceof Error ? err.message : String(err);
         }
         finally {
-            this.loadingGuestbook = false;
-            if (this.isOpen() && this.viewMode === "guestbook") {
-                this.render({ scrollToTop: reset });
+            if (this.sessionGen === mySession && this.guestbookSeq === mySeq) {
+                this.loadingGuestbook = false;
+                if (this.isOpen() && this.viewMode === "guestbook") {
+                    this.render({ scrollToTop: reset });
+                }
             }
         }
     }
@@ -4966,6 +5650,7 @@ export class QzoneRecomDialog {
         if (!content || !hostUin || this.sendingGuestbook) {
             return;
         }
+        const mySession = this.sessionGen;
         this.sendingGuestbook = true;
         this.render();
         try {
@@ -4974,28 +5659,41 @@ export class QzoneRecomDialog {
                 content,
                 secret: this.guestbookSecret,
             });
+            if (this.sessionGen !== mySession) {
+                return;
+            }
             if (!res.ok) {
                 ui.toast(res.error || "发送留言失败", "error");
                 return;
+            }
+            const inp = this.shellEl?.querySelector<HTMLInputElement>(".sitools-qz-composer__input");
+            if (inp) {
+                inp.value = "";
             }
             ui.toast(res.message || (this.guestbookSecret ? "悄悄话留言已发送" : "留言已发送"), "success");
             await this.loadGuestbook(true);
         }
         catch (err) {
-            ui.toast(err instanceof Error ? err.message : "发送留言失败", "error");
+            if (this.sessionGen === mySession) {
+                ui.toast(err instanceof Error ? err.message : "发送留言失败", "error");
+            }
         }
         finally {
-            this.sendingGuestbook = false;
-            if (this.isOpen() && this.viewMode === "guestbook") {
-                this.render();
+            if (this.sessionGen === mySession) {
+                this.sendingGuestbook = false;
+                if (this.isOpen() && this.viewMode === "guestbook") {
+                    this.render();
+                }
             }
         }
     }
 
     private async loadTaptapList(reset: boolean): Promise<void> {
-        if (this.loadingTaptap) {
+        if (!reset && this.loadingTaptap) {
             return;
         }
+        const mySession = this.sessionGen;
+        const mySeq = ++this.taptapSeq;
         const hostUin = this.guestbookHostUin || this.selfUin;
         const tabType = this.taptapTabType;
         this.loadingTaptap = true;
@@ -5010,7 +5708,11 @@ export class QzoneRecomDialog {
                 tabType,
                 attachInfo: reset ? "" : this.taptapAttachInfo,
             });
-            if (this.taptapTabType !== tabType) {
+            if (
+                this.sessionGen !== mySession
+                || this.taptapSeq !== mySeq
+                || this.taptapTabType !== tabType
+            ) {
                 return;
             }
             if (!res.ok) {
@@ -5034,12 +5736,17 @@ export class QzoneRecomDialog {
             }
         }
         catch (err) {
+            if (this.sessionGen !== mySession || this.taptapSeq !== mySeq) {
+                return;
+            }
             this.taptapError = err instanceof Error ? err.message : String(err);
         }
         finally {
-            this.loadingTaptap = false;
-            if (this.isOpen() && this.viewMode === "guestbook") {
-                this.render({ scrollToTop: reset });
+            if (this.sessionGen === mySession && this.taptapSeq === mySeq) {
+                this.loadingTaptap = false;
+                if (this.isOpen() && this.viewMode === "guestbook") {
+                    this.render({ scrollToTop: reset });
+                }
             }
         }
     }
@@ -5106,11 +5813,17 @@ export class QzoneRecomDialog {
     }
 
     private async loadHotTags(): Promise<void> {
-        if (this.loadingHotTags)
-            return;
+        const mySession = this.sessionGen;
+        const mySeq = ++this.hotTagsSeq;
         this.loadingHotTags = true;
+        if (this.isOpen() && this.viewMode === "tag") {
+            this.render();
+        }
         try {
             const res = await siToolsApi.searchQzoneTags({ count: 12 });
+            if (this.sessionGen !== mySession || this.hotTagsSeq !== mySeq) {
+                return;
+            }
             if (res.ok && res.tags.length > 0) {
                 this.hotTags = res.tags;
                 this.hotTagsLoaded = true;
@@ -5118,9 +5831,11 @@ export class QzoneRecomDialog {
         }
         catch {}
         finally {
-            this.loadingHotTags = false;
-            if (this.isOpen() && this.viewMode === "tag") {
-                this.render();
+            if (this.sessionGen === mySession && this.hotTagsSeq === mySeq) {
+                this.loadingHotTags = false;
+                if (this.isOpen() && this.viewMode === "tag") {
+                    this.render();
+                }
             }
         }
     }
@@ -5129,6 +5844,8 @@ export class QzoneRecomDialog {
         const clean = keyword.trim().replace(/^#+|#+$/g, "");
         if (!clean)
             return;
+        const mySession = this.sessionGen;
+        const mySeq = ++this.tagSearchSeq;
         this.tagSearchQuery = clean;
         this.searchingTags = true;
         this.tagName = clean;
@@ -5141,7 +5858,7 @@ export class QzoneRecomDialog {
         this.render({ scrollToTop: true });
         try {
             const searched = await siToolsApi.searchQzoneTags({ keyword: clean, count: 10 });
-            if (this.tagSearchQuery !== clean) {
+            if (this.sessionGen !== mySession || this.tagSearchSeq !== mySeq || this.tagSearchQuery !== clean) {
                 return;
             }
             if (searched.ok && searched.tags.length > 0) {
@@ -5156,12 +5873,16 @@ export class QzoneRecomDialog {
             }
         }
         catch {
-            this.tagSearchResults = [];
+            if (this.sessionGen === mySession && this.tagSearchSeq === mySeq) {
+                this.tagSearchResults = [];
+            }
         }
         finally {
-            this.searchingTags = false;
+            if (this.sessionGen === mySession && this.tagSearchSeq === mySeq) {
+                this.searchingTags = false;
+            }
         }
-        if (this.tagSearchQuery !== clean) {
+        if (this.sessionGen !== mySession || this.tagSearchSeq !== mySeq || this.tagSearchQuery !== clean) {
             return;
         }
         await this.loadTagFeeds(true);
@@ -5169,9 +5890,11 @@ export class QzoneRecomDialog {
 
     private async loadTagFeeds(reset: boolean): Promise<void> {
         const queryId = (this.tagId || this.tagName).trim();
-        if (!queryId || this.loadingTag) {
+        if (!queryId || (!reset && this.loadingTag)) {
             return;
         }
+        const mySession = this.sessionGen;
+        const mySeq = ++this.tagFeedsSeq;
         this.loadingTag = true;
         if (reset) {
             this.tagError = "";
@@ -5186,7 +5909,11 @@ export class QzoneRecomDialog {
                 attachInfo: reset ? "" : this.tagAttachInfo,
                 needHead: reset,
             });
-            if ((this.tagId || this.tagName).trim() !== queryId) {
+            if (
+                this.sessionGen !== mySession
+                || this.tagFeedsSeq !== mySeq
+                || (this.tagId || this.tagName).trim() !== queryId
+            ) {
                 return;
             }
             if (!res.ok) {
@@ -5218,19 +5945,26 @@ export class QzoneRecomDialog {
             }
         }
         catch (err) {
+            if (this.sessionGen !== mySession || this.tagFeedsSeq !== mySeq) {
+                return;
+            }
             this.tagError = err instanceof Error ? err.message : String(err);
         }
         finally {
-            this.loadingTag = false;
-            if (this.isOpen() && this.viewMode === "tag") {
-                this.render({ scrollToTop: reset });
+            if (this.sessionGen === mySession && this.tagFeedsSeq === mySeq) {
+                this.loadingTag = false;
+                if (this.isOpen() && this.viewMode === "tag") {
+                    this.render({ scrollToTop: reset });
+                }
             }
         }
     }
 
     private async loadFollowList(reset: boolean): Promise<void> {
-        if (this.loadingFollows)
+        if (!reset && this.loadingFollows)
             return;
+        const mySession = this.sessionGen;
+        const mySeq = ++this.followSeq;
         const kind = this.followKind;
         this.loadingFollows = true;
         if (reset) {
@@ -5243,7 +5977,7 @@ export class QzoneRecomDialog {
                 kind,
                 attachInfo: reset ? "" : this.followAttachInfo,
             });
-            if (this.followKind !== kind)
+            if (this.sessionGen !== mySession || this.followSeq !== mySeq || this.followKind !== kind)
                 return;
             if (!res.ok) {
                 this.followsError = res.error || "拉取关注列表失败";
@@ -5271,18 +6005,22 @@ export class QzoneRecomDialog {
             }
         }
         catch (err) {
+            if (this.sessionGen !== mySession || this.followSeq !== mySeq)
+                return;
             this.followsError = err instanceof Error ? err.message : String(err);
         }
         finally {
-            this.loadingFollows = false;
-            if (this.isOpen() && this.viewMode === "follows") {
-                this.render({ scrollToTop: reset });
+            if (this.sessionGen === mySession && this.followSeq === mySeq) {
+                this.loadingFollows = false;
+                if (this.isOpen() && this.viewMode === "follows") {
+                    this.render({ scrollToTop: reset });
+                }
             }
         }
     }
 
     private async loadDetail(reset: boolean, scrollToTop = false): Promise<void> {
-        if (!this.detailFeed || this.loadingDetail) {
+        if (!this.detailFeed || (!reset && this.loadingDetail)) {
             return;
         }
         const targetFeed = this.detailFeed;
@@ -5290,6 +6028,8 @@ export class QzoneRecomDialog {
             return;
         }
 
+        const mySession = this.sessionGen;
+        const mySeq = ++this.detailSeq;
         this.loadingDetail = true;
         if (reset) {
             this.detailError = "";
@@ -5308,7 +6048,11 @@ export class QzoneRecomDialog {
                 attachInfo: reset ? "" : this.detailAttachInfo,
             });
 
-            if (this.detailFeed?.feedId !== targetFeed.feedId) {
+            if (
+                this.sessionGen !== mySession
+                || this.detailSeq !== mySeq
+                || this.detailFeed?.feedId !== targetFeed.feedId
+            ) {
                 return;
             }
 
@@ -5364,17 +6108,28 @@ export class QzoneRecomDialog {
             succeeded = true;
         }
         catch (err) {
+            if (this.sessionGen !== mySession || this.detailSeq !== mySeq) {
+                return;
+            }
             this.detailError = err instanceof Error ? err.message : String(err);
         }
         finally {
-            this.loadingDetail = false;
-            if (this.isOpen() && this.viewMode === "detail") {
-                this.render({ scrollToTop: scrollToTop && succeeded });
+            if (this.sessionGen === mySession && this.detailSeq === mySeq) {
+                this.loadingDetail = false;
+                if (this.isOpen() && this.viewMode === "detail") {
+                    this.render({ scrollToTop: scrollToTop && succeeded });
+                }
             }
         }
     }
 
     private async toggleLike(feed: QzoneRecomFeedItem): Promise<void> {
+        const lockKey = `like:${feed.feedId}`;
+        if (this.pendingMutations.has(lockKey)) {
+            return;
+        }
+        this.pendingMutations.add(lockKey);
+
         const nextLike = !feed.isLiked;
         const prevLiked = feed.isLiked;
         const prevCount = feed.likeCount;
@@ -5391,33 +6146,43 @@ export class QzoneRecomDialog {
         applyState(nextLike, prevCount + (nextLike ? 1 : -1));
         this.syncLikeButtons(feed);
 
-        const res = feed.intimateSpaceId
-            ? await siToolsApi.likeQzoneIntimateFeed({
-                spaceId: feed.intimateSpaceId,
-                feedId: feed.feedId,
-                feedUin: feed.uin,
-                appid: feed.appid,
-                createdAt: feed.createdAt,
-                like: nextLike,
-            })
-            : await siToolsApi.likeQzoneFeed({
-                feedId: feed.feedId,
-                uin: feed.uin,
-                appid: feed.appid,
-                feedUrl: feed.feedUrl,
-                like: nextLike,
-                unionIdBase64: feed.unionIdBase64,
-                recomInfoBase64: feed.recomInfoBase64,
-                likeKey: feed.likeKey,
-                likeType: 0,
-            });
-        if (!res.ok) {
+        try {
+            const res = feed.intimateSpaceId
+                ? await siToolsApi.likeQzoneIntimateFeed({
+                    spaceId: feed.intimateSpaceId,
+                    feedId: feed.feedId,
+                    feedUin: feed.uin,
+                    appid: feed.appid,
+                    createdAt: feed.createdAt,
+                    like: nextLike,
+                })
+                : await siToolsApi.likeQzoneFeed({
+                    feedId: feed.feedId,
+                    uin: feed.uin,
+                    appid: feed.appid,
+                    feedUrl: feed.feedUrl,
+                    like: nextLike,
+                    unionIdBase64: feed.unionIdBase64,
+                    recomInfoBase64: feed.recomInfoBase64,
+                    likeKey: feed.likeKey,
+                    likeType: 0,
+                });
+            if (!res.ok) {
+                applyState(prevLiked, prevCount);
+                this.syncLikeButtons(feed);
+                ui.toast(res.error || "点赞失败", "error");
+            }
+            else {
+                ui.toast(nextLike ? "已点赞" : "已取消点赞", "success");
+            }
+        }
+        catch (err) {
             applyState(prevLiked, prevCount);
             this.syncLikeButtons(feed);
-            ui.toast(res.error || "点赞失败", "error");
+            ui.toast(err instanceof Error ? err.message : "点赞失败", "error");
         }
-        else {
-            ui.toast(nextLike ? "已点赞" : "已取消点赞", "success");
+        finally {
+            this.pendingMutations.delete(lockKey);
         }
     }
 
@@ -5426,6 +6191,12 @@ export class QzoneRecomDialog {
             ui.toast("该动态暂不支持推一推", "error");
             return;
         }
+        const lockKey = `upvote:${feed.feedId}`;
+        if (this.pendingMutations.has(lockKey)) {
+            return;
+        }
+        this.pendingMutations.add(lockKey);
+
         const nextUp = !feed.isUpvoted;
         const prevUp = feed.isUpvoted;
         const prevCount = feed.upvoteCount;
@@ -5442,23 +6213,33 @@ export class QzoneRecomDialog {
         applyState(nextUp, prevCount + (nextUp ? 1 : -1));
         this.syncUpvoteButtons(feed);
 
-        const res = await siToolsApi.upvoteQzoneFeed({
-            feedId: feed.feedId,
-            unionIdBase64: feed.unionIdBase64,
-            recomInfoBase64: feed.recomInfoBase64,
-            upvote: nextUp,
-        });
-        if (!res.ok) {
+        try {
+            const res = await siToolsApi.upvoteQzoneFeed({
+                feedId: feed.feedId,
+                unionIdBase64: feed.unionIdBase64,
+                recomInfoBase64: feed.recomInfoBase64,
+                upvote: nextUp,
+            });
+            if (!res.ok) {
+                applyState(prevUp, prevCount);
+                this.syncUpvoteButtons(feed);
+                ui.toast(res.error || "推一推操作失败", "error");
+            }
+            else {
+                if (typeof res.upvoteCount === "number" && res.upvoteCount >= 0) {
+                    applyState(nextUp, res.upvoteCount);
+                    this.syncUpvoteButtons(feed);
+                }
+                ui.toast(res.message || (nextUp ? "已推给更多空友" : "已取消推一推"), "success");
+            }
+        }
+        catch (err) {
             applyState(prevUp, prevCount);
             this.syncUpvoteButtons(feed);
-            ui.toast(res.error || "推一推操作失败", "error");
+            ui.toast(err instanceof Error ? err.message : "推一推操作失败", "error");
         }
-        else {
-            if (typeof res.upvoteCount === "number" && res.upvoteCount >= 0) {
-                applyState(nextUp, res.upvoteCount);
-                this.syncUpvoteButtons(feed);
-            }
-            ui.toast(res.message || (nextUp ? "已推给更多空友" : "已取消推一推"), "success");
+        finally {
+            this.pendingMutations.delete(lockKey);
         }
     }
 
@@ -5466,9 +6247,14 @@ export class QzoneRecomDialog {
         targetUin: string,
         nextFollow: boolean,
         ctxFeed?: QzoneRecomFeedItem,
-    ): Promise<void> {
+    ): Promise<boolean> {
         if (!targetUin)
-            return;
+            return false;
+        const lockKey = `follow:${targetUin}`;
+        if (this.pendingMutations.has(lockKey)) {
+            return false;
+        }
+        this.pendingMutations.add(lockKey);
         const prevFollow = !nextFollow;
 
         const applyFollow = (followed: boolean): void => {
@@ -5482,6 +6268,14 @@ export class QzoneRecomDialog {
                 if (f.uin === targetUin)
                     f.isFollowed = followed;
             }
+            for (const f of this.tagFeeds) {
+                if (f.uin === targetUin)
+                    f.isFollowed = followed;
+            }
+            for (const m of this.memoryMoments) {
+                if (m.feed?.uin === targetUin)
+                    m.feed.isFollowed = followed;
+            }
             if (this.detailFeed?.uin === targetUin) {
                 this.detailFeed.isFollowed = followed;
             }
@@ -5493,80 +6287,130 @@ export class QzoneRecomDialog {
         applyFollow(nextFollow);
         this.syncFollowButtons(targetUin, nextFollow);
 
-        const res = await siToolsApi.followQzoneUser({
-            targetUin,
-            follow: nextFollow,
-            feedId: ctxFeed?.feedId,
-            recomInfoBase64: ctxFeed?.recomInfoBase64,
-            publicTrans: ctxFeed?.publicTrans,
-        });
-        if (!res.ok) {
+        try {
+            const res = await siToolsApi.followQzoneUser({
+                targetUin,
+                follow: nextFollow,
+                feedId: ctxFeed?.feedId,
+                recomInfoBase64: ctxFeed?.recomInfoBase64,
+                publicTrans: ctxFeed?.publicTrans,
+            });
+            if (!res.ok) {
+                applyFollow(prevFollow);
+                this.syncFollowButtons(targetUin, prevFollow);
+                ui.toast(res.error || (nextFollow ? "蹲住失败" : "取消蹲住失败"), "error");
+                return false;
+            }
+            ui.toast(res.message || (nextFollow ? "已蹲住 Ta" : "已取消蹲住"), "success");
+            return true;
+        }
+        catch (err) {
             applyFollow(prevFollow);
             this.syncFollowButtons(targetUin, prevFollow);
-            ui.toast(res.error || (nextFollow ? "蹲住失败" : "取消蹲住失败"), "error");
+            ui.toast(err instanceof Error ? err.message : (nextFollow ? "蹲住失败" : "取消蹲住失败"), "error");
+            return false;
         }
-        else {
-            ui.toast(res.message || (nextFollow ? "已蹲住 Ta" : "已取消蹲住"), "success");
+        finally {
+            this.pendingMutations.delete(lockKey);
         }
     }
 
     private async dislikeFeed(feed: QzoneRecomFeedItem): Promise<void> {
-        const res = await siToolsApi.reportQzoneDislike({
-            appid: feed.appid,
-            feedId: feed.feedId,
-            uin: feed.uin,
-            createdAt: feed.createdAt,
-            recomInfoBase64: feed.recomInfoBase64,
-            archiveStatus: feed.archiveStatus,
-        });
-        if (!res.ok) {
-            ui.toast(res.error || "操作失败", "error");
+        const lockKey = `dislike:${feed.feedId}`;
+        if (this.pendingMutations.has(lockKey)) {
             return;
         }
-        const pub = this.streams.public;
-        pub.feeds = pub.feeds.filter(f => f.feedId !== feed.feedId);
-        pub.feedIds.delete(feed.feedId);
-        ui.toast(res.message || "已减少此类内容推荐", "success");
-        if (this.viewMode === "detail" && this.detailFeed?.feedId === feed.feedId) {
-            this.navigateBack();
+        this.pendingMutations.add(lockKey);
+        try {
+            const res = await siToolsApi.reportQzoneDislike({
+                appid: feed.appid,
+                feedId: feed.feedId,
+                uin: feed.uin,
+                createdAt: feed.createdAt,
+                recomInfoBase64: feed.recomInfoBase64,
+                archiveStatus: feed.archiveStatus,
+            });
+            if (!res.ok) {
+                ui.toast(res.error || "操作失败", "error");
+                return;
+            }
+            const pub = this.streams.public;
+            pub.feeds = pub.feeds.filter(f => f.feedId !== feed.feedId);
+            pub.feedIds.delete(feed.feedId);
+            ui.toast(res.message || "已减少此类内容推荐", "success");
+            if (this.viewMode === "detail" && this.detailFeed?.feedId === feed.feedId) {
+                this.navigateBack();
+            }
+            else {
+                this.render();
+            }
         }
-        else {
-            this.render();
+        catch (err) {
+            ui.toast(err instanceof Error ? err.message : "操作失败", "error");
+        }
+        finally {
+            this.pendingMutations.delete(lockKey);
         }
     }
 
     private async blockAuthor(feed: QzoneRecomFeedItem): Promise<void> {
         if (!feed.uin)
             return;
-        const res = await siToolsApi.blockQzoneUser({ targetUin: feed.uin });
-        if (!res.ok) {
-            ui.toast(res.error || "屏蔽作者失败", "error");
+        const lockKey = `block:${feed.uin}`;
+        if (this.pendingMutations.has(lockKey)) {
             return;
         }
-        const pub = this.streams.public;
-        const removed = pub.feeds.filter(f => f.uin === feed.uin);
-        pub.feeds = pub.feeds.filter(f => f.uin !== feed.uin);
-        for (const r of removed) {
-            pub.feedIds.delete(r.feedId);
+        this.pendingMutations.add(lockKey);
+        try {
+            const res = await siToolsApi.blockQzoneUser({ targetUin: feed.uin });
+            if (!res.ok) {
+                ui.toast(res.error || "屏蔽作者失败", "error");
+                return;
+            }
+            const pub = this.streams.public;
+            const removed = pub.feeds.filter(f => f.uin === feed.uin);
+            pub.feeds = pub.feeds.filter(f => f.uin !== feed.uin);
+            for (const r of removed) {
+                pub.feedIds.delete(r.feedId);
+            }
+            ui.toast(res.message || `已屏蔽 ${feed.nickname}`, "success");
+            if (this.viewMode === "detail" && this.detailFeed?.uin === feed.uin) {
+                this.navigateBack();
+            }
+            else {
+                this.render();
+            }
         }
-        ui.toast(res.message || `已屏蔽 ${feed.nickname}`, "success");
-        if (this.viewMode === "detail" && this.detailFeed?.uin === feed.uin) {
-            this.navigateBack();
+        catch (err) {
+            ui.toast(err instanceof Error ? err.message : "屏蔽作者失败", "error");
         }
-        else {
-            this.render();
+        finally {
+            this.pendingMutations.delete(lockKey);
         }
     }
 
     private async favFeed(feed: QzoneRecomFeedItem): Promise<void> {
         if (!feed.unionIdBase64)
             return;
-        const res = await siToolsApi.favQzoneFeed({ unionIdBase64: feed.unionIdBase64 });
-        if (!res.ok) {
-            ui.toast(res.error || "收藏失败", "error");
+        const lockKey = `fav:${feed.feedId}`;
+        if (this.pendingMutations.has(lockKey)) {
             return;
         }
-        ui.toast(res.message || "已收藏到 QQ 空间", "success");
+        this.pendingMutations.add(lockKey);
+        try {
+            const res = await siToolsApi.favQzoneFeed({ unionIdBase64: feed.unionIdBase64 });
+            if (!res.ok) {
+                ui.toast(res.error || "收藏失败", "error");
+                return;
+            }
+            ui.toast(res.message || "已收藏到 QQ 空间", "success");
+        }
+        catch (err) {
+            ui.toast(err instanceof Error ? err.message : "收藏失败", "error");
+        }
+        finally {
+            this.pendingMutations.delete(lockKey);
+        }
     }
 
     private async toggleCommentLike(
@@ -5578,6 +6422,12 @@ export class QzoneRecomDialog {
             ui.toast("该评论暂不支持点赞", "error");
             return;
         }
+        const lockKey = `cmtlike:${feed.feedId}:${target.likeKey}`;
+        if (this.pendingMutations.has(lockKey)) {
+            return;
+        }
+        this.pendingMutations.add(lockKey);
+
         const nextLike = !target.isLiked;
         const prevLiked = target.isLiked;
         const prevCount = target.likeCount;
@@ -5585,21 +6435,32 @@ export class QzoneRecomDialog {
         target.likeCount = Math.max(0, prevCount + (nextLike ? 1 : -1));
         this.render();
 
-        const res = await siToolsApi.likeQzoneFeed({
-            feedId: feed.feedId,
-            uin: feed.uin,
-            appid: feed.appid,
-            like: nextLike,
-            unionIdBase64: feed.unionIdBase64,
-            recomInfoBase64: feed.recomInfoBase64,
-            likeKey: target.likeKey,
-            likeType: isReply ? 2 : 1,
-        });
-        if (!res.ok) {
+        try {
+            const res = await siToolsApi.likeQzoneFeed({
+                feedId: feed.feedId,
+                uin: feed.uin,
+                appid: feed.appid,
+                like: nextLike,
+                unionIdBase64: feed.unionIdBase64,
+                recomInfoBase64: feed.recomInfoBase64,
+                likeKey: target.likeKey,
+                likeType: isReply ? 2 : 1,
+            });
+            if (!res.ok) {
+                target.isLiked = prevLiked;
+                target.likeCount = prevCount;
+                this.render();
+                ui.toast(res.error || "评论点赞失败", "error");
+            }
+        }
+        catch (err) {
             target.isLiked = prevLiked;
             target.likeCount = prevCount;
             this.render();
-            ui.toast(res.error || "评论点赞失败", "error");
+            ui.toast(err instanceof Error ? err.message : "评论点赞失败", "error");
+        }
+        finally {
+            this.pendingMutations.delete(lockKey);
         }
     }
 
@@ -5610,18 +6471,31 @@ export class QzoneRecomDialog {
     ): Promise<void> {
         if (!feed.unionIdBase64)
             return;
-        const res = await siToolsApi.deleteQzoneComment({
-            unionIdBase64: feed.unionIdBase64,
-            recomInfoBase64: feed.recomInfoBase64,
-            commentId,
-            replyId,
-        });
-        if (!res.ok) {
-            ui.toast(res.error || "删除失败", "error");
+        const lockKey = `delcmt:${feed.feedId}:${commentId}:${replyId || ""}`;
+        if (this.pendingMutations.has(lockKey)) {
             return;
         }
-        ui.toast(res.message || "已删除", "success");
-        await this.loadDetail(true);
+        this.pendingMutations.add(lockKey);
+        try {
+            const res = await siToolsApi.deleteQzoneComment({
+                unionIdBase64: feed.unionIdBase64,
+                recomInfoBase64: feed.recomInfoBase64,
+                commentId,
+                replyId,
+            });
+            if (!res.ok) {
+                ui.toast(res.error || "删除失败", "error");
+                return;
+            }
+            ui.toast(res.message || "已删除", "success");
+            await this.loadDetail(true);
+        }
+        catch (err) {
+            ui.toast(err instanceof Error ? err.message : "删除失败", "error");
+        }
+        finally {
+            this.pendingMutations.delete(lockKey);
+        }
     }
 
     private async submitComment(rawText: string): Promise<void> {
@@ -5630,6 +6504,7 @@ export class QzoneRecomDialog {
         if (!feed || !content || this.sendingComment) {
             return;
         }
+        const mySession = this.sessionGen;
         this.sendingComment = true;
         this.render();
 
@@ -5644,9 +6519,16 @@ export class QzoneRecomDialog {
                 unionIdBase64: feed.unionIdBase64,
                 recomInfoBase64: feed.recomInfoBase64,
             });
+            if (this.sessionGen !== mySession) {
+                return;
+            }
             if (!res.ok) {
                 ui.toast(res.error || "发送评论失败", "error");
                 return;
+            }
+            const inp = this.shellEl?.querySelector<HTMLInputElement>(".sitools-qz-composer__input");
+            if (inp) {
+                inp.value = "";
             }
             ui.toast(res.message || "评论已发送", "success");
             this.replyTarget = null;
@@ -5656,11 +6538,17 @@ export class QzoneRecomDialog {
             await this.loadDetail(true);
         }
         catch (err) {
-            ui.toast(err instanceof Error ? err.message : "发送评论失败", "error");
+            if (this.sessionGen === mySession) {
+                ui.toast(err instanceof Error ? err.message : "发送评论失败", "error");
+            }
         }
         finally {
-            this.sendingComment = false;
-            this.render();
+            if (this.sessionGen === mySession) {
+                this.sendingComment = false;
+                if (this.isOpen() && this.viewMode === "detail") {
+                    this.render();
+                }
+            }
         }
     }
 
@@ -5693,7 +6581,7 @@ export class QzoneRecomDialog {
             authorInfo.append(metaEl);
         }
 
-        if (feed.uin && this.viewMode !== "author") {
+        if (/^\d+$/.test(feed.uin) && this.viewMode !== "author") {
             avatar.classList.add("sitools-qz-author-trigger");
             authorInfo.classList.add("sitools-qz-author-trigger");
             const onOpenAuthor = (e: MouseEvent): void => {
@@ -5824,6 +6712,11 @@ export class QzoneRecomDialog {
                     e.stopPropagation();
                     this.openLightbox(feed.media, idx);
                 });
+                cell.addEventListener("contextmenu", e => {
+                    this.openMediaContextMenu(e, m, {
+                        onOpenLightbox: () => this.openLightbox(feed.media, idx),
+                    });
+                });
                 mediaWrap.append(cell);
             });
             card.append(mediaWrap);
@@ -5953,12 +6846,21 @@ export class QzoneRecomDialog {
                             im.className = "sitools-qz-cmt-img";
                             im.alt = "";
                             attachLazyMediaHandlers(im, resolveQzoneListThumbUrl(imgUrl, "comment"), imgUrl);
+                            const cmtMedia: QzoneRecomMediaItem = {
+                                type: "image",
+                                thumbUrl: imgUrl,
+                                originUrl: imgUrl,
+                                width: 0,
+                                height: 0,
+                            };
                             im.addEventListener("click", e => {
                                 e.stopPropagation();
-                                this.openLightbox(
-                                    [{ type: "image", thumbUrl: imgUrl, originUrl: imgUrl, width: 0, height: 0 }],
-                                    0,
-                                );
+                                this.openLightbox([cmtMedia], 0);
+                            });
+                            im.addEventListener("contextmenu", e => {
+                                this.openMediaContextMenu(e, cmtMedia, {
+                                    onOpenLightbox: () => this.openLightbox([cmtMedia], 0),
+                                });
                             });
                             imgRow.append(im);
                         }
@@ -6129,17 +7031,24 @@ export class QzoneRecomDialog {
                     im.className = "sitools-qz-cmt-img";
                     im.alt = "";
                     attachLazyMediaHandlers(im, resolveQzoneListThumbUrl(imgUrl, "comment"), imgUrl);
+                    const allCmtMedias: QzoneRecomMediaItem[] = cmt.images.map(u => ({
+                        type: "image",
+                        thumbUrl: u,
+                        originUrl: u,
+                        width: 0,
+                        height: 0,
+                    }));
+                    const imgIdx = cmt.images.indexOf(imgUrl);
                     im.addEventListener("click", () => {
-                        this.openLightbox(
-                            cmt.images.map(u => ({
-                                type: "image",
-                                thumbUrl: u,
-                                originUrl: u,
-                                width: 0,
-                                height: 0,
-                            })),
-                            cmt.images.indexOf(imgUrl),
-                        );
+                        this.openLightbox(allCmtMedias, imgIdx);
+                    });
+                    im.addEventListener("contextmenu", e => {
+                        const targetMedia = allCmtMedias[imgIdx] ?? allCmtMedias[0];
+                        if (targetMedia) {
+                            this.openMediaContextMenu(e, targetMedia, {
+                                onOpenLightbox: () => this.openLightbox(allCmtMedias, imgIdx),
+                            });
+                        }
                     });
                     imgRow.append(im);
                 }
@@ -6252,7 +7161,7 @@ export class QzoneRecomDialog {
         name.textContent = this.authorNickname || this.authorUin;
         const sub = document.createElement("div");
         sub.className = "sitools-qz-hero__sub";
-        sub.textContent = `QQ ${this.authorUin}${this.authorTotalCount > 0 ? ` · 共 ${this.authorTotalCount} 条公开投稿` : ""}`;
+        sub.textContent = `QQ ${this.authorUin}${this.authorMode === "public" && this.authorTotalCount > 0 ? ` · 共 ${this.authorTotalCount} 条公开投稿` : ""}`;
         info.append(name, sub);
         hero.append(av, info);
 
@@ -6307,8 +7216,13 @@ export class QzoneRecomDialog {
                 if (this.authorMode === opt.m)
                     return;
                 this.authorMode = opt.m;
+                this.authorAllowFallback = false;
                 this.authorFeeds = [];
                 this.authorFeedIds.clear();
+                this.authorTotalCount = 0;
+                this.authorAttachInfo = "";
+                this.authorHasMore = false;
+                this.authorError = "";
                 void this.loadAuthorFeeds(true);
             });
             subtabs.append(btn);
@@ -6453,19 +7367,25 @@ export class QzoneRecomDialog {
                 actBtn.addEventListener("click", async () => {
                     actBtn.disabled = true;
                     const nextContrib = !isContributed;
-                    const res = await siToolsApi.setQzoneFeedContribute({
-                        feedId: feed.feedId,
-                        contribute: nextContrib,
-                    });
-                    if (!res.ok) {
-                        ui.toast(res.error || "操作失败", "error");
-                        actBtn.disabled = false;
-                        return;
+                    try {
+                        const res = await siToolsApi.setQzoneFeedContribute({
+                            feedId: feed.feedId,
+                            contribute: nextContrib,
+                        });
+                        if (!res.ok) {
+                            ui.toast(res.error || "操作失败", "error");
+                            actBtn.disabled = false;
+                            return;
+                        }
+                        feed.archiveStatus = nextContrib ? 102 : 0;
+                        feed.badgeKind = nextContrib ? "contrib" : "none";
+                        ui.toast(res.message || (nextContrib ? "投稿成功" : "已撤回投稿"), "success");
+                        this.render();
                     }
-                    feed.archiveStatus = nextContrib ? 102 : 0;
-                    feed.badgeKind = nextContrib ? "contrib" : "none";
-                    ui.toast(res.message || (nextContrib ? "投稿成功" : "已撤回投稿"), "success");
-                    this.render();
+                    catch (err) {
+                        ui.toast(err instanceof Error ? err.message : "操作失败", "error");
+                        actBtn.disabled = false;
+                    }
                 });
 
                 row.append(body, actBtn);
@@ -6520,6 +7440,12 @@ export class QzoneRecomDialog {
             const err = document.createElement("div");
             err.className = "sitools-qz-error";
             err.textContent = this.followsError;
+            const retry = document.createElement("button");
+            retry.type = "button";
+            retry.className = "sitools-qz-load-btn";
+            retry.textContent = "重试";
+            retry.addEventListener("click", () => void this.loadFollowList(true));
+            err.append(retry);
             list.append(err);
         }
         else if (this.followItems.length === 0 && this.loadingFollows) {
@@ -6568,11 +7494,18 @@ export class QzoneRecomDialog {
                 btn.textContent = isFollowingThis ? "已蹲住" : "+ 蹲住";
                 btn.addEventListener("click", async () => {
                     const nextFollow = !btn.classList.contains("is-followed");
-                    await this.toggleFollowUser(user.uin, nextFollow);
+                    const ok = await this.toggleFollowUser(user.uin, nextFollow);
+                    if (!ok) {
+                        return;
+                    }
                     if (this.followKind === "following" && !nextFollow) {
                         this.followItems = this.followItems.filter(u => u.uin !== user.uin);
                         this.followingCount = Math.max(0, this.followingCount - 1);
                         this.render();
+                    }
+                    else if (this.followKind === "follower") {
+                        user.relationStatus = nextFollow ? 3 : 2;
+                        this.followingCount = Math.max(0, this.followingCount + (nextFollow ? 1 : -1));
                     }
                 });
 
@@ -6767,9 +7700,19 @@ export class QzoneRecomDialog {
                         const raw = p.thumbUrl || p.originUrl;
                         const img = document.createElement("img");
                         img.alt = "";
-                        attachLazyMediaHandlers(img, resolveQzoneListThumbUrl(raw, thumbMode), raw);
+                        attachLazyMediaHandlers(
+                            img,
+                            resolveQzoneListThumbUrl(raw, thumbMode),
+                            raw,
+                            thumbMode === "single" ? cell : undefined,
+                        );
                         cell.append(img);
                         cell.addEventListener("click", () => this.openLightbox(photos, idx));
+                        cell.addEventListener("contextmenu", e => {
+                            this.openMediaContextMenu(e, p, {
+                                onOpenLightbox: () => this.openLightbox(photos, idx),
+                            });
+                        });
                         grid.append(cell);
                     });
                     card.append(grid);
@@ -6942,8 +7885,9 @@ export class QzoneRecomDialog {
         const hero = document.createElement("div");
         hero.className = "sitools-qz-intimate-hero";
         hero.style.setProperty("--sitools-space-accent", theme.color);
-        if (bgImg) {
-            hero.style.backgroundImage = `url("${bgImg.replace(/"/g, "\\\"")}")`;
+        const safeBgCss = toSafeCssUrl(bgImg);
+        if (safeBgCss) {
+            hero.style.backgroundImage = safeBgCss;
         }
         const scrim = document.createElement("div");
         scrim.className = "sitools-qz-intimate-hero__scrim";
@@ -7242,6 +8186,11 @@ export class QzoneRecomDialog {
                 cell.append(badge);
             }
             cell.addEventListener("click", () => this.openLightbox(this.intimateAlbumMedias, idx));
+            cell.addEventListener("contextmenu", e => {
+                this.openMediaContextMenu(e, m, {
+                    onOpenLightbox: () => this.openLightbox(this.intimateAlbumMedias, idx),
+                });
+            });
             wall.append(cell);
         });
         frag.append(wall);
@@ -7440,6 +8389,11 @@ export class QzoneRecomDialog {
                         im.alt = "";
                         attachLazyMediaHandlers(im, resolveQzoneListThumbUrl(raw, "comment"), raw);
                         im.addEventListener("click", () => this.openLightbox(msg.media, idx));
+                        im.addEventListener("contextmenu", e => {
+                            this.openMediaContextMenu(e, m, {
+                                onOpenLightbox: () => this.openLightbox(msg.media, idx),
+                            });
+                        });
                         row.append(im);
                     });
                     card.append(row);
@@ -7567,7 +8521,7 @@ export class QzoneRecomDialog {
         return frag;
     }
 
-    private buildTagView(): DocumentFragment {
+    private buildTagView(preservedDraft?: string): DocumentFragment {
         const frag = document.createDocumentFragment();
 
         const searchBar = document.createElement("div");
@@ -7581,7 +8535,7 @@ export class QzoneRecomDialog {
         input.type = "text";
         input.className = "sitools-qz-tag-search__input";
         input.placeholder = "输入话题名探索，例如：日常、摄影、二次元...";
-        input.value = this.tagName;
+        input.value = preservedDraft !== undefined ? preservedDraft : (this.tagName || this.tagSearchQuery);
 
         const doSearch = (): void => {
             const raw = input.value.trim().replace(/^#+|#+$/g, "");
@@ -7653,8 +8607,9 @@ export class QzoneRecomDialog {
             const hero = document.createElement("div");
             hero.className = "sitools-qz-intimate-hero";
             hero.style.setProperty("--sitools-space-accent", "#0099ff");
-            if (cover) {
-                hero.style.backgroundImage = `url("${cover.replace(/"/g, "\\\"")}")`;
+            const safeCoverCss = toSafeCssUrl(cover);
+            if (safeCoverCss) {
+                hero.style.backgroundImage = safeCoverCss;
             }
             const scrim = document.createElement("div");
             scrim.className = "sitools-qz-intimate-hero__scrim";
@@ -7788,9 +8743,16 @@ export class QzoneRecomDialog {
         const prevScroll = this.shellEl.querySelector<HTMLElement>(".sitools-qz-scroll");
         const preserveScrollTop = options?.scrollToTop ? 0 : (prevScroll?.scrollTop ?? 0);
         const prevInputVal = this.shellEl.querySelector<HTMLInputElement>(".sitools-qz-composer__input")?.value ?? "";
+        const prevTagSearchVal = this.viewMode === "tag"
+            ? this.shellEl.querySelector<HTMLInputElement>(".sitools-qz-tag-search__input")?.value
+            : undefined;
         const preservedModal = this.modalEl;
         if (preservedModal) {
             preservedModal.remove();
+        }
+        const preservedLightbox = this.lightboxEl;
+        if (preservedLightbox) {
+            preservedLightbox.remove();
         }
 
         this.clearShellDom();
@@ -7924,7 +8886,7 @@ export class QzoneRecomDialog {
                                     ? (this.intimateSpaceTab === "albums" ? this.loadingIntimateAlbums : this.loadingIntimateFeeds)
                                     : this.viewMode === "intimate-album"
                                         ? this.loadingIntimateAlbum
-                                        : this.loadingTag;
+                                        : (this.tagId || this.tagName ? (this.loadingTag || this.searchingTags) : this.loadingHotTags);
 
         const refreshBtn = document.createElement("button");
         refreshBtn.type = "button";
@@ -8026,17 +8988,13 @@ export class QzoneRecomDialog {
                 if (e.key === "Enter" && !e.shiftKey && !e.isComposing) {
                     e.preventDefault();
                     if (input.value.trim()) {
-                        const val = input.value;
-                        input.value = "";
-                        void this.submitComment(val);
+                        void this.submitComment(input.value);
                     }
                 }
             });
             sendBtn.addEventListener("click", () => {
                 if (input.value.trim()) {
-                    const val = input.value;
-                    input.value = "";
-                    void this.submitComment(val);
+                    void this.submitComment(input.value);
                 }
             });
 
@@ -8071,10 +9029,6 @@ export class QzoneRecomDialog {
                 secretBtn.className = this.guestbookSecret ? "sitools-qz-secret-btn is-active" : "sitools-qz-secret-btn";
                 secretBtn.title = "开启后仅空间主人和自己可见";
                 secretBtn.innerHTML = `${ICON_LOCK}<span>悄悄话</span>`;
-                secretBtn.addEventListener("click", () => {
-                    this.guestbookSecret = !this.guestbookSecret;
-                    secretBtn.className = this.guestbookSecret ? "sitools-qz-secret-btn is-active" : "sitools-qz-secret-btn";
-                });
 
                 const input = document.createElement("input");
                 input.type = "text";
@@ -8084,6 +9038,14 @@ export class QzoneRecomDialog {
                     : "给留言板写点什么吧...";
                 input.value = prevInputVal;
                 input.disabled = this.sendingGuestbook;
+
+                secretBtn.addEventListener("click", () => {
+                    this.guestbookSecret = !this.guestbookSecret;
+                    secretBtn.className = this.guestbookSecret ? "sitools-qz-secret-btn is-active" : "sitools-qz-secret-btn";
+                    input.placeholder = this.guestbookSecret
+                        ? "写下仅双方可见的悄悄话留言..."
+                        : "给留言板写点什么吧...";
+                });
 
                 const sendBtn = document.createElement("button");
                 sendBtn.type = "button";
@@ -8098,17 +9060,13 @@ export class QzoneRecomDialog {
                     if (e.key === "Enter" && !e.shiftKey && !e.isComposing) {
                         e.preventDefault();
                         if (input.value.trim()) {
-                            const val = input.value;
-                            input.value = "";
-                            void this.submitGuestbookMessage(val);
+                            void this.submitGuestbookMessage(input.value);
                         }
                     }
                 });
                 sendBtn.addEventListener("click", () => {
                     if (input.value.trim()) {
-                        const val = input.value;
-                        input.value = "";
-                        void this.submitGuestbookMessage(val);
+                        void this.submitGuestbookMessage(input.value);
                     }
                 });
 
@@ -8126,7 +9084,7 @@ export class QzoneRecomDialog {
             this.shellEl.append(scroll);
         }
         else if (this.viewMode === "tag") {
-            scroll.append(this.buildTagView());
+            scroll.append(this.buildTagView(prevTagSearchVal));
             this.shellEl.append(scroll);
         }
         else if (this.activeTab === "memory") {
@@ -8197,6 +9155,10 @@ export class QzoneRecomDialog {
         if (preservedModal) {
             this.shellEl.append(preservedModal);
             this.modalEl = preservedModal;
+        }
+        if (preservedLightbox) {
+            this.shellEl.append(preservedLightbox);
+            this.lightboxEl = preservedLightbox;
         }
 
         if (options?.scrollToTop) {

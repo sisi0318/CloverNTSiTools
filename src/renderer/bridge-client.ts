@@ -7,6 +7,8 @@ import type {
     CommentQzoneFeedRequest,
     CommentQzoneFeedResult,
     CommentQzoneIntimateFeedRequest,
+    CopyQzoneImageRequest,
+    CopyQzoneImageResult,
     CreateGroupPollRequest,
     CreateGroupPollResult,
     DeepPartial,
@@ -109,6 +111,8 @@ import type {
     RemoveMarketEmojiRequest,
     RemoveMarketEmojiResult,
     ReportQzoneDislikeRequest,
+    SaveQzoneMediaRequest,
+    SaveQzoneMediaResult,
     SearchQzoneTagsRequest,
     SearchQzoneTagsResult,
     ResolveTemplateMemberNickRequest,
@@ -782,6 +786,24 @@ export const siToolsApi = {
     ): Promise<QueryQzoneSuperResResult> {
         return pluginBridge.call<QueryQzoneSuperResResult>(
             BRIDGE_RPC.QUERY_QZONE_SUPER_RES,
+            req,
+        );
+    },
+
+    copyQzoneImage(
+        req: CopyQzoneImageRequest,
+    ): Promise<CopyQzoneImageResult> {
+        return pluginBridge.call<CopyQzoneImageResult>(
+            BRIDGE_RPC.COPY_QZONE_IMAGE,
+            req,
+        );
+    },
+
+    saveQzoneMedia(
+        req: SaveQzoneMediaRequest,
+    ): Promise<SaveQzoneMediaResult> {
+        return pluginBridge.call<SaveQzoneMediaResult>(
+            BRIDGE_RPC.SAVE_QZONE_MEDIA,
             req,
         );
     },

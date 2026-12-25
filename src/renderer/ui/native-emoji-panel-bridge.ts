@@ -712,7 +712,31 @@ export class NativeEmojiPanelBridge {
     private clickTriggerHandler: ((ev: MouseEvent) => void) | null = null;
     private readonly boundPanels = new Map<HTMLElement, BoundNativePanel>();
     private readonly watchedContainers = new Map<HTMLElement, MutationObserver>();
+    private readonly pendingTimers = new Set<number>();
+    private readonly pendingRafs = new Set<number>();
     private loggedDiagOnce = false;
+
+    private scheduleTimeout(fn: () => void, ms: number): number {
+        const tid = window.setTimeout(() => {
+            this.pendingTimers.delete(tid);
+            if (this.enabled) {
+                fn();
+            }
+        }, ms);
+        this.pendingTimers.add(tid);
+        return tid;
+    }
+
+    private scheduleRaf(fn: () => void): number {
+        const rafId = window.requestAnimationFrame(() => {
+            this.pendingRafs.delete(rafId);
+            if (this.enabled) {
+                fn();
+            }
+        });
+        this.pendingRafs.add(rafId);
+        return rafId;
+    }
 
     setEnabled(next: boolean): void {
         if (this.enabled === next) {
@@ -769,6 +793,11 @@ export class NativeEmojiPanelBridge {
             ) {
                 return;
             }
+            // 若外层容器（如 .expression-panel）包含规范内层 .sticker-panel，交由内层节点统一绑定，避免重复观察与竞态
+            const innerSticker = candidateEl.querySelector<HTMLElement>(".sticker-panel");
+            if (innerSticker && innerSticker !== candidateEl) {
+                return;
+            }
 
             let pendingRaf = 0;
             const scheduleScan = (): void => {
@@ -785,7 +814,7 @@ export class NativeEmojiPanelBridge {
                 ) {
                     return;
                 }
-                pendingRaf = window.requestAnimationFrame(() => {
+                pendingRaf = this.scheduleRaf(() => {
                     pendingRaf = 0;
                     if (this.enabled && candidateEl.isConnected) {
                         this.tryBindPanel(candidateEl, false);
@@ -806,6 +835,8 @@ export class NativeEmojiPanelBridge {
             return () => {
                 if (pendingRaf) {
                     window.cancelAnimationFrame(pendingRaf);
+                    this.pendingRafs.delete(pendingRaf);
+                    pendingRaf = 0;
                 }
                 mo.disconnect();
                 this.watchedContainers.delete(candidateEl);
@@ -827,9 +858,9 @@ export class NativeEmojiPanelBridge {
             if (ev.target.closest(".sitools-local-bar-icon")) {
                 return;
             }
-            window.setTimeout(() => this.scanVisiblePanels(false), 60);
-            window.setTimeout(() => this.scanVisiblePanels(false), 180);
-            window.setTimeout(() => this.scanVisiblePanels(true), 420);
+            this.scheduleTimeout(() => this.scanVisiblePanels(false), 60);
+            this.scheduleTimeout(() => this.scanVisiblePanels(false), 180);
+            this.scheduleTimeout(() => this.scanVisiblePanels(true), 420);
         };
         document.addEventListener("click", this.clickTriggerHandler, true);
 
@@ -837,6 +868,14 @@ export class NativeEmojiPanelBridge {
     }
 
     private stop(): void {
+        for (const tid of this.pendingTimers) {
+            window.clearTimeout(tid);
+        }
+        this.pendingTimers.clear();
+        for (const rafId of this.pendingRafs) {
+            window.cancelAnimationFrame(rafId);
+        }
+        this.pendingRafs.clear();
         if (this.clickTriggerHandler) {
             document.removeEventListener("click", this.clickTriggerHandler, true);
             this.clickTriggerHandler = null;
@@ -1286,13 +1325,18 @@ export class NativeEmojiPanelBridge {
                 cancelPendingNativeReveal(bound);
                 dismissNativeEmojiPopover(bound.panelEl);
                 const resetIfClosed = (): void => {
-                    if (!isPanelStillVisible(bound.panelEl) && bound.activePackId !== 0) {
+                    if (
+                        bound.panelEl.isConnected
+                        && this.boundPanels.get(bound.panelEl) === bound
+                        && !isPanelStillVisible(bound.panelEl)
+                        && bound.activePackId !== 0
+                    ) {
                         bound.activePackId = 0;
                         this.updateActiveState(bound);
                     }
                 };
-                window.requestAnimationFrame(() => window.requestAnimationFrame(resetIfClosed));
-                window.setTimeout(resetIfClosed, 150);
+                this.scheduleRaf(() => this.scheduleRaf(resetIfClosed));
+                this.scheduleTimeout(resetIfClosed, 150);
             };
             const grid = document.createElement("div");
             grid.className = "sitools-native-overlay__grid";

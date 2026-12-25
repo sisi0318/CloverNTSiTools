@@ -3,14 +3,30 @@ import { createHash } from "node:crypto";
 import * as fs from "node:fs";
 import * as path from "node:path";
 import { inflateRawSync } from "node:zlib";
+import { assertPublicDnsHost, parseSafeExternalUrl } from "../utils/net-safety";
 
 const FETCH_TIMEOUT_MS = 18_000;
 const MAX_CACHE_BYTES = 300 * 1024 * 1024;
 const PRUNE_TARGET_BYTES = 220 * 1024 * 1024;
 const MAX_ASSET_BYTES = 32 * 1024 * 1024;
+const MAX_REDIRECT_HOPS = 3;
+const MAX_ZIP_ENTRIES = 256;
+const MAX_SINGLE_UNZIP_BYTES = 24 * 1024 * 1024;
+const MAX_TOTAL_UNZIP_BYTES = 64 * 1024 * 1024;
+const STALE_TMP_AGE_MS = 5 * 60_000;
 
 export interface UnzippedAssetMap {
     files: Map<string, Buffer>;
+}
+
+function isSafeZipEntryName(name: string): boolean {
+    if (!name || name.length > 260 || name.startsWith("/") || name.includes("\\")) {
+        return false;
+    }
+    if (/[\x00-\x1F\x7F]/.test(name)) {
+        return false;
+    }
+    return !name.split("/").some(seg => seg === "..");
 }
 
 /**
@@ -34,8 +50,9 @@ export function unzipBuffer(buf: Buffer): Map<string, Buffer> {
         return files;
     }
 
-    const totalEntries = buf.readUInt16LE(eocd + 10);
+    const totalEntries = Math.min(buf.readUInt16LE(eocd + 10), MAX_ZIP_ENTRIES);
     let pos = buf.readUInt32LE(eocd + 16);
+    let totalOutputBytes = 0;
 
     for (let i = 0; i < totalEntries && pos + 46 <= buf.length; i += 1) {
         if (buf.readUInt32LE(pos) !== 0x02014B50) {
@@ -43,6 +60,7 @@ export function unzipBuffer(buf: Buffer): Map<string, Buffer> {
         }
         const method = buf.readUInt16LE(pos + 10);
         const compSize = buf.readUInt32LE(pos + 20);
+        const uncompSize = buf.readUInt32LE(pos + 24);
         const nameLen = buf.readUInt16LE(pos + 28);
         const extraLen = buf.readUInt16LE(pos + 30);
         const commentLen = buf.readUInt16LE(pos + 32);
@@ -50,7 +68,10 @@ export function unzipBuffer(buf: Buffer): Map<string, Buffer> {
         const name = buf.subarray(pos + 46, pos + 46 + nameLen).toString("utf8");
         pos += 46 + nameLen + extraLen + commentLen;
 
-        if (!name || name.endsWith("/")) {
+        if (!name || name.endsWith("/") || !isSafeZipEntryName(name)) {
+            continue;
+        }
+        if (uncompSize > MAX_SINGLE_UNZIP_BYTES) {
             continue;
         }
         if (localHeaderOffset + 30 > buf.length) {
@@ -66,17 +87,29 @@ export function unzipBuffer(buf: Buffer): Map<string, Buffer> {
         if (dataEnd > buf.length) {
             continue;
         }
+        const remainingBudget = MAX_TOTAL_UNZIP_BYTES - totalOutputBytes;
+        if (remainingBudget <= 0) {
+            break;
+        }
         const compressed = buf.subarray(dataStart, dataEnd);
         try {
             if (method === 0) {
-                files.set(name, Buffer.from(compressed));
+                if (compressed.length > Math.min(MAX_SINGLE_UNZIP_BYTES, remainingBudget)) {
+                    continue;
+                }
+                const out = Buffer.from(compressed);
+                totalOutputBytes += out.length;
+                files.set(name, out);
             }
             else if (method === 8) {
-                files.set(name, inflateRawSync(compressed));
+                const maxOut = Math.min(MAX_SINGLE_UNZIP_BYTES, remainingBudget);
+                const out = inflateRawSync(compressed, { maxOutputLength: maxOut });
+                totalOutputBytes += out.length;
+                files.set(name, out);
             }
         }
         catch {
-            // Skip corrupted entry
+            // Skip corrupted or oversized entry
         }
     }
 
@@ -111,7 +144,11 @@ export class SuperQQShowAssetCache {
         return path.join(this.cacheDir, `${hash}${safeExt}`);
     }
 
-    async fetchBinary(url: string, cacheKey = url): Promise<Buffer | null> {
+    async fetchBinary(
+        url: string,
+        cacheKey = url,
+        validateUrl?: (parsed: URL) => boolean,
+    ): Promise<Buffer | null> {
         const fp = this.filePathFor(cacheKey);
         try {
             if (fs.existsSync(fp)) {
@@ -135,42 +172,117 @@ export class SuperQQShowAssetCache {
             return existing;
         }
 
-        const task = this.downloadAndStore(url, fp).finally(() => {
+        const task = this.downloadAndStore(url, fp, validateUrl).finally(() => {
             this.inflight.delete(cacheKey);
         });
         this.inflight.set(cacheKey, task);
         return task;
     }
 
-    private async downloadAndStore(url: string, fp: string): Promise<Buffer | null> {
+    private async downloadAndStore(
+        initialUrl: string,
+        fp: string,
+        validateUrl?: (parsed: URL) => boolean,
+    ): Promise<Buffer | null> {
         const controller = new AbortController();
         const timer = setTimeout(() => controller.abort(), FETCH_TIMEOUT_MS);
+        let currentUrl = initialUrl;
         try {
-            const resp = await fetch(url, {
-                signal: controller.signal,
-                headers: {
-                    "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) QQNT/9.9.38",
-                },
-            });
-            if (!resp.ok) {
-                return null;
+            for (let hop = 0; hop <= MAX_REDIRECT_HOPS; hop += 1) {
+                const parsed = parseSafeExternalUrl(currentUrl, { httpsOnly: true });
+                if (!parsed || (validateUrl && !validateUrl(parsed))) {
+                    return null;
+                }
+                await assertPublicDnsHost(parsed.hostname);
+
+                const resp = await fetch(parsed.href, {
+                    signal: controller.signal,
+                    redirect: "manual",
+                    headers: {
+                        "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) QQNT/9.9.38",
+                    },
+                });
+
+                if ([301, 302, 303, 307, 308].includes(resp.status)) {
+                    const location = resp.headers.get("location");
+                    try {
+                        await resp.body?.cancel();
+                    }
+                    catch {}
+                    if (!location || hop >= MAX_REDIRECT_HOPS) {
+                        return null;
+                    }
+                    try {
+                        currentUrl = new URL(location, parsed).href;
+                    }
+                    catch {
+                        return null;
+                    }
+                    continue;
+                }
+
+                if (!resp.ok) {
+                    return null;
+                }
+
+                const contentLength = Number(resp.headers.get("content-length") ?? 0);
+                if (Number.isFinite(contentLength) && contentLength > MAX_ASSET_BYTES) {
+                    try {
+                        await resp.body?.cancel();
+                    }
+                    catch {}
+                    return null;
+                }
+
+                const reader = resp.body?.getReader();
+                if (!reader) {
+                    return null;
+                }
+                const chunks: Buffer[] = [];
+                let totalBytes = 0;
+                while (true) {
+                    const { done, value } = await reader.read();
+                    if (done) {
+                        break;
+                    }
+                    if (!value || value.byteLength === 0) {
+                        continue;
+                    }
+                    totalBytes += value.byteLength;
+                    if (totalBytes > MAX_ASSET_BYTES) {
+                        try {
+                            await reader.cancel();
+                        }
+                        catch {}
+                        return null;
+                    }
+                    chunks.push(Buffer.from(value));
+                }
+                if (totalBytes === 0) {
+                    return null;
+                }
+
+                const buf = Buffer.concat(chunks, totalBytes);
+                let tmp = "";
+                try {
+                    fs.mkdirSync(this.cacheDir, { recursive: true });
+                    tmp = `${fp}.tmp.${process.pid}.${Date.now()}`;
+                    fs.writeFileSync(tmp, buf);
+                    fs.renameSync(tmp, fp);
+                    tmp = "";
+                    this.pruneIfNeeded();
+                }
+                catch {
+                    if (tmp) {
+                        try {
+                            fs.rmSync(tmp, { force: true });
+                        }
+                        catch {}
+                    }
+                }
+                return buf;
             }
-            const ab = await resp.arrayBuffer();
-            if (ab.byteLength === 0 || ab.byteLength > MAX_ASSET_BYTES) {
-                return null;
-            }
-            const buf = Buffer.from(ab);
-            try {
-                fs.mkdirSync(this.cacheDir, { recursive: true });
-                const tmp = `${fp}.tmp.${process.pid}.${Date.now()}`;
-                fs.writeFileSync(tmp, buf);
-                fs.renameSync(tmp, fp);
-                this.pruneIfNeeded();
-            }
-            catch {
-                // Disk cache write is best-effort
-            }
-            return buf;
+            return null;
         }
         catch {
             return null;
@@ -227,10 +339,19 @@ export class SuperQQShowAssetCache {
             const entries = fs.readdirSync(this.cacheDir);
             const items: Array<{ fp: string; size: number; mtimeMs: number }> = [];
             let total = 0;
+            const nowMs = Date.now();
             for (const name of entries) {
-                if (name.includes(".tmp."))
-                    continue;
                 const fp = path.join(this.cacheDir, name);
+                if (name.includes(".tmp.")) {
+                    try {
+                        const st = fs.statSync(fp);
+                        if (st.isFile() && nowMs - st.mtimeMs > STALE_TMP_AGE_MS) {
+                            fs.rmSync(fp, { force: true });
+                        }
+                    }
+                    catch {}
+                    continue;
+                }
                 try {
                     const st = fs.statSync(fp);
                     if (st.isFile()) {

@@ -31,11 +31,8 @@ function extractPeerFromAioData(cur: AioDataLike | null | undefined): CurrentCha
         return null;
     }
 
-    const rawUid = typeof cur.header?.uid === "string"
-        ? cur.header.uid.trim()
-        : typeof cur.peerUid === "string"
-            ? cur.peerUid.trim()
-            : "";
+    const rawUid = (typeof cur.header?.uid === "string" ? cur.header.uid.trim() : "")
+        || (typeof cur.peerUid === "string" ? cur.peerUid.trim() : "");
     const numericUin = normalizeNumericId(cur.header?.uin);
 
     const peerUid = chatType === 2
@@ -46,11 +43,8 @@ function extractPeerFromAioData(cur: AioDataLike | null | undefined): CurrentCha
         return null;
     }
 
-    const guildId = typeof cur.guildId === "string"
-        ? cur.guildId.trim()
-        : typeof cur.header?.guildId === "string"
-            ? cur.header.guildId.trim()
-            : "";
+    const guildId = (typeof cur.guildId === "string" ? cur.guildId.trim() : "")
+        || (typeof cur.header?.guildId === "string" ? cur.header.guildId.trim() : "");
 
     return {
         chatType,

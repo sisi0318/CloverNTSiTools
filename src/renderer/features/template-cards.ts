@@ -26,7 +26,6 @@ import {
 } from "../template-cards";
 import {
     buildInitialDetailFromSeed,
-    fetchPollDetailLive,
     getCachedPollDetail,
     parseGroupPollArkBytes,
     subscribePollDetail,
@@ -328,7 +327,15 @@ function extractHttpUrlFromSchema(raw: string): string {
     return "";
 }
 
+let activeLightboxClose: (() => void) | null = null;
+
+function closeImageLightbox(): void {
+    activeLightboxClose?.();
+    activeLightboxClose = null;
+}
+
 function openImageLightbox(url: string): void {
+    closeImageLightbox();
     const existing = document.querySelector(".sitools-rui-lightbox");
     existing?.remove();
 
@@ -360,7 +367,11 @@ function openImageLightbox(url: string): void {
 
     const close = (): void => {
         window.removeEventListener("keydown", onKeyDown, true);
+        img.removeAttribute("src");
         overlay.remove();
+        if (activeLightboxClose === close) {
+            activeLightboxClose = null;
+        }
     };
     const onKeyDown = (ev: KeyboardEvent): void => {
         if (ev.key === "Escape") {
@@ -369,6 +380,7 @@ function openImageLightbox(url: string): void {
         }
     };
 
+    activeLightboxClose = close;
     closeBtn.addEventListener("click", close);
     overlay.addEventListener("click", close);
     window.addEventListener("keydown", onKeyDown, true);
@@ -469,6 +481,7 @@ export class TemplateCardsRendererFeature implements RendererFeature {
         this.disposed = true;
         this.config.enabled = false;
         this.stop();
+        closeImageLightbox();
         document.querySelector(".sitools-rui-lightbox")?.remove();
     }
 
@@ -492,7 +505,11 @@ export class TemplateCardsRendererFeature implements RendererFeature {
             void siToolsApi
                 .getTemplateMsgTemplates(false)
                 .then(res => {
-                    if (this.disposed || !res?.ok || !res.templates) {
+                    if (this.disposed) {
+                        return;
+                    }
+                    if (!res?.ok || !res.templates) {
+                        this.kernelTemplatesRequested = false;
                         return;
                     }
                     const loaded = templateRegistry.loadDynamicTemplates(res.templates);
@@ -503,7 +520,9 @@ export class TemplateCardsRendererFeature implements RendererFeature {
                         }
                     }
                 })
-                .catch(() => {});
+                .catch(() => {
+                    this.kernelTemplatesRequested = false;
+                });
         }
 
         if (!this.stopMessages) {
@@ -527,13 +546,14 @@ export class TemplateCardsRendererFeature implements RendererFeature {
                     if (!msgEl || this.mountedByMsg.has(msgEl)) {
                         return;
                     }
-                    this.tryMountForMessage(msgEl, null, null);
+                    return this.tryMountForMessage(msgEl, null, null);
                 },
             );
         }
     }
 
     private stop(): void {
+        closeImageLightbox();
         this.stopMessages?.();
         this.stopMessages = null;
         this.stopDomObserve?.();
@@ -542,6 +562,12 @@ export class TemplateCardsRendererFeature implements RendererFeature {
             entry.dispose();
         }
         this.mountedByMsg.clear();
+        for (const stray of document.querySelectorAll(".sitools-rui-host")) {
+            stray.remove();
+        }
+        for (const hidden of document.querySelectorAll<HTMLElement>("[data-sitools-template-hidden=\"1\"]")) {
+            delete hidden.dataset.sitoolsTemplateHidden;
+        }
         this.styleHandle?.();
         this.styleHandle = null;
         this.lightboxStyleHandle?.();
@@ -593,11 +619,18 @@ export class TemplateCardsRendererFeature implements RendererFeature {
     }
 
     private tryMountForMessage(
-        el: HTMLElement,
+        rawEl: HTMLElement,
         contentEl: HTMLElement | null,
         message: Record<string, unknown> | null,
     ): (() => void) | undefined {
-        const seed = resolveArkSeedForElement(el, message);
+        for (const [trackedEl, trackedEntry] of [...this.mountedByMsg.entries()]) {
+            if (!trackedEl.isConnected || !trackedEntry.host.isConnected) {
+                trackedEntry.dispose();
+            }
+        }
+        const el = rawEl.closest<HTMLElement>(".message-container") ?? rawEl;
+        const seed = resolveArkSeedForElement(el, message)
+            ?? (el !== rawEl ? resolveArkSeedForElement(rawEl, message) : null);
         if (!seed) {
             this.mountedByMsg.get(el)?.dispose();
             return undefined;
@@ -684,8 +717,22 @@ export class TemplateCardsRendererFeature implements RendererFeature {
             void this.handleCardClick(seed, liveMetaData, payload);
         };
 
+        const isEntryAlive = (): boolean => {
+            if (disposedEntry || this.disposed || !el.isConnected) {
+                return false;
+            }
+            if (host.parentElement && !host.isConnected) {
+                return false;
+            }
+            const latestSeed = resolveArkSeedForElement(el, null);
+            if (latestSeed && latestSeed.dedupeKey !== seed.dedupeKey) {
+                return false;
+            }
+            return true;
+        };
+
         const renderCurrent = (): void => {
-            if (disposedEntry) {
+            if (!isEntryAlive()) {
                 return;
             }
             const dark = isNtqqDarkTheme();
@@ -714,7 +761,7 @@ export class TemplateCardsRendererFeature implements RendererFeature {
         };
 
         const triggerLiveRefresh = async (manual: boolean): Promise<void> => {
-            if (disposedEntry || refreshing || !supportsLiveUpdate) {
+            if (!isEntryAlive() || refreshing || !supportsLiveUpdate) {
                 return;
             }
             refreshing = true;
@@ -727,8 +774,9 @@ export class TemplateCardsRendererFeature implements RendererFeature {
                     appId: seed.app,
                     bizSrc: seed.bizsrc,
                     bizData: seed.reqId,
+                    forceRefresh: manual,
                 });
-                if (disposedEntry) {
+                if (!isEntryAlive()) {
                     return;
                 }
                 if (res.ok && res.rspBizData) {
@@ -772,7 +820,7 @@ export class TemplateCardsRendererFeature implements RendererFeature {
                 void siToolsApi
                     .resolveTemplateMemberNick({ groupId: seed.groupId, uin: sponsorUin })
                     .then(res => {
-                        if (!disposedEntry && res.ok && res.nick && res.nick !== resolvedSponsorNick) {
+                        if (isEntryAlive() && res.ok && res.nick && res.nick !== resolvedSponsorNick) {
                             resolvedSponsorNick = res.nick;
                             renderCurrent();
                         }
@@ -785,7 +833,7 @@ export class TemplateCardsRendererFeature implements RendererFeature {
         let unsubPoll: (() => void) | null = null;
         if (isVoteOrPk && seed.reqId) {
             unsubPoll = subscribePollDetail(seed.reqId, detail => {
-                if (disposedEntry) {
+                if (!isEntryAlive()) {
                     return;
                 }
                 liveMetaData = mergePollDetailIntoMeta(liveMetaData, detail);
@@ -885,11 +933,6 @@ export class TemplateCardsRendererFeature implements RendererFeature {
                 const cached = getCachedPollDetail(pollSeed.reqKey);
                 const initial = cached ?? buildInitialDetailFromSeed(pollSeed);
                 this.onOpenPollDetail(initial);
-                void fetchPollDetailLive(pollSeed.groupId, pollSeed.pollId, { force: true }).then(res => {
-                    if (res.ok && res.detail) {
-                        this.onOpenPollDetail(res.detail);
-                    }
-                });
                 return;
             }
         }

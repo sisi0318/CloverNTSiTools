@@ -11,11 +11,13 @@ import type {
 import type { MainFeature, MainFeatureEnv } from "./types";
 
 import { Buffer } from "node:buffer";
-import { createHash } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import * as fs from "node:fs";
+import * as os from "node:os";
 import * as path from "node:path";
 import { BRIDGE_RPC, normalizeNumericId, normalizeUid } from "../../shared";
 import { normalizeProxyAddress } from "../link-preview";
+import { assertPublicDnsHost, parseSafeExternalUrl } from "../utils/net-safety";
 import {
     BATCHEXECUTE_URL,
     decodeJwtPayload,
@@ -97,6 +99,39 @@ interface RawNetResponse {
     status: number;
     headers: Record<string, string>;
     body: Buffer;
+    redirectUrl?: string | null;
+}
+
+const LOCAL_FILE_TOKEN_PREFIX = "synthid-local:";
+const MAX_LOCAL_FILE_TOKENS = 32;
+const SCOTTY_ALLOWED_ORIGIN = new URL(SCOTTY_UPLOAD_URL).origin;
+
+function isAllowedMessageMediaPath(rawPath: string, dataDir: string): boolean {
+    if (!rawPath || !path.isAbsolute(rawPath)) {
+        return false;
+    }
+    const resolved = path.resolve(rawPath);
+    const lower = resolved.toLowerCase();
+    const tmpLower = path.resolve(os.tmpdir()).toLowerCase();
+    const dataLower = dataDir ? path.resolve(dataDir).toLowerCase() : "";
+    return (
+        lower.startsWith(`${tmpLower}${path.sep}`)
+        || (Boolean(dataLower) && lower.startsWith(`${dataLower}${path.sep}`))
+        || /[\\/](?:tencent files|nt_qq|qq|nt_data|pic|image|thumb|video|ptt|audio|file_recv|filerecv)[\\/]/i.test(resolved)
+    );
+}
+
+async function existingRegularFileSize(filePath: string): Promise<number | null> {
+    if (!filePath) {
+        return null;
+    }
+    try {
+        const st = await fs.promises.stat(filePath);
+        return st.isFile() ? st.size : null;
+    }
+    catch {
+        return null;
+    }
 }
 
 function asRecord(value: unknown): Record<string, unknown> {
@@ -148,9 +183,13 @@ export class SynthIdFeature implements MainFeature {
     /** 冷启动阶段 safeStorage 尚未就绪时暂存密文，待 app ready 或首次访问时自动解密 */
     private pendingEncryptedBlob = "";
     private stopAppReady: (() => void) | null = null;
+    private disposed = false;
+    /** 仅允许重检当前会话中通过系统文件对话框选中的本地文件（禁止渲染进程传入任意磁盘路径） */
+    private readonly localFileTokens = new Map<string, string>();
 
     init(env: MainFeatureEnv): void {
         this.env = env;
+        this.disposed = false;
         const { ctx } = env;
 
         this.loadCredentials();
@@ -218,13 +257,35 @@ export class SynthIdFeature implements MainFeature {
     }
 
     dispose(): void {
+        this.disposed = true;
         this.stopAppReady?.();
         this.stopAppReady = null;
         this.pendingEncryptedBlob = "";
+        this.creds = {
+            refreshToken: "",
+            pushFilename: "",
+            bgToken: "",
+            idToken: "",
+            userId: "",
+        };
+        this.localFileTokens.clear();
         void this.proxySession?.closeAllConnections().catch(() => undefined);
         this.proxySession = null;
         this.appliedProxyAddress = null;
         this.resultCache.clear();
+    }
+
+    private registerLocalFileToken(filePath: string): string {
+        const token = `${LOCAL_FILE_TOKEN_PREFIX}${randomUUID()}`;
+        this.localFileTokens.set(token, filePath);
+        while (this.localFileTokens.size > MAX_LOCAL_FILE_TOKENS) {
+            const oldest = this.localFileTokens.keys().next().value;
+            if (!oldest) {
+                break;
+            }
+            this.localFileTokens.delete(oldest);
+        }
+        return token;
     }
 
     private secureStorageAvailable(): boolean {
@@ -454,6 +515,9 @@ export class SynthIdFeature implements MainFeature {
     }
 
     private setCachedByMd5(md5: string, data: SynthIdDetectionData): void {
+        if (this.disposed) {
+            return;
+        }
         const key = normalizeMd5Hex(md5);
         if (!key || !isCacheableStatus(data.status)) {
             return;
@@ -577,6 +641,7 @@ export class SynthIdFeature implements MainFeature {
             const req = this.env.ctx.electron.net.request({
                 method: opts.method,
                 url: opts.url,
+                redirect: "manual",
                 cache: "no-store",
                 ...(opts.session ? { session: opts.session } : {}),
             });
@@ -596,6 +661,26 @@ export class SynthIdFeature implements MainFeature {
                 finish(() => reject(new Error("请求超时（如国内直连超时，请配置代理）")));
             }, opts.timeoutMs);
 
+            req.on("redirect", (statusCode, _method, redirectUrl, responseHeaders) => {
+                const headers: Record<string, string> = {};
+                for (const [k, v] of Object.entries(responseHeaders ?? {})) {
+                    headers[k.toLowerCase()] = Array.isArray(v) ? v.join(", ") : String(v ?? "");
+                }
+                const location = redirectUrl || headers.location || null;
+                try {
+                    req.abort();
+                }
+                catch {}
+                finish(() =>
+                    resolve({
+                        status: statusCode,
+                        headers,
+                        body: Buffer.alloc(0),
+                        redirectUrl: location,
+                    }),
+                );
+            });
+
             req.on("response", response => {
                 const status = response.statusCode ?? 0;
                 const headers: Record<string, string> = {};
@@ -603,9 +688,29 @@ export class SynthIdFeature implements MainFeature {
                     headers[k.toLowerCase()] = Array.isArray(v) ? v.join(", ") : String(v ?? "");
                 }
 
+                if ([301, 302, 303, 307, 308].includes(status)) {
+                    const location = headers.location || null;
+                    try {
+                        req.abort();
+                    }
+                    catch {}
+                    finish(() =>
+                        resolve({
+                            status,
+                            headers,
+                            body: Buffer.alloc(0),
+                            redirectUrl: location,
+                        }),
+                    );
+                    return;
+                }
+
                 const chunks: Buffer[] = [];
                 let totalSize = 0;
                 response.on("data", (chunk: Buffer) => {
+                    if (settled) {
+                        return;
+                    }
                     totalSize += chunk.byteLength;
                     if (totalSize > MAX_SYNTHID_FILE_BYTES + 1024 * 1024) {
                         try {
@@ -829,9 +934,11 @@ export class SynthIdFeature implements MainFeature {
             };
         }
         try {
-            this.env.config.patch({ synthId: { proxyAddress: normalized } });
-            const effective = this.getEffectiveProxyAddress();
+            const effective = normalized
+                || normalizeProxyAddress(this.env.config.get().linkCards.proxyAddress)
+                || "";
             await this.prepareProxySession(effective);
+            this.env.config.patch({ synthId: { proxyAddress: normalized } });
             return {
                 ok: true,
                 message: normalized
@@ -881,10 +988,20 @@ export class SynthIdFeature implements MainFeature {
         if (startRes.status < 200 || startRes.status >= 300 || !uploadUrl) {
             throw new Error(`Scotty 上传会话初始化失败 (HTTP ${startRes.status})`);
         }
+        let parsedUploadUrl: URL;
+        try {
+            parsedUploadUrl = new URL(uploadUrl);
+        }
+        catch {
+            throw new Error("Scotty 返回的上传地址无效");
+        }
+        if (parsedUploadUrl.origin !== SCOTTY_ALLOWED_ORIGIN) {
+            throw new Error("Scotty 上传地址域名不受信任，已拒绝发送凭据");
+        }
 
         const uploadRes = await this.netRequest({
             method: "POST",
-            url: uploadUrl,
+            url: parsedUploadUrl.href,
             headers: {
                 ...baseHeaders,
                 "X-Goog-Upload-Command": "upload, finalize",
@@ -982,13 +1099,12 @@ export class SynthIdFeature implements MainFeature {
         const forceRefresh = options.forceRefresh === true;
         const preferredMd5 = normalizeMd5Hex(options.preferredMd5);
         const byteMd5 = computeMd5Hex(data);
-        const cacheMd5 = preferredMd5 || byteMd5;
         const mimeType = sniffSynthIdMimeType(fileName, data);
         const modality = getModalityFromMime(mimeType);
 
         const lookupCache = (): StoredSynthIdCacheEntry | null =>
-            this.getCachedByMd5(cacheMd5)
-            ?? (cacheMd5 !== byteMd5 ? this.getCachedByMd5(byteMd5) : null);
+            this.getCachedByMd5(byteMd5)
+            ?? (preferredMd5 && preferredMd5 === byteMd5 ? this.getCachedByMd5(preferredMd5) : null);
 
         // 先按资源 MD5（优先 QQ 返回的 md5HexStr，兜底文件字节 MD5）查本地缓存
         if (!forceRefresh) {
@@ -1053,11 +1169,11 @@ export class SynthIdFeature implements MainFeature {
             }
 
             const now = Date.now();
-            result.md5 = cacheMd5;
+            result.md5 = byteMd5;
             result.fromCache = false;
-            if (isCacheableStatus(result.status)) {
+            if (!this.disposed && isCacheableStatus(result.status)) {
                 result.cachedAt = now;
-                this.setCachedByMd5(cacheMd5, result);
+                this.setCachedByMd5(byteMd5, result);
             }
             if (modality === "image") {
                 result.previewDataUrl = buildImagePreviewDataUrl(data, mimeType);
@@ -1069,19 +1185,44 @@ export class SynthIdFeature implements MainFeature {
         return job;
     }
 
-    private async downloadMediaBytes(url: string): Promise<Buffer> {
-        const res = await this.netRequest({
-            method: "GET",
-            url,
-            useProxy: false,
-            headers: { "User-Agent": DEFAULT_SYNTHID_UA },
-            timeoutMs: 30_000,
-            retries: 1,
-        });
-        if (res.status < 200 || res.status >= 300 || res.body.length === 0) {
-            throw new Error(`下载 QQ 媒体失败 (HTTP ${res.status})`);
+    private async downloadMediaBytes(
+        url: string,
+        options?: { httpsOnly?: boolean },
+    ): Promise<Buffer> {
+        let currentUrl = url;
+        for (let hop = 0; hop <= 3; hop += 1) {
+            const parsed = parseSafeExternalUrl(currentUrl, {
+                httpsOnly: options?.httpsOnly === true,
+            });
+            if (!parsed) {
+                throw new Error("媒体下载地址不受允许或属于受限内网地址");
+            }
+            await assertPublicDnsHost(parsed.hostname);
+            const res = await this.netRequest({
+                method: "GET",
+                url: parsed.href,
+                useProxy: false,
+                headers: { "User-Agent": DEFAULT_SYNTHID_UA },
+                timeoutMs: 30_000,
+                retries: 1,
+            });
+            if (res.redirectUrl && hop < 3) {
+                let nextUrl: URL;
+                try {
+                    nextUrl = new URL(res.redirectUrl, parsed);
+                }
+                catch {
+                    throw new Error("媒体重定向地址无效");
+                }
+                currentUrl = nextUrl.href;
+                continue;
+            }
+            if (res.status < 200 || res.status >= 300 || res.body.length === 0) {
+                throw new Error(`下载 QQ 媒体失败 (HTTP ${res.status})`);
+            }
+            return res.body;
         }
-        return res.body;
+        throw new Error("媒体重定向次数过多");
     }
 
     private async resolveMessageMediaBuffer(
@@ -1100,7 +1241,7 @@ export class SynthIdFeature implements MainFeature {
         let md5HexStr = normalizeMd5Hex(req.md5HexStr) || normalizeMd5Hex(req.fileHash);
         let remoteUrl = normalizeQqImageUrl(asStr(req.imageUrl));
 
-        if (localPath && !fs.existsSync(localPath)) {
+        if (localPath && (!isAllowedMessageMediaPath(localPath, ctx.dataDir) || (await existingRegularFileSize(localPath)) === null)) {
             localPath = "";
         }
 
@@ -1134,8 +1275,9 @@ export class SynthIdFeature implements MainFeature {
             if (fileUuid) {
                 try {
                     const mp3Info = await ctx.nt.file.getRecordInfo(fileUuid, "mp3");
-                    if (mp3Info?.path && fs.existsSync(mp3Info.path)) {
-                        const buf = fs.readFileSync(mp3Info.path);
+                    const mp3Size = mp3Info?.path ? await existingRegularFileSize(mp3Info.path) : null;
+                    if (mp3Info?.path && mp3Size !== null && mp3Size <= MAX_SYNTHID_FILE_BYTES) {
+                        const buf = await fs.promises.readFile(mp3Info.path);
                         return {
                             data: buf,
                             fileName: fileName || path.basename(mp3Info.path) || "voice.mp3",
@@ -1181,7 +1323,7 @@ export class SynthIdFeature implements MainFeature {
                     level,
                     0,
                 );
-                if (downloaded && fs.existsSync(downloaded)) {
+                if (downloaded && (await existingRegularFileSize(downloaded)) !== null) {
                     localPath = downloaded;
                 }
             }
@@ -1207,7 +1349,7 @@ export class SynthIdFeature implements MainFeature {
                                 seg.md5 || seg.extra?.md5HexStr || seg.extra?.fileMd5,
                             );
                         }
-                        if (!localPath && seg.file && fs.existsSync(seg.file)) {
+                        if (!localPath && seg.file && (await existingRegularFileSize(seg.file)) !== null) {
                             localPath = seg.file;
                             if (!fileName && seg.name) {
                                 fileName = seg.name;
@@ -1273,20 +1415,22 @@ export class SynthIdFeature implements MainFeature {
             }
         }
 
-        if (localPath && fs.existsSync(localPath)) {
-            const stat = fs.statSync(localPath);
-            if (stat.size > MAX_SYNTHID_FILE_BYTES) {
-                throw new Error(`文件体积（${(stat.size / 1024 / 1024).toFixed(1)} MB）超出 100 MB 检测上限`);
+        const localSize = localPath ? await existingRegularFileSize(localPath) : null;
+        if (localPath && localSize !== null) {
+            if (localSize > MAX_SYNTHID_FILE_BYTES) {
+                throw new Error(`文件体积（${(localSize / 1024 / 1024).toFixed(1)} MB）超出 100 MB 检测上限`);
             }
             return {
-                data: fs.readFileSync(localPath),
+                data: await fs.promises.readFile(localPath),
                 fileName: fileName || path.basename(localPath),
                 md5HexStr: md5HexStr || undefined,
             };
         }
 
         if (remoteUrl) {
-            const data = await this.downloadMediaBytes(remoteUrl);
+            const data = await this.downloadMediaBytes(remoteUrl, {
+                httpsOnly: isDirectRemoteCover,
+            });
             return {
                 data,
                 fileName: fileName || `media.${req.mediaKind === "video" ? "mp4" : req.mediaKind === "voice" ? "mp3" : "jpg"}`,
@@ -1315,13 +1459,13 @@ export class SynthIdFeature implements MainFeature {
                 let previewDataUrl: string | undefined;
                 if (cached.data.modality === "image") {
                     for (const candidatePath of [asStr(req?.filePath), asStr(req?.previewPath)]) {
-                        if (!candidatePath || !fs.existsSync(candidatePath)) {
+                        if (!candidatePath || !isAllowedMessageMediaPath(candidatePath, this.env.ctx.dataDir)) {
                             continue;
                         }
                         try {
-                            const stat = fs.statSync(candidatePath);
-                            if (stat.size > 0 && stat.size <= MAX_IMAGE_PREVIEW_BYTES) {
-                                const buf = fs.readFileSync(candidatePath);
+                            const size = await existingRegularFileSize(candidatePath);
+                            if (size !== null && size > 0 && size <= MAX_IMAGE_PREVIEW_BYTES) {
+                                const buf = await fs.promises.readFile(candidatePath);
                                 const mime = sniffSynthIdMimeType(candidatePath, buf) || cached.data.mimeType;
                                 previewDataUrl = buildImagePreviewDataUrl(buf, mime);
                                 if (previewDataUrl) {
@@ -1362,11 +1506,11 @@ export class SynthIdFeature implements MainFeature {
             });
             if (result.modality === "image" && !result.previewDataUrl) {
                 const thumbPath = asStr(req?.previewPath);
-                if (thumbPath && fs.existsSync(thumbPath)) {
+                if (thumbPath && isAllowedMessageMediaPath(thumbPath, this.env.ctx.dataDir)) {
                     try {
-                        const stat = fs.statSync(thumbPath);
-                        if (stat.size > 0 && stat.size <= MAX_IMAGE_PREVIEW_BYTES) {
-                            const buf = fs.readFileSync(thumbPath);
+                        const size = await existingRegularFileSize(thumbPath);
+                        if (size !== null && size > 0 && size <= MAX_IMAGE_PREVIEW_BYTES) {
+                            const buf = await fs.promises.readFile(thumbPath);
                             const mime = sniffSynthIdMimeType(thumbPath, buf) || result.mimeType;
                             result.previewDataUrl = buildImagePreviewDataUrl(buf, mime);
                         }
@@ -1390,10 +1534,20 @@ export class SynthIdFeature implements MainFeature {
             return { ok: false, error: "SynthID 检测功能已关闭" };
         }
         const forceRefresh = req?.forceRefresh === true;
-        let selectedPath = asStr(req?.filePath);
+        const rawToken = asStr(req?.filePath);
+        let selectedPath = "";
+        let activeToken = "";
 
-        if (selectedPath && !fs.existsSync(selectedPath)) {
-            selectedPath = "";
+        if (rawToken) {
+            if (!rawToken.startsWith(LOCAL_FILE_TOKEN_PREFIX)) {
+                return { ok: false, error: "无效的本地文件令牌，请通过文件选择器重新选择" };
+            }
+            const mapped = this.localFileTokens.get(rawToken) ?? "";
+            if (!mapped || (await existingRegularFileSize(mapped)) === null) {
+                return { ok: false, error: "本地文件令牌已失效或文件不存在，请重新选择文件" };
+            }
+            selectedPath = mapped;
+            activeToken = rawToken;
         }
 
         if (!selectedPath) {
@@ -1425,6 +1579,7 @@ export class SynthIdFeature implements MainFeature {
                     return { ok: false, cancelled: true };
                 }
                 selectedPath = dialogRes.filePaths[0];
+                activeToken = this.registerLocalFileToken(selectedPath);
             }
             catch (err) {
                 return { ok: false, error: `打开文件选择框失败：${String(err)}` };
@@ -1432,14 +1587,17 @@ export class SynthIdFeature implements MainFeature {
         }
 
         try {
-            const stat = fs.statSync(selectedPath);
-            if (stat.size > MAX_SYNTHID_FILE_BYTES) {
+            const fileSize = await existingRegularFileSize(selectedPath);
+            if (fileSize === null) {
+                return { ok: false, error: "所选文件不存在或无法读取" };
+            }
+            if (fileSize > MAX_SYNTHID_FILE_BYTES) {
                 return {
                     ok: false,
-                    error: `文件体积（${(stat.size / 1024 / 1024).toFixed(1)} MB）超出 100 MB 检测上限`,
+                    error: `文件体积（${(fileSize / 1024 / 1024).toFixed(1)} MB）超出 100 MB 检测上限`,
                 };
             }
-            const data = fs.readFileSync(selectedPath);
+            const data = await fs.promises.readFile(selectedPath);
             const md5 = computeMd5Hex(data);
             if (!forceRefresh && !this.isConfigured() && !this.getCachedByMd5(md5)) {
                 return {
@@ -1462,7 +1620,7 @@ export class SynthIdFeature implements MainFeature {
             );
             return {
                 ok: true,
-                localFilePath: selectedPath,
+                localFilePath: activeToken || this.registerLocalFileToken(selectedPath),
                 data: result,
             };
         }

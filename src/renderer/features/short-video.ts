@@ -89,6 +89,7 @@ export class ShortVideoRendererFeature implements RendererFeature {
     }
 
     dispose(): void {
+        this.enabled = false;
         this.stopAll();
     }
 
@@ -329,16 +330,12 @@ export class ShortVideoRendererFeature implements RendererFeature {
 
             const trackedStatus = this.lookupCompletedStatus(msgId, elementId, videoMd5);
             const propSendStatus = Number(proxy.sendStatus);
-            const isSelf = typeof proxy.isYou === "function" ? Boolean(proxy.isYou()) : false;
-            const progress = Number(proxy.progress ?? 0);
             const effectiveSendStatus = trackedStatus !== null
                 ? trackedStatus
                 : (Number.isFinite(propSendStatus) ? propSendStatus : -1);
 
             if (effectiveSendStatus === 2) {
-                const shouldClear = status === "MediaStatus/uploading"
-                    || trackedStatus === 2
-                    || (isSelf && progress >= 99);
+                const shouldClear = status === "MediaStatus/uploading" || trackedStatus === 2;
                 if (shouldClear) {
                     proxy.status = "MediaStatus/success";
                     proxy.progress = 0;

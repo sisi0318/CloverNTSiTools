@@ -20,6 +20,7 @@ import {
     normalizeProxyAddress,
     SHARED_PROXY_PARTITION,
 } from "../link-preview";
+import { assertPublicDnsHost, parseSafeExternalUrl } from "../utils/net-safety";
 
 const DEFAULT_OK_TTL_MS = 15 * 60_000;
 const DEFAULT_NOT_FOUND_TTL_MS = 30_000;
@@ -49,35 +50,7 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 }
 
 function isSafePublicHttpsUrl(rawUrl: string): boolean {
-    try {
-        const parsed = new URL(rawUrl);
-        if (parsed.protocol !== "https:") {
-            return false;
-        }
-        const host = parsed.hostname.toLowerCase();
-        if (
-            !host
-            || host === "localhost"
-            || host.endsWith(".localhost")
-            || host.endsWith(".local")
-            || host === "0.0.0.0"
-            || host === "[::1]"
-            || host.startsWith("127.")
-            || host.startsWith("10.")
-            || host.startsWith("192.168.")
-            || host.startsWith("169.254.")
-            || /^172\.(?:1[6-9]|2\d|3[01])\./.test(host)
-            || host.startsWith("[fc")
-            || host.startsWith("[fd")
-            || host.startsWith("[fe80:")
-        ) {
-            return false;
-        }
-        return true;
-    }
-    catch {
-        return false;
-    }
+    return parseSafeExternalUrl(rawUrl, { httpsOnly: true }) !== null;
 }
 
 function detectImageMime(buf: Buffer, headerContentType: string | null): string | null {
@@ -269,7 +242,8 @@ export class LinkCardsFeature implements MainFeature {
             return { ok: false };
         }
         const url = req.url.trim();
-        if (!isSafePublicHttpsUrl(url)) {
+        const parsedInitial = parseSafeExternalUrl(url, { httpsOnly: true });
+        if (!parsedInitial) {
             return { ok: false };
         }
 
@@ -289,13 +263,23 @@ export class LinkCardsFeature implements MainFeature {
                 const provider = typeof req.providerId === "string"
                     ? this.providers.get(req.providerId)
                     : undefined;
+                const providerProxy = provider?.getProxyConfig?.() ?? null;
                 const useProxy = Boolean(
-                    provider?.meta.supportsProxy
+                    providerProxy
+                    || provider?.meta.supportsProxy
                     || hostMatches(url, OVERSEAS_IMAGE_HOSTS),
                 );
-                const sharedProxy = useProxy
+                const sharedProxy = useProxy && !providerProxy
                     ? (normalizeProxyAddress(this.env.config.get().linkCards.proxyAddress) ?? "")
                     : "";
+                const proxyAddress = providerProxy?.proxyAddress || sharedProxy;
+                const proxyPartition = providerProxy?.proxyPartition
+                    || (sharedProxy ? SHARED_PROXY_PARTITION : undefined);
+
+                if (!proxyAddress) {
+                    await assertPublicDnsHost(parsedInitial.hostname);
+                }
+
                 const referer = resolveImageReferer(url);
                 const headers: Record<string, string> = {
                     "Accept": "image/webp,image/apng,image/jpeg,image/png,image/*;q=0.8",
@@ -304,12 +288,26 @@ export class LinkCardsFeature implements MainFeature {
 
                 const res = await this.http.requestBuffer(url, {
                     headers,
-                    proxyPartition: sharedProxy ? SHARED_PROXY_PARTITION : undefined,
-                    proxyAddress: sharedProxy || undefined,
+                    proxyPartition: proxyAddress ? proxyPartition : undefined,
+                    proxyAddress: proxyAddress || undefined,
                     timeoutMs: 10_000,
                     retries: 1,
                     maxRedirects: 3,
-                    allowedRedirectOrigins: next => isSafePublicHttpsUrl(next.href),
+                    allowedRedirectOrigins: async next => {
+                        const safeNext = parseSafeExternalUrl(next.href, { httpsOnly: true });
+                        if (!safeNext) {
+                            return false;
+                        }
+                        if (!proxyAddress) {
+                            try {
+                                await assertPublicDnsHost(safeNext.hostname);
+                            }
+                            catch {
+                                return false;
+                            }
+                        }
+                        return true;
+                    },
                     maxBytes: MAX_SINGLE_IMAGE_BYTES,
                 });
 
@@ -388,13 +386,23 @@ export class LinkCardsFeature implements MainFeature {
         if (!isRecord(req) || typeof req.providerId !== "string" || typeof req.url !== "string") {
             return { status: "skipped" };
         }
+        const trimmedUrl = req.url.trim();
+        try {
+            const parsed = new URL(trimmedUrl);
+            if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
+                return { status: "skipped" };
+            }
+        }
+        catch {
+            return { status: "skipped" };
+        }
         const provider = this.providers.get(req.providerId);
         if (!provider || !this.isProviderEnabled(provider)) {
             return { status: "skipped" };
         }
 
         const target = isRecord(req.target) ? req.target : {};
-        const cacheKey = provider.resolveCacheKey(target, req.url);
+        const cacheKey = provider.resolveCacheKey(target, trimmedUrl);
         if (!cacheKey) {
             return { status: "skipped" };
         }

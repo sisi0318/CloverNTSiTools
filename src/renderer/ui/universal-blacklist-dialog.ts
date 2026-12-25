@@ -965,6 +965,8 @@ export class UniversalBlacklistDialog {
     private pickerQuery = "";
     private pendingAddTarget: { uin: string; displayName?: string } | null = null;
     private loadSeq = 0;
+    private pickerLoadSeq = 0;
+    private sessionSeq = 0;
 
     open(options?: OpenUniversalBlacklistOptions): void {
         this.ensureStyle();
@@ -992,8 +994,13 @@ export class UniversalBlacklistDialog {
         this.clearConfirmRemove();
         this.confirmBatchRemove = false;
         this.pickerOpen = false;
+        this.pickerLoading = false;
+        this.pickerGroupName = "";
         this.pickerMembers = [];
         this.pickerQuery = "";
+        this.pickerLoadSeq += 1;
+        this.sessionSeq += 1;
+        this.mutating = false;
         this.searchQuery = "";
         if (this.searchInput) {
             this.searchInput.value = "";
@@ -1021,6 +1028,10 @@ export class UniversalBlacklistDialog {
     }
 
     dispose(): void {
+        this.loadSeq += 1;
+        this.pickerLoadSeq += 1;
+        this.sessionSeq += 1;
+        this.mutating = false;
         this.clearConfirmRemove();
         this.dockHandle?.destroy();
         this.dockHandle = null;
@@ -1077,6 +1088,8 @@ export class UniversalBlacklistDialog {
         if (this.dialog && this.dialog.isConnected) {
             return this.dialog;
         }
+        this.dockHandle?.destroy();
+        this.dockHandle = null;
 
         const dialog = document.createElement("dialog");
         dialog.className = "sitools-ubl-dialog";
@@ -1276,6 +1289,9 @@ export class UniversalBlacklistDialog {
             this.dockHandle?.notifyClosed();
             dialog.returnValue = "";
             this.loadSeq += 1;
+            this.pickerLoadSeq += 1;
+            this.sessionSeq += 1;
+            this.mutating = false;
             this.clearConfirmRemove();
             this.pendingAddTarget = null;
             releaseImages(dialog);
@@ -1504,10 +1520,12 @@ export class UniversalBlacklistDialog {
                 addGroupBtn.textContent = this.mutating ? "处理中…" : "加入本群";
                 addGroupBtn.disabled = this.mutating;
                 addGroupBtn.addEventListener("click", () => {
+                    const seq = this.sessionSeq;
                     void this.runAddUins([target.uin], "group").then(ok => {
-                        if (ok) {
+                        if (ok && seq === this.sessionSeq) {
                             this.pendingAddTarget = null;
                             this.renderPendingBanner();
+                            this.syncHeaderAndTabs();
                         }
                     });
                 });
@@ -1524,13 +1542,15 @@ export class UniversalBlacklistDialog {
                     : "加入通用";
             addUnivBtn.disabled = this.mutating;
             addUnivBtn.addEventListener("click", () => {
+                const seq = this.sessionSeq;
                 const promise = inGroup && this.currentGroupId
                     ? this.runPromoteUins([target.uin])
                     : this.runAddUins([target.uin], "universal");
                 void promise.then(ok => {
-                    if (ok) {
+                    if (ok && seq === this.sessionSeq) {
                         this.pendingAddTarget = null;
                         this.renderPendingBanner();
+                        this.syncHeaderAndTabs();
                     }
                 });
             });
@@ -1575,6 +1595,7 @@ export class UniversalBlacklistDialog {
         if (this.mutating || uins.length === 0) {
             return false;
         }
+        const seq = this.sessionSeq;
         this.mutating = true;
         this.syncBusyControls();
         this.renderPendingBanner();
@@ -1589,7 +1610,9 @@ export class UniversalBlacklistDialog {
                     res.message || "已加入黑名单",
                     res.failedUins.length > 0 ? "info" : "success",
                 );
-                await this.loadAllScopes();
+                if (seq === this.sessionSeq && this.dialog?.open) {
+                    await this.loadAllScopes();
+                }
                 return true;
             }
             ui.toast(res.error || "加入黑名单失败", "error");
@@ -1601,11 +1624,13 @@ export class UniversalBlacklistDialog {
             return false;
         }
         finally {
-            this.mutating = false;
-            this.syncBusyControls();
-            this.renderPendingBanner();
-            if (this.pickerOpen) {
-                this.renderPicker();
+            if (seq === this.sessionSeq) {
+                this.mutating = false;
+                this.syncBusyControls();
+                this.renderPendingBanner();
+                if (this.pickerOpen) {
+                    this.renderPicker();
+                }
             }
         }
     }
@@ -1617,6 +1642,7 @@ export class UniversalBlacklistDialog {
         if (this.mutating || uins.length === 0) {
             return false;
         }
+        const seq = this.sessionSeq;
         this.mutating = true;
         this.clearConfirmRemove();
         this.confirmBatchRemove = false;
@@ -1629,14 +1655,18 @@ export class UniversalBlacklistDialog {
                 groupId: scope === "group" ? this.currentGroupId : undefined,
             });
             if (res.ok || res.succeededUins.length > 0) {
-                for (const u of res.succeededUins) {
-                    this.selectedUins.delete(u);
+                if (seq === this.sessionSeq) {
+                    for (const u of res.succeededUins) {
+                        this.selectedUins.delete(u);
+                    }
                 }
                 ui.toast(
                     res.message || "已移出黑名单",
                     res.failedUins.length > 0 ? "info" : "success",
                 );
-                await this.loadAllScopes();
+                if (seq === this.sessionSeq && this.dialog?.open) {
+                    await this.loadAllScopes();
+                }
                 return true;
             }
             ui.toast(res.error || "移出黑名单失败", "error");
@@ -1648,9 +1678,11 @@ export class UniversalBlacklistDialog {
             return false;
         }
         finally {
-            this.mutating = false;
-            this.syncBusyControls();
-            this.renderList();
+            if (seq === this.sessionSeq) {
+                this.mutating = false;
+                this.syncBusyControls();
+                this.renderList();
+            }
         }
     }
 
@@ -1658,6 +1690,7 @@ export class UniversalBlacklistDialog {
         if (this.mutating || !this.currentGroupId || uins.length === 0) {
             return false;
         }
+        const seq = this.sessionSeq;
         this.mutating = true;
         this.clearConfirmRemove();
         this.confirmBatchRemove = false;
@@ -1669,14 +1702,18 @@ export class UniversalBlacklistDialog {
                 uins,
             });
             if (res.ok || res.succeededUins.length > 0) {
-                for (const u of res.succeededUins) {
-                    this.selectedUins.delete(u);
+                if (seq === this.sessionSeq) {
+                    for (const u of res.succeededUins) {
+                        this.selectedUins.delete(u);
+                    }
                 }
                 ui.toast(
                     res.message || "已转为通用黑名单",
                     res.failedUins.length > 0 ? "info" : "success",
                 );
-                await this.loadAllScopes();
+                if (seq === this.sessionSeq && this.dialog?.open) {
+                    await this.loadAllScopes();
+                }
                 return true;
             }
             ui.toast(res.error || "转为通用黑名单失败", "error");
@@ -1688,9 +1725,11 @@ export class UniversalBlacklistDialog {
             return false;
         }
         finally {
-            this.mutating = false;
-            this.syncBusyControls();
-            this.renderList();
+            if (seq === this.sessionSeq) {
+                this.mutating = false;
+                this.syncBusyControls();
+                this.renderList();
+            }
         }
     }
 
@@ -1703,6 +1742,8 @@ export class UniversalBlacklistDialog {
         this.pickToggleBtn.textContent = this.pickerOpen ? "收起群成员" : "从当前群选";
 
         if (!this.pickerOpen) {
+            this.pickerLoadSeq += 1;
+            this.pickerLoading = false;
             releaseImages(this.pickerWrap);
             this.pickerWrap.replaceChildren();
             return;
@@ -1713,12 +1754,17 @@ export class UniversalBlacklistDialog {
             return;
         }
 
+        const targetGroupId = this.currentGroupId;
+        const seq = ++this.pickerLoadSeq;
         this.pickerLoading = true;
         this.renderPicker();
         try {
             const res = await siToolsApi.getGroupMemberOptions({
-                groupId: this.currentGroupId,
+                groupId: targetGroupId,
             });
+            if (seq !== this.pickerLoadSeq || targetGroupId !== this.currentGroupId) {
+                return;
+            }
             if (res.ok) {
                 this.pickerGroupName = res.groupName;
                 this.pickerMembers = res.members;
@@ -1728,13 +1774,18 @@ export class UniversalBlacklistDialog {
             }
         }
         catch (err) {
+            if (seq !== this.pickerLoadSeq) {
+                return;
+            }
             rendererLog.debug(`getGroupMemberOptions failed: ${String(err)}`);
             ui.toast("拉取当前群成员失败", "error");
         }
         finally {
-            this.pickerLoading = false;
-            if (this.pickerOpen) {
-                this.renderPicker();
+            if (seq === this.pickerLoadSeq) {
+                this.pickerLoading = false;
+                if (this.pickerOpen) {
+                    this.renderPicker();
+                }
             }
         }
     }
@@ -1852,6 +1903,11 @@ export class UniversalBlacklistDialog {
         const st = this.stateByScope[scope];
         const scopeLabel = scope === "group" ? "本群黑名单" : "通用黑名单";
 
+        if (st.entries.length === 0 || st.noPermission) {
+            this.manageMode = false;
+            this.selectedUins.clear();
+            this.confirmBatchRemove = false;
+        }
         if (this.manageBtn) {
             this.manageBtn.textContent = this.manageMode ? "完成" : "管理";
             this.manageBtn.classList.toggle("is-active", this.manageMode);

@@ -58,9 +58,16 @@ export class AiVoiceFeature implements MainFeature {
 
     private env!: MainFeatureEnv;
     private readonly characterCache = new Map<string, CachedCharacterEntry>();
+    private readyEventId: number | null = null;
+    private disposed = false;
 
     init(env: MainFeatureEnv): void {
         this.env = env;
+        this.disposed = false;
+
+        this.readyEventId = env.ctx.events.on("clovernt:ready", () => {
+            this.characterCache.clear();
+        });
 
         env.ctx.bridge.handle(
             BRIDGE_RPC.GET_AI_CHARACTERS,
@@ -78,6 +85,11 @@ export class AiVoiceFeature implements MainFeature {
     }
 
     dispose(): void {
+        this.disposed = true;
+        if (this.readyEventId !== null) {
+            this.env.ctx.events.off(this.readyEventId);
+            this.readyEventId = null;
+        }
         this.characterCache.clear();
     }
 
@@ -161,10 +173,18 @@ export class AiVoiceFeature implements MainFeature {
             }
 
             const categories = decodeFetchAiCharactersRsp(pkg.body);
-            this.characterCache.set(cacheKey, {
-                fetchedAt: Date.now(),
-                categories,
-            });
+            if (!this.disposed) {
+                if (this.characterCache.size >= 64 && !this.characterCache.has(cacheKey)) {
+                    const oldest = this.characterCache.keys().next().value;
+                    if (oldest !== undefined) {
+                        this.characterCache.delete(oldest);
+                    }
+                }
+                this.characterCache.set(cacheKey, {
+                    fetchedAt: Date.now(),
+                    categories,
+                });
+            }
             return {
                 ok: true,
                 groupId,
@@ -252,11 +272,27 @@ export class AiVoiceFeature implements MainFeature {
         let completed = false;
         try {
             for (let attempt = 0; attempt < AI_GENERATE_MAX_POLLS; attempt += 1) {
+                if (this.disposed) {
+                    return {
+                        ok: false,
+                        groupId,
+                        characterId,
+                        error: "插件已卸载，已取消语音合成",
+                    };
+                }
                 const rspBytes = await ctx.nt.system.sendMsfRequest(
                     genCmd,
                     reqPkg,
                     OIDB_TIMEOUT_MS,
                 );
+                if (this.disposed) {
+                    return {
+                        ok: false,
+                        groupId,
+                        characterId,
+                        error: "插件已卸载，已取消语音合成",
+                    };
+                }
                 const pkg = decodeOidbPkg(rspBytes);
                 if (!pkg) {
                     return {
@@ -284,7 +320,9 @@ export class AiVoiceFeature implements MainFeature {
                     break;
                 }
 
-                await sleep(AI_GENERATE_POLL_DELAY_MS);
+                if (attempt + 1 < AI_GENERATE_MAX_POLLS) {
+                    await sleep(AI_GENERATE_POLL_DELAY_MS);
+                }
             }
         }
         catch (err) {

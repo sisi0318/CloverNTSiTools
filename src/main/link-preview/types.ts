@@ -67,4 +67,6 @@ export interface MainLinkPreviewProvider {
     ) => number;
     /** 从磁盘恢复缓存时的平台级数据校验 */
     validateCachedData?: (data: GenericLinkPreviewCardData) => boolean;
+    /** 可选：返回平台专属代理配置（供图片反代复用） */
+    getProxyConfig?: () => { proxyPartition: string; proxyAddress: string } | null;
 }

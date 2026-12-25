@@ -26,6 +26,7 @@ import { SpecialTitleFeature } from "./features/special-title";
 import { SuperQQShowFeature } from "./features/super-qqshow";
 import { SynthIdFeature } from "./features/synthid";
 import { TemplateCardsFeature } from "./features/template-cards";
+import { VoiceFixFeature } from "./features/voice-fix";
 
 export function initMain(ctx: CloverContext): void {
     const log = ctx.logger;
@@ -70,6 +71,7 @@ export function initMain(ctx: CloverContext): void {
     const messageInspectorFeature = new MessageInspectorFeature();
     const mediaToolsFeature = new MediaToolsFeature();
     const shortVideoFeature = new ShortVideoFeature();
+    const voiceFixFeature = new VoiceFixFeature();
     const forwardBuilderFeature = new ForwardBuilderFeature();
     const keywordAlertFeature = new KeywordAlertFeature();
     const qzoneRecomFeature = new QzoneRecomFeature();
@@ -88,6 +90,7 @@ export function initMain(ctx: CloverContext): void {
         messageInspectorFeature,
         mediaToolsFeature,
         shortVideoFeature,
+        voiceFixFeature,
         forwardBuilderFeature,
         keywordAlertFeature,
         qzoneRecomFeature,

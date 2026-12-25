@@ -111,35 +111,50 @@ function extractMemberFromObject(
         "user",
         "info",
     ]) {
-        const nested = obj[key];
+        let nested: unknown;
+        try {
+            nested = obj[key];
+        }
+        catch {
+            continue;
+        }
         if (isRecord(nested)) {
             candidates.push(nested);
         }
     }
 
     for (const rec of candidates) {
-        const uin = normalizeNumericId(rec.uin ?? rec.memberUin ?? rec.userUin);
-        const uid = normalizeUid(rec.uid ?? rec.memberUid ?? rec.userUid);
-        if (!uin && !uid) {
+        try {
+            const uin = normalizeNumericId(rec.uin)
+                || normalizeNumericId(rec.memberUin)
+                || normalizeNumericId(rec.userUin);
+            const uid = normalizeUid(rec.uid)
+                || normalizeUid(rec.memberUid)
+                || normalizeUid(rec.userUid);
+            if (!uin && !uid) {
+                continue;
+            }
+            if (!uid && groupId && uin === groupId) {
+                continue;
+            }
+            const displayName = pickNonEmptyString(
+                rec.cardName,
+                rec.card,
+                rec.nick,
+                rec.nickname,
+                rec.nickName,
+                rec.name,
+                uin,
+            );
+            return {
+                targetUin: uin || undefined,
+                targetUid: uid || undefined,
+                displayName: displayName || undefined,
+            };
+        }
+        catch {
             continue;
         }
-        if (!uid && groupId && uin === groupId) {
-            continue;
-        }
-        const displayName = pickNonEmptyString(
-            rec.cardName,
-            rec.card,
-            rec.nick,
-            rec.nickname,
-            rec.nickName,
-            rec.name,
-            uin,
-        );
-        return {
-            targetUin: uin || undefined,
-            targetUid: uid || undefined,
-            displayName: displayName || undefined,
-        };
     }
     return null;
 }
@@ -158,24 +173,27 @@ export function extractAvatarTargetFromMemberElement(
 
     let cur: Element | null = el;
     for (let depth = 0; cur && depth < 6; depth += 1) {
-        const inst = vue.getInstance(cur, { closest: false });
-        if (inst) {
-            let walk: typeof inst | null = inst;
-            for (let vDepth = 0; walk && vDepth < 5; vDepth += 1) {
-                const hit
-                    = extractMemberFromObject(walk.props, groupId)
-                        ?? extractMemberFromObject(walk.setupState, groupId)
-                        ?? extractMemberFromObject(walk.proxy, groupId);
-                if (hit) {
-                    return {
-                        chatType: 2,
-                        groupId,
-                        ...hit,
-                    };
+        try {
+            const inst = vue.getInstance(cur, { closest: false });
+            if (inst) {
+                let walk: typeof inst | null = inst;
+                for (let vDepth = 0; walk && vDepth < 5; vDepth += 1) {
+                    const hit
+                        = extractMemberFromObject(walk.props, groupId)
+                            ?? extractMemberFromObject(walk.setupState, groupId)
+                            ?? extractMemberFromObject(walk.proxy, groupId);
+                    if (hit) {
+                        return {
+                            chatType: 2,
+                            groupId,
+                            ...hit,
+                        };
+                    }
+                    walk = walk.parent;
                 }
-                walk = walk.parent;
             }
         }
+        catch {}
         cur = cur.parentElement;
     }
 

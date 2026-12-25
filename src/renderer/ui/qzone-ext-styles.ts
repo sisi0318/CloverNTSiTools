@@ -821,25 +821,29 @@ body.q-theme-tokens-dark .sitools-qz-tag-search__input {
 .sitools-qz-lightbox__bottom {
     padding: 5px 6px;
     border-radius: 999px;
+    max-width: calc(100% - 24px);
+    flex-wrap: wrap;
+    justify-content: center;
     background: rgba(20, 24, 34, 0.72);
     backdrop-filter: blur(22px) saturate(160%);
     -webkit-backdrop-filter: blur(22px) saturate(160%);
     border: 1px solid rgba(255, 255, 255, 0.16);
     box-shadow: 0 10px 30px rgba(0, 0, 0, 0.42);
-    gap: 6px;
+    gap: 5px;
 }
 
 .sitools-qz-lightbox__pill {
     display: inline-flex;
     align-items: center;
     gap: 5px;
-    height: 32px;
-    padding: 0 14px;
+    height: 31px;
+    padding: 0 12px;
     border-radius: 999px;
     background: rgba(255, 255, 255, 0.12);
     color: #ffffff;
     font-size: 12.5px;
     font-weight: 500;
+    white-space: nowrap;
     transition: background-color 0.14s ease, transform 0.1s ease, opacity 0.14s ease;
 }
 

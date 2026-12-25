@@ -487,6 +487,15 @@ export class ToolbarForwardBuilderController {
             slot.cleanup();
             this.slots.delete(slot);
         }
+        this.dockHandle?.destroy();
+        this.dockHandle = null;
+        if (this.dialogEl) {
+            if (this.dialogEl.open) {
+                this.dialogEl.close();
+            }
+            this.dialogEl.remove();
+            this.dialogEl = null;
+        }
     }
 
     private mountSlot(host: HTMLElement): MountedForwardSlot {
@@ -851,6 +860,10 @@ export class ToolbarForwardBuilderController {
             dockHandle.destroy();
             if (this.dockHandle === dockHandle) {
                 this.dockHandle = null;
+            }
+            dialog.remove();
+            if (this.dialogEl === dialog) {
+                this.dialogEl = null;
             }
         });
         this.dockHandle = dockHandle;

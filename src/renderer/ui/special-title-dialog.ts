@@ -54,7 +54,8 @@ dialog.sitools-dialog::backdrop {
     font-family: inherit;
 }
 
-body[q-theme="dark"] .sitools-dialog__card {
+body[q-theme="dark"] .sitools-dialog__card,
+body.q-theme-tokens-dark .sitools-dialog__card {
     background: var(--bg_top_light, #2b2b2b);
     color: var(--text_primary, rgba(255, 255, 255, 0.92));
     border-color: var(--border_primary, rgba(255, 255, 255, 0.12));
@@ -83,11 +84,13 @@ body[q-theme="dark"] .sitools-dialog__card {
     background: var(--overlay_hover, rgba(0, 0, 0, 0.06));
 }
 
-body[q-theme="dark"] .sitools-dialog__close {
+body[q-theme="dark"] .sitools-dialog__close,
+body.q-theme-tokens-dark .sitools-dialog__close {
     color: var(--icon_primary, rgba(255, 255, 255, 0.78));
 }
 
-body[q-theme="dark"] .sitools-dialog__close:hover {
+body[q-theme="dark"] .sitools-dialog__close:hover,
+body.q-theme-tokens-dark .sitools-dialog__close:hover {
     background: var(--overlay_hover, rgba(255, 255, 255, 0.09));
 }
 
@@ -113,7 +116,8 @@ body[q-theme="dark"] .sitools-dialog__close:hover {
     flex-shrink: 0;
 }
 
-body[q-theme="dark"] .sitools-dialog__title {
+body[q-theme="dark"] .sitools-dialog__title,
+body.q-theme-tokens-dark .sitools-dialog__title {
     color: var(--text_primary, rgba(255, 255, 255, 0.92));
 }
 
@@ -126,7 +130,8 @@ body[q-theme="dark"] .sitools-dialog__title {
     white-space: nowrap;
 }
 
-body[q-theme="dark"] .sitools-dialog__target {
+body[q-theme="dark"] .sitools-dialog__target,
+body.q-theme-tokens-dark .sitools-dialog__target {
     color: var(--text_secondary, rgba(255, 255, 255, 0.48));
 }
 
@@ -151,7 +156,8 @@ body[q-theme="dark"] .sitools-dialog__target {
     border-color: var(--feedback_error, #f74c30);
 }
 
-body[q-theme="dark"] .sitools-dialog__editor {
+body[q-theme="dark"] .sitools-dialog__editor,
+body.q-theme-tokens-dark .sitools-dialog__editor {
     background: var(--fill_standard_secondary, rgba(255, 255, 255, 0.06));
     border-color: var(--border_dark, rgba(255, 255, 255, 0.12));
 }
@@ -178,11 +184,13 @@ body[q-theme="dark"] .sitools-dialog__editor {
     color: inherit;
 }
 
-body[q-theme="dark"] .sitools-dialog__input {
+body[q-theme="dark"] .sitools-dialog__input,
+body.q-theme-tokens-dark .sitools-dialog__input {
     color: var(--text_primary, rgba(255, 255, 255, 0.92));
 }
 
-body[q-theme="dark"] .sitools-dialog__input::placeholder {
+body[q-theme="dark"] .sitools-dialog__input::placeholder,
+body.q-theme-tokens-dark .sitools-dialog__input::placeholder {
     color: var(--text_tertiary, rgba(255, 255, 255, 0.36));
 }
 
@@ -197,7 +205,8 @@ body[q-theme="dark"] .sitools-dialog__input::placeholder {
     color: var(--text_tertiary, rgba(0, 0, 0, 0.42));
 }
 
-body[q-theme="dark"] .sitools-dialog__editor-foot {
+body[q-theme="dark"] .sitools-dialog__editor-foot,
+body.q-theme-tokens-dark .sitools-dialog__editor-foot {
     color: var(--text_tertiary, rgba(255, 255, 255, 0.44));
 }
 
@@ -226,11 +235,13 @@ body[q-theme="dark"] .sitools-dialog__editor-foot {
     display: none;
 }
 
-body[q-theme="dark"] .sitools-dialog__clear-link {
+body[q-theme="dark"] .sitools-dialog__clear-link,
+body.q-theme-tokens-dark .sitools-dialog__clear-link {
     color: var(--text_secondary, rgba(255, 255, 255, 0.55));
 }
 
-body[q-theme="dark"] .sitools-dialog__clear-link:hover:not(:disabled) {
+body[q-theme="dark"] .sitools-dialog__clear-link:hover:not(:disabled),
+body.q-theme-tokens-dark .sitools-dialog__clear-link:hover:not(:disabled) {
     color: var(--text_primary, rgba(255, 255, 255, 0.92));
 }
 
@@ -266,7 +277,8 @@ body[q-theme="dark"] .sitools-dialog__clear-link:hover:not(:disabled) {
     color: #9a5b00;
 }
 
-body[q-theme="dark"] .sitools-dialog__banner--warn {
+body[q-theme="dark"] .sitools-dialog__banner--warn,
+body.q-theme-tokens-dark .sitools-dialog__banner--warn {
     background: rgba(245, 158, 11, 0.15);
     border-color: rgba(245, 158, 11, 0.3);
     color: #fcd34d;
@@ -278,7 +290,8 @@ body[q-theme="dark"] .sitools-dialog__banner--warn {
     color: var(--feedback_error, #cf3422);
 }
 
-body[q-theme="dark"] .sitools-dialog__banner--error {
+body[q-theme="dark"] .sitools-dialog__banner--error,
+body.q-theme-tokens-dark .sitools-dialog__banner--error {
     background: rgba(247, 76, 48, 0.15);
     border-color: rgba(247, 76, 48, 0.32);
     color: #ff958a;
@@ -392,6 +405,7 @@ export function openSpecialTitleDialog(target: SpecialTitleDialogTarget): void {
     }
 
     let closed = false;
+    let loadingInitial = true;
     let submitting = false;
     let userEdited = false;
     let resolvedUin = target.targetUin || "";
@@ -559,7 +573,7 @@ export function openSpecialTitleDialog(target: SpecialTitleDialogTarget): void {
         clearLink.hidden = !hasText;
         clearLink.disabled = submitting;
 
-        saveBtn.disabled = submitting || over;
+        saveBtn.disabled = submitting || over || (loadingInitial && !userEdited);
         saveBtn.setAttribute("aria-disabled", String(saveBtn.disabled));
         return !over;
     };
@@ -718,6 +732,13 @@ export function openSpecialTitleDialog(target: SpecialTitleDialogTarget): void {
         .catch(err => {
             if (!closed) {
                 rendererLog.warn(`getMemberSpecialTitle failed: ${String(err)}`);
+                setError("无法获取该成员信息，请重试");
+            }
+        })
+        .finally(() => {
+            loadingInitial = false;
+            if (!closed) {
+                syncInputValidation();
             }
         });
 }

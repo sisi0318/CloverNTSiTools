@@ -415,7 +415,9 @@ export class LinkCardsRendererFeature implements RendererFeature {
     private stopMessages: (() => void) | null = null;
     private stopArkObserve: (() => void) | null = null;
     private stopProviderSubs: Array<() => void> = [];
+    private startGeneration = 0;
     private readonly activeMessages = new Map<HTMLElement, ActiveMessageEntry>();
+    private readonly activeContentHosts = new Map<HTMLElement, ActiveMessageEntry>();
 
     init(config: SiToolsConfig): void {
         this.disposed = false;
@@ -496,14 +498,17 @@ export class LinkCardsRendererFeature implements RendererFeature {
     }
 
     private attachMessage(
-        el: HTMLElement,
+        rawEl: HTMLElement,
         initialContentEl: HTMLElement | null,
         initialMessage: Record<string, unknown> | null,
     ): (() => void) | undefined {
         if (!this.enabled || this.disposed) {
             return undefined;
         }
-        const resolvedInitial = resolveFullMessageRecord(el, initialMessage) ?? initialMessage;
+        const el = rawEl.closest<HTMLElement>(".message-container") ?? rawEl;
+        const resolvedInitial = resolveFullMessageRecord(el, initialMessage, { allowContextCache: false })
+            ?? resolveFullMessageRecord(rawEl, initialMessage, { allowContextCache: false })
+            ?? initialMessage;
         const contentEl = this.resolveContentHost(el, initialContentEl);
         if (!contentEl || !resolvedInitial) {
             return undefined;
@@ -538,7 +543,7 @@ export class LinkCardsRendererFeature implements RendererFeature {
                 return;
             }
 
-            const message = resolveFullMessageRecord(el, resolvedInitial) ?? resolvedInitial;
+            const message = resolveFullMessageRecord(el, resolvedInitial, { allowContextCache: false }) ?? resolvedInitial;
             if (
                 (windowKind === "main" || windowKind === "chat")
                 && isForwardMessageContainer(el, message)
@@ -643,7 +648,11 @@ export class LinkCardsRendererFeature implements RendererFeature {
                         mountContainer(optionsMap);
                         carousel ??= createLinkPreviewCarousel(container);
                         for (const card of allowed) {
-                            carousel.add(createLinkPreviewCard(card.item, card.provider, isLive));
+                            carousel.add(
+                                createLinkPreviewCard(card.item, card.provider, isLive, {
+                                    onDismiss: dismissCard,
+                                }),
+                            );
                             mountedCount += 1;
                         }
                     }
@@ -744,6 +753,9 @@ export class LinkCardsRendererFeature implements RendererFeature {
             if (this.activeMessages.get(el) === active) {
                 this.activeMessages.delete(el);
             }
+            if (this.activeContentHosts.get(contentEl) === active) {
+                this.activeContentHosts.delete(contentEl);
+            }
             renderGeneration += 1;
             removeCards?.();
             removeCards = null;
@@ -755,12 +767,15 @@ export class LinkCardsRendererFeature implements RendererFeature {
 
         active = { refresh, dispose: disposeEntry };
         this.activeMessages.get(el)?.dispose();
+        this.activeContentHosts.get(contentEl)?.dispose();
         this.activeMessages.set(el, active);
+        this.activeContentHosts.set(contentEl, active);
         refresh();
         return disposeEntry;
     }
 
     private start(): void {
+        const subGen = ++this.startGeneration;
         if (!this.styleHandle) {
             this.styleHandle = dom.injectStyle(LINK_PREVIEW_CARD_STYLES, {
                 id: STYLE_ID,
@@ -774,11 +789,11 @@ export class LinkCardsRendererFeature implements RendererFeature {
                     continue;
                 }
                 void provider.subscribeChanges(() => {
-                    if (!this.disposed && this.enabled) {
+                    if (!this.disposed && this.enabled && subGen === this.startGeneration) {
                         this.refreshAllActiveMessages();
                     }
                 }).then(stop => {
-                    if (this.disposed || !this.enabled) {
+                    if (this.disposed || !this.enabled || subGen !== this.startGeneration) {
                         stop();
                     }
                     else {
@@ -825,6 +840,7 @@ export class LinkCardsRendererFeature implements RendererFeature {
     }
 
     private stop(): void {
+        this.startGeneration += 1;
         for (const stop of this.stopProviderSubs) {
             try {
                 stop();
@@ -836,10 +852,11 @@ export class LinkCardsRendererFeature implements RendererFeature {
         this.stopMessages = null;
         this.stopArkObserve?.();
         this.stopArkObserve = null;
-        for (const active of this.activeMessages.values()) {
+        for (const active of [...this.activeMessages.values()]) {
             active.dispose();
         }
         this.activeMessages.clear();
+        this.activeContentHosts.clear();
         this.styleHandle?.();
         this.styleHandle = null;
     }

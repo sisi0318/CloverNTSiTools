@@ -85,6 +85,8 @@ export const BRIDGE_RPC = {
     SEARCH_QZONE_TAGS: "searchQzoneTags",
     START_QZONE_SUPER_RES: "startQzoneSuperRes",
     QUERY_QZONE_SUPER_RES: "queryQzoneSuperRes",
+    COPY_QZONE_IMAGE: "copyQzoneImage",
+    SAVE_QZONE_MEDIA: "saveQzoneMedia",
     OPEN_EXTERNAL_URL: "openExternalUrl",
     PREVIEW_LINK: "previewLink",
     FETCH_LINK_PREVIEW_IMAGE: "fetchLinkPreviewImage",
@@ -815,6 +817,7 @@ export interface KeywordAlertEventPayload {
     matchedRule: string;
     preview: string;
     timestamp: number;
+    force?: boolean;
 }
 
 export interface QzoneRecomMediaItem {
@@ -906,6 +909,7 @@ export interface GetQzoneAuthorFeedsRequest {
     hostUin: string;
     attachInfo?: string;
     mode?: "public" | "mainpage";
+    allowFallback?: boolean;
 }
 
 export interface GetQzoneAuthorFeedsResult {
@@ -1150,6 +1154,7 @@ export interface GetQzoneMemoryMomentsResult {
     moments: QzoneMemoryMomentItem[];
     attachInfo: string;
     hasMore: boolean;
+    effectiveMode?: "moment" | "feed";
     musicUrl?: string;
     error?: string;
 }
@@ -1425,6 +1430,34 @@ export interface QueryQzoneSuperResResult {
     srWidth: number;
     srHeight: number;
     srSize: number;
+    error?: string;
+}
+
+export interface CopyQzoneImageRequest {
+    url?: string;
+    fallbackUrl?: string;
+    pngBase64?: string;
+}
+
+export interface CopyQzoneImageResult {
+    ok: boolean;
+    copied?: boolean;
+    fallbackDataUrl?: string;
+    isAnimatedGif?: boolean;
+    error?: string;
+}
+
+export interface SaveQzoneMediaRequest {
+    url: string;
+    fallbackUrl?: string;
+    mediaType: "image" | "video";
+    suggestedName?: string;
+}
+
+export interface SaveQzoneMediaResult {
+    ok: boolean;
+    cancelled?: boolean;
+    savedPath?: string;
     error?: string;
 }
 

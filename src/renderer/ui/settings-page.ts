@@ -11,11 +11,23 @@ import type {
     SynthIdSettingsStatus,
 } from "../../shared";
 
-import { ui } from "clover:renderer";
-import { PLUGIN_NAME, PLUGIN_VERSION, SYNTHID_BROWSER_EXTRACT_SNIPPET } from "../../shared";
+import { dom, ui } from "clover:renderer";
+import {
+    DEFAULT_CONFIG,
+    PLUGIN_NAME,
+    PLUGIN_VERSION,
+    SITOOLS_CONTEXT_MENU_ITEMS,
+    SYNTHID_BROWSER_EXTRACT_SNIPPET,
+} from "../../shared";
 import { rendererLog, siToolsApi } from "../bridge-client";
 import { isLinkPreviewProviderEnabled, LINK_PREVIEW_PROVIDERS } from "../link-preview";
-import { closeSynthIdDialog, openSynthIdDialog } from "./synthid-dialog";
+import { disposeDockManager } from "./dockable-dialog";
+import {
+    closeSynthIdDialog,
+    disposeSynthIdDialogHost,
+    getSynthIdDialogGeneration,
+    openSynthIdDialog,
+} from "./synthid-dialog";
 
 const { alert, button, group, input, numberInput, row, select, tag, toggle } = ui.components;
 
@@ -36,8 +48,135 @@ function createValueSpan(text: string): HTMLSpanElement {
 
 const PLUGIN_LOGO_SVG = `<svg viewBox="0 0 20 20" width="20" height="20" fill="none" xmlns="http://www.w3.org/2000/svg" aria-hidden="true"><path d="M10 2.6C11.9 2.6 13.4 4.1 13.4 6C13.4 7.7 12.1 9.1 10.5 9.4C10.8 7.8 12.2 6.6 13.9 6.6C15.8 6.6 17.4 8.1 17.4 10C17.4 11.9 15.8 13.4 13.9 13.4C12.2 13.4 10.8 12.2 10.5 10.6C12.1 10.9 13.4 12.3 13.4 14C13.4 15.9 11.9 17.4 10 17.4C8.1 17.4 6.6 15.9 6.6 14C6.6 12.3 7.9 10.9 9.5 10.6C9.2 12.2 7.8 13.4 6.1 13.4C4.2 13.4 2.6 11.9 2.6 10C2.6 8.1 4.2 6.6 6.1 6.6C7.8 6.6 9.2 7.8 9.5 9.4C7.9 9.1 6.6 7.7 6.6 6C6.6 4.1 8.1 2.6 10 2.6Z" stroke="currentColor" stroke-width="1.35" stroke-linejoin="round"/><circle cx="10" cy="10" r="1.7" fill="currentColor"/></svg>`;
 
+const SETTINGS_EXTRA_STYLE_ID = "clovernt-sitools-settings-extra-styles";
+const SETTINGS_EXTRA_CSS = `
+.sitools-ctx-cfg {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    padding: 10px 14px 12px;
+    border-top: 1px solid var(--border_light, rgba(0, 0, 0, 0.06));
+}
+.sitools-ctx-cfg.is-disabled {
+    opacity: 0.48;
+    pointer-events: none;
+}
+.sitools-ctx-cfg__sec {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+}
+.sitools-ctx-cfg__head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+}
+.sitools-ctx-cfg__title {
+    font-size: 12px;
+    font-weight: 600;
+    color: var(--text_secondary, #6b7280);
+}
+.sitools-ctx-cfg__bulk {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+}
+.sitools-ctx-cfg__bulk-btn {
+    padding: 2px 8px;
+    border: 1px solid var(--border_secondary, rgba(0, 0, 0, 0.08));
+    border-radius: 6px;
+    background: transparent;
+    color: var(--text_secondary, #6b7280);
+    font-size: 11px;
+    line-height: 16px;
+    cursor: pointer;
+    transition: background-color 0.14s ease, color 0.14s ease, border-color 0.14s ease;
+}
+.sitools-ctx-cfg__bulk-btn:hover {
+    background: var(--overlay_hover, rgba(0, 0, 0, 0.05));
+    color: var(--text_primary, #1c1a28);
+    border-color: var(--border_primary, rgba(0, 0, 0, 0.14));
+}
+.sitools-ctx-cfg__grid {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 6px;
+}
+.sitools-ctx-cfg__card {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    padding: 6px 8px 6px 10px;
+    border-radius: 9px;
+    border: 1px solid var(--border_light, rgba(0, 0, 0, 0.06));
+    background: var(--fill_light_primary, rgba(0, 0, 0, 0.025));
+    box-sizing: border-box;
+    min-width: 0;
+}
+body[q-theme="dark"] .sitools-ctx-cfg__card,
+body.q-theme-tokens-dark .sitools-ctx-cfg__card {
+    background: rgba(255, 255, 255, 0.04);
+    border-color: rgba(255, 255, 255, 0.08);
+}
+.sitools-ctx-cfg__name {
+    font-size: 12.5px;
+    font-weight: 500;
+    color: var(--text_primary, #1f2937);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+.sitools-ctx-cfg__name.is-danger {
+    color: var(--feedback_error, #ef4444);
+}
+.sitools-ctx-cfg__seg {
+    display: inline-flex;
+    align-items: center;
+    padding: 2px;
+    border-radius: 7px;
+    background: var(--overlay_hover, rgba(0, 0, 0, 0.06));
+    flex-shrink: 0;
+}
+body[q-theme="dark"] .sitools-ctx-cfg__seg,
+body.q-theme-tokens-dark .sitools-ctx-cfg__seg {
+    background: rgba(255, 255, 255, 0.08);
+}
+.sitools-ctx-cfg__seg-btn {
+    border: none;
+    border-radius: 5px;
+    padding: 2px 7px;
+    background: transparent;
+    color: var(--text_secondary, #6b7280);
+    font-size: 11px;
+    font-weight: 500;
+    line-height: 16px;
+    cursor: pointer;
+    transition: background-color 0.14s ease, color 0.14s ease, box-shadow 0.14s ease;
+}
+.sitools-ctx-cfg__seg-btn.is-active {
+    background: var(--bg_top_light, #ffffff);
+    color: var(--text_primary, #111827);
+    box-shadow: 0 1px 2px rgba(0, 0, 0, 0.08);
+}
+.sitools-ctx-cfg__seg-btn.is-active[data-mode="flat"] {
+    background: var(--brand_standard, #0099ff);
+    color: #ffffff;
+}
+body[q-theme="dark"] .sitools-ctx-cfg__seg-btn.is-active:not([data-mode="flat"]),
+body.q-theme-tokens-dark .sitools-ctx-cfg__seg-btn.is-active:not([data-mode="flat"]) {
+    background: rgba(255, 255, 255, 0.16);
+    color: #ffffff;
+}
+`;
+
 export function registerSiToolsSettingsPage(): () => void {
-    return ui.registerSettingsPage({
+    const styleHandle = dom.injectStyle(SETTINGS_EXTRA_CSS, {
+        id: SETTINGS_EXTRA_STYLE_ID,
+        kinds: ["setting", "main"],
+    });
+    const unregister = ui.registerSettingsPage({
         id: `${PLUGIN_NAME}:settings`,
         plugin: PLUGIN_NAME,
         title: PLUGIN_NAME,
@@ -47,8 +186,29 @@ export function registerSiToolsSettingsPage(): () => void {
         order: 20,
         async render(container) {
             let disposed = false;
-            let cfg: SiToolsConfig = await siToolsApi.getConfig();
+            let cfg: SiToolsConfig;
+            try {
+                cfg = await siToolsApi.getConfig();
+            }
+            catch (err) {
+                rendererLog.error(`Failed to load settings config: ${String(err)}`);
+                cfg = structuredClone(DEFAULT_CONFIG);
+            }
+            if (!container.isConnected) {
+                return () => {
+                    disposed = true;
+                };
+            }
             let status: PluginStatus | null = null;
+            let unsubConfig: (() => void) | null = null;
+            let localDetectBusy = false;
+            let localDetectSeq = 0;
+            let sqsCacheStats: { loaded: boolean; fileCount: number; totalBytes: number } = {
+                loaded: false,
+                fileCount: 0,
+                totalBytes: 0,
+            };
+            let sqsCacheBusy = false;
             let ghSettings: GitHubLinkSettings = {
                 hasToken: false,
                 enhanced: false,
@@ -109,9 +269,25 @@ export function registerSiToolsSettingsPage(): () => void {
                 }
             };
 
-            await Promise.all([loadStatus(), loadGithubSettings(), loadSynthIdStatus()]);
-            if (disposed) {
-                return;
+            const loadSqsCacheStats = async (): Promise<void> => {
+                try {
+                    const st = await siToolsApi.getSuperQQShowCacheStats();
+                    if (st.ok) {
+                        sqsCacheStats = {
+                            loaded: true,
+                            fileCount: st.fileCount,
+                            totalBytes: st.totalBytes,
+                        };
+                    }
+                }
+                catch {}
+            };
+
+            await Promise.all([loadStatus(), loadGithubSettings(), loadSynthIdStatus(), loadSqsCacheStats()]);
+            if (disposed || !container.isConnected) {
+                return () => {
+                    disposed = true;
+                };
             }
 
             const runGithubBusy = async (action: () => Promise<void>): Promise<void> => {
@@ -552,6 +728,26 @@ export function registerSiToolsSettingsPage(): () => void {
 
                 const mediaToolsGroup = group("文件直链、语音与视频工具", [
                     row({
+                        title: "修复非标准语音消息播放",
+                        tip: "自动兼容 WAV（含 JUNK 头）、MP3、OGG、M4A、FLAC、WebM、裸 SILK 等非标透传语音，原生气泡直接点击播放",
+                        wrapTip: true,
+                        tail: toggle({
+                            checked: mt.enabled && mt.fixNonStandardVoice,
+                            onChange: fixNonStandardVoice => {
+                                void applyPatch({
+                                    mediaTools: {
+                                        enabled:
+                                            mt.contextMenuFileUrl
+                                            || mt.contextMenuVoiceTools
+                                            || mt.preferShortVideo
+                                            || fixNonStandardVoice,
+                                        fixNonStandardVoice,
+                                    },
+                                });
+                            },
+                        }),
+                    }),
+                    row({
                         title: "发视频优先转为小视频",
                         tip: "兼容 MP4 视频自动以小视频发送，超大或不兼容格式自动回退文件；按住 Shift 点击发送可临时走文件",
                         wrapTip: true,
@@ -563,6 +759,7 @@ export function registerSiToolsSettingsPage(): () => void {
                                         enabled:
                                             mt.contextMenuFileUrl
                                             || mt.contextMenuVoiceTools
+                                            || mt.fixNonStandardVoice
                                             || preferShortVideo,
                                         preferShortVideo,
                                     },
@@ -599,7 +796,8 @@ export function registerSiToolsSettingsPage(): () => void {
                                         enabled:
                                             contextMenuFileUrl
                                             || mt.contextMenuVoiceTools
-                                            || mt.preferShortVideo,
+                                            || mt.preferShortVideo
+                                            || mt.fixNonStandardVoice,
                                         contextMenuFileUrl,
                                     },
                                 });
@@ -616,7 +814,8 @@ export function registerSiToolsSettingsPage(): () => void {
                                         enabled:
                                             mt.contextMenuFileUrl
                                             || contextMenuVoiceTools
-                                            || mt.preferShortVideo,
+                                            || mt.preferShortVideo
+                                            || mt.fixNonStandardVoice,
                                         contextMenuVoiceTools,
                                     },
                                 });
@@ -1318,10 +1517,16 @@ export function registerSiToolsSettingsPage(): () => void {
                     }),
                     button("检测本地文件", {
                         variant: "secondary",
-                        disabled: !sid.enabled || synthIdBusy || (!synthIdStatus.configured && synthIdStatus.cacheCount === 0),
+                        disabled: !sid.enabled || synthIdBusy || localDetectBusy || (!synthIdStatus.configured && synthIdStatus.cacheCount === 0),
                         onClick: () => {
                             const runLocal = (filePath?: string, forceRefresh = false): void => {
-                                openSynthIdDialog({
+                                if (disposed || localDetectBusy) {
+                                    return;
+                                }
+                                localDetectBusy = true;
+                                const seq = ++localDetectSeq;
+                                renderContent();
+                                const dlgGen = openSynthIdDialog({
                                     loading: true,
                                     loadingLabel: filePath
                                         ? "正在强制重新检测本地文件…"
@@ -1329,6 +1534,9 @@ export function registerSiToolsSettingsPage(): () => void {
                                 });
                                 void siToolsApi.detectSynthIdLocalFile({ filePath, forceRefresh })
                                     .then(res => {
+                                        if (disposed || seq !== localDetectSeq || getSynthIdDialogGeneration() !== dlgGen) {
+                                            return;
+                                        }
                                         if (res.cancelled) {
                                             closeSynthIdDialog();
                                             return;
@@ -1354,7 +1562,20 @@ export function registerSiToolsSettingsPage(): () => void {
                                             });
                                         }
                                     })
-                                    .catch(() => openSynthIdDialog({ error: "本地文件检测失败" }));
+                                    .catch(() => {
+                                        if (disposed || seq !== localDetectSeq || getSynthIdDialogGeneration() !== dlgGen) {
+                                            return;
+                                        }
+                                        openSynthIdDialog({ error: "本地文件检测失败" });
+                                    })
+                                    .finally(() => {
+                                        if (seq === localDetectSeq) {
+                                            localDetectBusy = false;
+                                            if (!disposed) {
+                                                renderContent();
+                                            }
+                                        }
+                                    });
                             };
                             runLocal();
                         },
@@ -1524,7 +1745,133 @@ export function registerSiToolsSettingsPage(): () => void {
                 });
 
                 const fui = cfg.floatingUi;
-                const floatingUiGroup = group("浮窗与收折", [
+                const buildContextMenuScopeSection = (
+                    scope: "avatar" | "message",
+                    sectionTitle: string,
+                ): HTMLElement => {
+                    const items = SITOOLS_CONTEXT_MENU_ITEMS.filter(it => it.scope === scope);
+                    const sec = document.createElement("div");
+                    sec.className = "sitools-ctx-cfg__sec";
+
+                    const head = document.createElement("div");
+                    head.className = "sitools-ctx-cfg__head";
+                    const titleEl = document.createElement("span");
+                    titleEl.className = "sitools-ctx-cfg__title";
+                    titleEl.textContent = sectionTitle;
+
+                    const bulk = document.createElement("div");
+                    bulk.className = "sitools-ctx-cfg__bulk";
+                    const foldAllBtn = document.createElement("button");
+                    foldAllBtn.type = "button";
+                    foldAllBtn.className = "sitools-ctx-cfg__bulk-btn";
+                    foldAllBtn.disabled = !fui.foldContextMenu;
+                    foldAllBtn.textContent = "全部收折";
+                    foldAllBtn.addEventListener("click", () => {
+                        const patchMap: Record<string, boolean> = {};
+                        for (const it of items) {
+                            patchMap[it.id] = false;
+                        }
+                        void applyPatch({ floatingUi: { contextMenuPinned: patchMap } });
+                    });
+                    const flatAllBtn = document.createElement("button");
+                    flatAllBtn.type = "button";
+                    flatAllBtn.className = "sitools-ctx-cfg__bulk-btn";
+                    flatAllBtn.disabled = !fui.foldContextMenu;
+                    flatAllBtn.textContent = "全部平铺";
+                    flatAllBtn.addEventListener("click", () => {
+                        const patchMap: Record<string, boolean> = {};
+                        for (const it of items) {
+                            patchMap[it.id] = true;
+                        }
+                        void applyPatch({ floatingUi: { contextMenuPinned: patchMap } });
+                    });
+                    bulk.append(foldAllBtn, flatAllBtn);
+                    head.append(titleEl, bulk);
+                    sec.append(head);
+
+                    const grid = document.createElement("div");
+                    grid.className = "sitools-ctx-cfg__grid";
+                    for (const it of items) {
+                        const isFlat = fui.contextMenuPinned[it.id] === true;
+                        const card = document.createElement("div");
+                        card.className = "sitools-ctx-cfg__card";
+
+                        const nameEl = document.createElement("span");
+                        nameEl.className = it.danger
+                            ? "sitools-ctx-cfg__name is-danger"
+                            : "sitools-ctx-cfg__name";
+                        nameEl.textContent = it.label;
+                        nameEl.title = it.label;
+
+                        const seg = document.createElement("div");
+                        seg.className = "sitools-ctx-cfg__seg";
+
+                        const flatBtn = document.createElement("button");
+                        flatBtn.type = "button";
+                        flatBtn.dataset.mode = "flat";
+                        flatBtn.disabled = !fui.foldContextMenu;
+                        flatBtn.className = isFlat
+                            ? "sitools-ctx-cfg__seg-btn is-active"
+                            : "sitools-ctx-cfg__seg-btn";
+                        flatBtn.textContent = "平铺";
+                        flatBtn.addEventListener("click", () => {
+                            if (isFlat)
+                                return;
+                            void applyPatch({
+                                floatingUi: {
+                                    contextMenuPinned: { [it.id]: true },
+                                },
+                            });
+                        });
+
+                        const foldBtn = document.createElement("button");
+                        foldBtn.type = "button";
+                        foldBtn.dataset.mode = "fold";
+                        foldBtn.disabled = !fui.foldContextMenu;
+                        foldBtn.className = !isFlat
+                            ? "sitools-ctx-cfg__seg-btn is-active"
+                            : "sitools-ctx-cfg__seg-btn";
+                        foldBtn.textContent = "收折";
+                        foldBtn.addEventListener("click", () => {
+                            if (!isFlat)
+                                return;
+                            void applyPatch({
+                                floatingUi: {
+                                    contextMenuPinned: { [it.id]: false },
+                                },
+                            });
+                        });
+
+                        seg.append(flatBtn, foldBtn);
+                        card.append(nameEl, seg);
+                        grid.append(card);
+                    }
+                    sec.append(grid);
+                    return sec;
+                };
+
+                const ctxMenuConfigPanel = document.createElement("div");
+                ctxMenuConfigPanel.className = fui.foldContextMenu
+                    ? "sitools-ctx-cfg"
+                    : "sitools-ctx-cfg is-disabled";
+                ctxMenuConfigPanel.inert = !fui.foldContextMenu;
+                ctxMenuConfigPanel.append(
+                    buildContextMenuScopeSection("avatar", "头像右键菜单"),
+                    buildContextMenuScopeSection("message", "消息右键菜单"),
+                );
+
+                const floatingUiGroup = group("浮窗与菜单交互", [
+                    row({
+                        title: "右键菜单折叠为二级菜单",
+                        tip: "开启后可在下方逐项决定「平铺」在主菜单或「收折」进 SiTools › 子菜单",
+                        tail: toggle({
+                            checked: fui.foldContextMenu,
+                            onChange: foldContextMenu => {
+                                void applyPatch({ floatingUi: { foldContextMenu } });
+                            },
+                        }),
+                    }),
+                    ctxMenuConfigPanel,
                     row({
                         title: "收折停靠位置",
                         tip: "收折后的胶囊也可直接按住拖动到任意位置",
@@ -1608,24 +1955,34 @@ export function registerSiToolsSettingsPage(): () => void {
                 ]);
 
                 const sqs = cfg.superQQShow;
-                const sqsCacheBtn = button("清空图集缓存", {
+                const sqsCacheLabel = sqsCacheStats.loaded
+                    ? `清空缓存 (${sqsCacheStats.fileCount} 项 · ${(sqsCacheStats.totalBytes / (1024 * 1024)).toFixed(1)} MB)`
+                    : "清空图集缓存";
+                const sqsCacheBtn = button(sqsCacheLabel, {
                     variant: "secondary",
-                    disabled: !sqs.enabled,
+                    disabled: !sqs.enabled || sqsCacheBusy,
                     onClick: () => {
-                        void siToolsApi.clearSuperQQShowCache().then(() => {
-                            ui.toast("已清空 2D QQ 秀本地缓存", "success");
-                            sqsCacheBtn.textContent = "清空缓存 (0 MB)";
-                        }).catch(() => {
-                            ui.toast("清空缓存失败", "error");
-                        });
+                        if (disposed || sqsCacheBusy) {
+                            return;
+                        }
+                        sqsCacheBusy = true;
+                        renderContent();
+                        void siToolsApi.clearSuperQQShowCache()
+                            .then(() => {
+                                sqsCacheStats = { loaded: true, fileCount: 0, totalBytes: 0 };
+                                ui.toast("已清空 2D QQ 秀本地缓存", "success");
+                            })
+                            .catch(() => {
+                                ui.toast("清空缓存失败", "error");
+                            })
+                            .finally(() => {
+                                sqsCacheBusy = false;
+                                if (!disposed) {
+                                    renderContent();
+                                }
+                            });
                     },
                 });
-                void siToolsApi.getSuperQQShowCacheStats().then(st => {
-                    if (!disposed && st.ok) {
-                        const mb = (st.totalBytes / (1024 * 1024)).toFixed(1);
-                        sqsCacheBtn.textContent = `清空缓存 (${st.fileCount} 项 · ${mb} MB)`;
-                    }
-                }).catch(() => {});
 
                 const superQQShowGroup = group("新版 2D QQ 秀 (Spine 4.2)", [
                     row({
@@ -1740,11 +2097,36 @@ export function registerSiToolsSettingsPage(): () => void {
 
             renderContent();
 
+            void siToolsApi.subscribeConfig(next => {
+                if (disposed) {
+                    return;
+                }
+                cfg = next;
+                renderContent();
+            }).then(unsub => {
+                if (disposed) {
+                    unsub();
+                }
+                else {
+                    unsubConfig = unsub;
+                }
+            }).catch(() => {});
+
             return () => {
                 disposed = true;
+                localDetectSeq += 1;
+                unsubConfig?.();
+                unsubConfig = null;
                 ghTokenDraft = "";
                 ghTestedToken = "";
+                synthIdJsonDraft = "";
             };
         },
     });
+    return () => {
+        unregister();
+        styleHandle();
+        disposeSynthIdDialogHost();
+        disposeDockManager();
+    };
 }

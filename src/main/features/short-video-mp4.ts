@@ -300,18 +300,20 @@ export async function inspectMp4Video(
             if (type === "ftyp" && !hasCompatibleFtyp) {
                 const payloadLen = Math.min(boxSize - headerSize, 256);
                 if (payloadLen >= 4) {
-                    const ftypBuf = Buffer.allocUnsafe(payloadLen);
+                    const ftypBuf = Buffer.alloc(payloadLen);
                     const ftypRead = await handle.read(ftypBuf, 0, payloadLen, offset + headerSize);
-                    const majorBrand = readAscii4(ftypBuf, 0).toLowerCase();
-                    if (COMPATIBLE_MP4_BRANDS.has(majorBrand)) {
-                        hasCompatibleFtyp = true;
-                    }
-                    else {
-                        for (let b = 8; b + 4 <= ftypRead.bytesRead; b += 4) {
-                            const compat = readAscii4(ftypBuf, b).toLowerCase();
-                            if (COMPATIBLE_MP4_BRANDS.has(compat)) {
-                                hasCompatibleFtyp = true;
-                                break;
+                    if (ftypRead.bytesRead >= 4) {
+                        const majorBrand = readAscii4(ftypBuf, 0).toLowerCase();
+                        if (COMPATIBLE_MP4_BRANDS.has(majorBrand)) {
+                            hasCompatibleFtyp = true;
+                        }
+                        else {
+                            for (let b = 8; b + 4 <= ftypRead.bytesRead; b += 4) {
+                                const compat = readAscii4(ftypBuf, b).toLowerCase();
+                                if (COMPATIBLE_MP4_BRANDS.has(compat)) {
+                                    hasCompatibleFtyp = true;
+                                    break;
+                                }
                             }
                         }
                     }

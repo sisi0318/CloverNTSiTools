@@ -163,6 +163,7 @@ export class GroupToolsRendererFeature implements RendererFeature {
                     id: ADD_BLACKLIST_MENU_ID,
                     label: "加入黑名单",
                     icon: BLACKLIST_MENU_ICON_SVG,
+                    danger: true,
                     onClick: () => {
                         this.blacklistDialog.open({
                             currentGroupId,

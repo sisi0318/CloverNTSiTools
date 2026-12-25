@@ -34,13 +34,15 @@ export const COPY_CONTROL_CSS = `
     color: var(--text_primary, #000000);
 }
 
-body[q-theme="dark"] .sitools-copy-btn {
+body[q-theme="dark"] .sitools-copy-btn,
+body.q-theme-tokens-dark .sitools-copy-btn {
     background: rgba(255, 255, 255, 0.07);
     border-color: rgba(255, 255, 255, 0.12);
     color: rgba(255, 255, 255, 0.72);
 }
 
-body[q-theme="dark"] .sitools-copy-btn:hover {
+body[q-theme="dark"] .sitools-copy-btn:hover,
+body.q-theme-tokens-dark .sitools-copy-btn:hover {
     background: rgba(255, 255, 255, 0.13);
     color: rgba(255, 255, 255, 0.94);
 }

@@ -8,6 +8,7 @@ import type { MainLinkPreviewProvider, MainLinkPreviewProviderContext } from "..
 
 import { xhhBuildDeviceRequestPayload, xhhHKey } from "../sign/xiaoheihe-sign";
 import {
+    asArray,
     asInt,
     asRecord,
     asText,
@@ -258,7 +259,10 @@ export class XiaoheiheLinkPreviewProvider implements MainLinkPreviewProvider {
             60,
         );
         const avatarUrl = normalizeMediaUrl(asText(user.avatar));
-        const topicName = cleanText(asText(getPath(link, "topics", "0", "name")) || asText(asRecord(link.topic).name), 32);
+        const topicName = cleanText(
+            asText(asRecord(asArray(link.topics)[0]).name) || asText(asRecord(link.topic).name),
+            32,
+        );
 
         const metrics: LinkPreviewMetricItem[] = [];
         const likes = asInt(link.link_award_num) || asInt(link.favour_count);

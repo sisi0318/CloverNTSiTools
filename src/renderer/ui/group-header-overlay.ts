@@ -142,16 +142,19 @@ const OVERLAY_CSS = `
     box-shadow: 0 0 0 1.5px var(--bg_top_light, #ffffff);
 }
 
-body[q-theme="dark"] .sitools-header-clockin-btn {
+body[q-theme="dark"] .sitools-header-clockin-btn,
+body.q-theme-tokens-dark .sitools-header-clockin-btn {
     color: var(--icon_primary, rgba(255, 255, 255, 0.82));
 }
 
-body[q-theme="dark"] .sitools-header-clockin-btn:hover:not(:disabled) {
+body[q-theme="dark"] .sitools-header-clockin-btn:hover:not(:disabled),
+body.q-theme-tokens-dark .sitools-header-clockin-btn:hover:not(:disabled) {
     background: var(--overlay_hover, rgba(255, 255, 255, 0.09));
     color: var(--brand_standard, #0099ff);
 }
 
-body[q-theme="dark"] .sitools-header-clockin-btn.is-done::after {
+body[q-theme="dark"] .sitools-header-clockin-btn.is-done::after,
+body.q-theme-tokens-dark .sitools-header-clockin-btn.is-done::after {
     box-shadow: 0 0 0 1.5px var(--bg_top_light, #262626);
 }
 
@@ -211,7 +214,8 @@ body[q-theme="dark"] .sitools-header-clockin-btn.is-done::after {
     padding-bottom: 8px;
 }
 
-body[q-theme="dark"] .sitools-floating-todo__bar {
+body[q-theme="dark"] .sitools-floating-todo__bar,
+body.q-theme-tokens-dark .sitools-floating-todo__bar {
     background: rgba(38, 38, 38, 0.84);
     background: color-mix(in srgb, var(--bg_top_light, #262626) 84%, transparent);
     color: var(--text_primary, rgba(255, 255, 255, 0.92));
@@ -314,12 +318,14 @@ body[q-theme="dark"] .sitools-floating-todo__bar {
     color: var(--feedback_error, #e5483b);
 }
 
-body[q-theme="dark"] .sitools-floating-todo__action--remove {
+body[q-theme="dark"] .sitools-floating-todo__action--remove,
+body.q-theme-tokens-dark .sitools-floating-todo__action--remove {
     background: rgba(255, 255, 255, 0.08);
     color: rgba(255, 255, 255, 0.72);
 }
 
-body[q-theme="dark"] .sitools-floating-todo__action--remove:hover:not(:disabled) {
+body[q-theme="dark"] .sitools-floating-todo__action--remove:hover:not(:disabled),
+body.q-theme-tokens-dark .sitools-floating-todo__action--remove:hover:not(:disabled) {
     background: rgba(229, 72, 59, 0.22);
     color: #fca5a5;
 }
@@ -344,11 +350,13 @@ body[q-theme="dark"] .sitools-floating-todo__action--remove:hover:not(:disabled)
     color: var(--text_primary, #000000);
 }
 
-body[q-theme="dark"] .sitools-floating-todo__dismiss {
+body[q-theme="dark"] .sitools-floating-todo__dismiss,
+body.q-theme-tokens-dark .sitools-floating-todo__dismiss {
     color: rgba(255, 255, 255, 0.52);
 }
 
-body[q-theme="dark"] .sitools-floating-todo__dismiss:hover {
+body[q-theme="dark"] .sitools-floating-todo__dismiss:hover,
+body.q-theme-tokens-dark .sitools-floating-todo__dismiss:hover {
     background: rgba(255, 255, 255, 0.1);
     color: rgba(255, 255, 255, 0.9);
 }
@@ -739,11 +747,12 @@ export class GroupHeaderOverlayController implements GroupToolsSharedState {
     private lastRenderedTodoSig = "";
 
     private currentGroupId = "";
+    private disposed = false;
     private clockInBusy = false;
     private todoBusy = false;
     private packetLockedUntil = 0;
 
-    private readonly clockInByGroup = new Map<string, GroupClockInResult>();
+    private readonly clockInByGroup = new Map<string, { result: GroupClockInResult; dayKey: string }>();
     private readonly todoByGroup = new Map<string, CachedTodoEntry>();
     private readonly hiddenTodoByGroup = loadHiddenTodos();
     private readonly inflightTodoByGroup = new Map<string, Promise<GetGroupTodoResult | null>>();
@@ -776,6 +785,7 @@ export class GroupHeaderOverlayController implements GroupToolsSharedState {
     }
 
     dispose(): void {
+        this.disposed = true;
         this.headerClockInEnabled = false;
         this.floatingTodoEnabled = false;
         this.stop();
@@ -788,14 +798,22 @@ export class GroupHeaderOverlayController implements GroupToolsSharedState {
     }
 
     getClockIn(groupId: string): GroupClockInResult | undefined {
-        return this.clockInByGroup.get(groupId);
+        const entry = this.clockInByGroup.get(groupId);
+        if (!entry) {
+            return undefined;
+        }
+        if (entry.dayKey !== new Date().toDateString()) {
+            this.clockInByGroup.delete(groupId);
+            return undefined;
+        }
+        return entry.result;
     }
 
     setClockIn(groupId: string, result: GroupClockInResult): void {
-        if (!groupId) {
+        if (!groupId || this.disposed) {
             return;
         }
-        this.clockInByGroup.set(groupId, result);
+        this.clockInByGroup.set(groupId, { result, dayKey: new Date().toDateString() });
         this.renderHeaderButton();
         this.emitChange();
     }
@@ -822,13 +840,16 @@ export class GroupHeaderOverlayController implements GroupToolsSharedState {
     }
 
     isTodoDismissed(groupId: string): boolean {
+        if (!this.floatingTodoEnabled) {
+            return false;
+        }
         const cached = this.todoByGroup.get(groupId)?.result;
         const hidden = this.hiddenTodoByGroup.get(groupId);
         return Boolean(hidden?.kind === "dismissed" && matchesHiddenTodo(hidden, cached));
     }
 
     reopenTodoBanner(groupId: string): void {
-        if (!groupId) {
+        if (!groupId || !this.floatingTodoEnabled || this.disposed) {
             return;
         }
         this.hiddenTodoByGroup.delete(groupId);
@@ -881,6 +902,9 @@ export class GroupHeaderOverlayController implements GroupToolsSharedState {
         const reqPromise = siToolsApi
             .getGroupTodo({ groupId })
             .then(res => {
+                if (this.disposed) {
+                    return null;
+                }
                 if (res.packetLocked) {
                     this.packetLockedUntil = Date.now() + PACKET_LOCKED_COOLDOWN_MS;
                 }
@@ -921,6 +945,7 @@ export class GroupHeaderOverlayController implements GroupToolsSharedState {
     }
 
     private start(): void {
+        this.disposed = false;
         this.ensureStyle();
         if (this.observer) {
             return;
@@ -1120,7 +1145,7 @@ export class GroupHeaderOverlayController implements GroupToolsSharedState {
             return;
         }
         this.headerBtnWrap.hidden = false;
-        const done = this.clockInByGroup.get(this.currentGroupId);
+        const done = this.getClockIn(this.currentGroupId);
         const isDone = Boolean(done?.ok);
         this.headerBtnEl.disabled = this.clockInBusy;
         this.headerBtnEl.classList.toggle("is-done", isDone);
@@ -1150,6 +1175,9 @@ export class GroupHeaderOverlayController implements GroupToolsSharedState {
         this.renderHeaderButton();
         try {
             const res = await siToolsApi.groupClockIn({ groupId });
+            if (this.disposed) {
+                return;
+            }
             this.setClockIn(groupId, res);
             if (res.ok) {
                 const summary = [res.title, res.keepDayText, res.groupRankText]
@@ -1162,12 +1190,16 @@ export class GroupHeaderOverlayController implements GroupToolsSharedState {
             }
         }
         catch (err) {
-            rendererLog.error(`header groupClockIn threw: ${String(err)}`);
-            ui.toast("群打卡失败", "error");
+            if (!this.disposed) {
+                rendererLog.error(`header groupClockIn threw: ${String(err)}`);
+                ui.toast("群打卡失败", "error");
+            }
         }
         finally {
             this.clockInBusy = false;
-            this.renderHeaderButton();
+            if (!this.disposed) {
+                this.renderHeaderButton();
+            }
         }
     }
 
@@ -1338,6 +1370,9 @@ export class GroupHeaderOverlayController implements GroupToolsSharedState {
             const res = action === "finish"
                 ? await siToolsApi.finishGroupTodo({ groupId })
                 : await siToolsApi.removeGroupTodo({ groupId });
+            if (this.disposed) {
+                return;
+            }
             if (res.ok) {
                 ui.toast(res.message || "操作成功", "success");
                 if (prevKey) {
@@ -1356,12 +1391,16 @@ export class GroupHeaderOverlayController implements GroupToolsSharedState {
             }
         }
         catch (err) {
-            rendererLog.error(`floating todo ${action} threw: ${String(err)}`);
-            ui.toast("操作群待办失败", "error");
+            if (!this.disposed) {
+                rendererLog.error(`floating todo ${action} threw: ${String(err)}`);
+                ui.toast("操作群待办失败", "error");
+            }
         }
         finally {
             this.todoBusy = false;
-            this.renderTodoBanner();
+            if (!this.disposed) {
+                this.renderTodoBanner();
+            }
         }
     }
 }

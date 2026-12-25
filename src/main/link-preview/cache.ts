@@ -36,6 +36,7 @@ function isBasicCardData(value: unknown): value is GenericLinkPreviewCardData {
         && typeof item.providerLabel === "string"
         && typeof item.kind === "string"
         && typeof item.url === "string"
+        && /^https?:\/\//i.test(item.url)
         && typeof item.title === "string";
 }
 

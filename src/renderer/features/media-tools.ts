@@ -100,8 +100,11 @@ export class MediaToolsRendererFeature implements RendererFeature {
     private config: MediaToolsConfig = structuredClone(DEFAULT_CONFIG.mediaTools);
     private stopMsgMenu: Cleanup | null = null;
     private releaseContextTracker: (() => void) | null = null;
+    private disposed = false;
+    private translateSeq = 0;
 
     init(config: SiToolsConfig): void {
+        this.disposed = false;
         this.config = config.mediaTools;
         this.releaseContextTracker = acquireMessageContextTargetTracker();
 
@@ -197,6 +200,7 @@ export class MediaToolsRendererFeature implements RendererFeature {
                                 label: "语音转文字",
                                 icon: VOICE_TEXT_ICON_SVG,
                                 onClick: () => {
+                                    const seq = ++this.translateSeq;
                                     openVoiceTextDialog({ loading: true });
                                     void siToolsApi
                                         .translateVoiceToText({
@@ -206,18 +210,25 @@ export class MediaToolsRendererFeature implements RendererFeature {
                                             msgId,
                                         })
                                         .then(res => {
+                                            if (this.disposed || seq !== this.translateSeq) {
+                                                return;
+                                            }
                                             if (res.ok && res.text) {
-                                                openVoiceTextDialog({ text: res.text });
+                                                openVoiceTextDialog({ text: res.text, onlyIfOpen: true });
                                             }
                                             else {
                                                 openVoiceTextDialog({
                                                     error: res.error || "语音转文字失败",
+                                                    onlyIfOpen: true,
                                                 });
                                             }
                                         })
                                         .catch(err => {
+                                            if (this.disposed || seq !== this.translateSeq) {
+                                                return;
+                                            }
                                             rendererLog.error(`translateVoiceToText threw: ${String(err)}`);
-                                            openVoiceTextDialog({ error: "语音转文字失败" });
+                                            openVoiceTextDialog({ error: "语音转文字失败", onlyIfOpen: true });
                                         });
                                 },
                             },
@@ -268,6 +279,8 @@ export class MediaToolsRendererFeature implements RendererFeature {
     }
 
     dispose(): void {
+        this.disposed = true;
+        this.translateSeq += 1;
         this.stopMsgMenu?.();
         this.stopMsgMenu = null;
         this.releaseContextTracker?.();

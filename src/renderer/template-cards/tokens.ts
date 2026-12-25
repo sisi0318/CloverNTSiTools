@@ -156,12 +156,12 @@ export function resolveRichUiColor(
         const token = typeof raw.token === "string" ? raw.token.trim() : "";
         if (type && token) {
             const combined = `${type}_${token}`;
-            if (TOKEN_CSS_VAR_MAP[combined]) {
-                return TOKEN_CSS_VAR_MAP[combined];
+            if (Object.hasOwn(TOKEN_CSS_VAR_MAP, combined)) {
+                return TOKEN_CSS_VAR_MAP[combined]!;
             }
         }
-        if (token && TOKEN_CSS_VAR_MAP[token]) {
-            return TOKEN_CSS_VAR_MAP[token];
+        if (token && Object.hasOwn(TOKEN_CSS_VAR_MAP, token)) {
+            return TOKEN_CSS_VAR_MAP[token]!;
         }
         return "";
     }
@@ -192,14 +192,14 @@ export function resolveRichUiColor(
         }
     }
 
-    if (TOKEN_CSS_VAR_MAP[trimmed]) {
-        return TOKEN_CSS_VAR_MAP[trimmed];
+    if (Object.hasOwn(TOKEN_CSS_VAR_MAP, trimmed)) {
+        return TOKEN_CSS_VAR_MAP[trimmed]!;
     }
 
     // 兼容 qui_common_xxx / qui_xxx 前缀
     const stripped = trimmed.replace(/^qui_(?:common_)?/, "");
-    if (TOKEN_CSS_VAR_MAP[stripped]) {
-        return TOKEN_CSS_VAR_MAP[stripped];
+    if (Object.hasOwn(TOKEN_CSS_VAR_MAP, stripped)) {
+        return TOKEN_CSS_VAR_MAP[stripped]!;
     }
 
     return "";

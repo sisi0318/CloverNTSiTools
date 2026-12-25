@@ -352,8 +352,8 @@ body.q-theme-tokens-dark .sitools-poll-detail__opt.is-draft {
     color: #0086e0;
 }
 
-body[q-theme="dark"] .sitools-poll-detail__opt.is-checked,
-body.q-theme-tokens-dark .sitools-poll-detail__opt.is-checked {
+body[q-theme="dark"] .sitools-poll-detail__opt.is-checked:not(.is-pk-red),
+body.q-theme-tokens-dark .sitools-poll-detail__opt.is-checked:not(.is-pk-red) {
     border-color: rgba(41, 168, 255, 0.24);
     background: rgba(0, 153, 255, 0.12);
     color: #7ccdff;
@@ -363,6 +363,13 @@ body.q-theme-tokens-dark .sitools-poll-detail__opt.is-checked {
     border-color: rgba(253, 94, 91, 0.2);
     background: rgba(253, 94, 91, 0.08);
     color: #e24744;
+}
+
+body[q-theme="dark"] .sitools-poll-detail__opt.is-checked.is-pk-red,
+body.q-theme-tokens-dark .sitools-poll-detail__opt.is-checked.is-pk-red {
+    border-color: rgba(253, 94, 91, 0.3);
+    background: rgba(253, 94, 91, 0.14);
+    color: #ff8a88;
 }
 
 .sitools-poll-detail__opt__bar {
@@ -383,13 +390,18 @@ body.q-theme-tokens-dark .sitools-poll-detail__opt__bar {
     background: rgba(0, 153, 255, 0.18);
 }
 
-body[q-theme="dark"] .sitools-poll-detail__opt.is-checked .sitools-poll-detail__opt__bar,
-body.q-theme-tokens-dark .sitools-poll-detail__opt.is-checked .sitools-poll-detail__opt__bar {
+body[q-theme="dark"] .sitools-poll-detail__opt.is-checked:not(.is-pk-red) .sitools-poll-detail__opt__bar,
+body.q-theme-tokens-dark .sitools-poll-detail__opt.is-checked:not(.is-pk-red) .sitools-poll-detail__opt__bar {
     background: rgba(0, 153, 255, 0.28);
 }
 
 .sitools-poll-detail__opt.is-checked.is-pk-red .sitools-poll-detail__opt__bar {
     background: rgba(253, 94, 91, 0.22);
+}
+
+body[q-theme="dark"] .sitools-poll-detail__opt.is-checked.is-pk-red .sitools-poll-detail__opt__bar,
+body.q-theme-tokens-dark .sitools-poll-detail__opt.is-checked.is-pk-red .sitools-poll-detail__opt__bar {
+    background: rgba(253, 94, 91, 0.3);
 }
 
 .sitools-poll-detail__opt__left {
@@ -453,13 +465,18 @@ body.q-theme-tokens-dark .sitools-poll-detail__opt__indicator {
     color: #0086e0;
 }
 
-body[q-theme="dark"] .sitools-poll-detail__opt.is-checked .sitools-poll-detail__opt__stat,
-body.q-theme-tokens-dark .sitools-poll-detail__opt.is-checked .sitools-poll-detail__opt__stat {
+body[q-theme="dark"] .sitools-poll-detail__opt.is-checked:not(.is-pk-red) .sitools-poll-detail__opt__stat,
+body.q-theme-tokens-dark .sitools-poll-detail__opt.is-checked:not(.is-pk-red) .sitools-poll-detail__opt__stat {
     color: #7ccdff;
 }
 
 .sitools-poll-detail__opt.is-checked.is-pk-red .sitools-poll-detail__opt__stat {
     color: #e24744;
+}
+
+body[q-theme="dark"] .sitools-poll-detail__opt.is-checked.is-pk-red .sitools-poll-detail__opt__stat,
+body.q-theme-tokens-dark .sitools-poll-detail__opt.is-checked.is-pk-red .sitools-poll-detail__opt__stat {
+    color: #ff8a88;
 }
 
 .sitools-poll-detail__actions {
@@ -574,8 +591,8 @@ body.q-theme-tokens-dark .sitools-poll-detail__section {
     font-weight: 500;
 }
 
-body[q-theme="dark"] .sitools-poll-detail__filter,
-body.q-theme-tokens-dark .sitools-poll-detail__filter {
+body[q-theme="dark"] .sitools-poll-detail__filter:not(.is-active),
+body.q-theme-tokens-dark .sitools-poll-detail__filter:not(.is-active) {
     border-color: rgba(255, 255, 255, 0.14);
     color: rgba(255, 255, 255, 0.68);
 }
@@ -687,6 +704,8 @@ export class GroupPollDetailDialog {
         this.clearCloseArm();
         this.unsubPoll?.();
         this.unsubPoll = null;
+        this.loadSeq += 1;
+        this.mutating = false;
 
         this.detail = initialDetail;
         this.draftSelected.clear();
@@ -711,9 +730,20 @@ export class GroupPollDetailDialog {
     }
 
     close(): void {
+        this.loadSeq += 1;
+        this.mutating = false;
         this.clearCloseArm();
         this.unsubPoll?.();
         this.unsubPoll = null;
+        if (this.bodyEl) {
+            for (const img of this.bodyEl.querySelectorAll("img")) {
+                img.removeAttribute("src");
+            }
+            this.bodyEl.replaceChildren();
+        }
+        this.detail = null;
+        this.voters = [];
+        this.draftSelected.clear();
         if (this.dialogEl?.open) {
             this.dialogEl.close();
         }
@@ -721,13 +751,29 @@ export class GroupPollDetailDialog {
     }
 
     dispose(): void {
+        this.loadSeq += 1;
+        this.mutating = false;
         this.clearCloseArm();
         this.unsubPoll?.();
         this.unsubPoll = null;
+        if (this.bodyEl) {
+            for (const img of this.bodyEl.querySelectorAll("img")) {
+                img.removeAttribute("src");
+            }
+            this.bodyEl.replaceChildren();
+        }
+        this.detail = null;
+        this.voters = [];
+        this.draftSelected.clear();
+        if (this.dialogEl?.open) {
+            this.dialogEl.close();
+        }
         this.dockHandle?.destroy();
         this.dockHandle = null;
         this.dialogEl?.remove();
         this.dialogEl = null;
+        this.bodyEl = null;
+        this.statusBadgeEl = null;
         this.styleHandle?.();
         this.styleHandle = null;
     }
@@ -909,7 +955,9 @@ export class GroupPollDetailDialog {
             }
         }
         catch {
-            ui.toast("加载更多失败", "error");
+            if (token === this.loadSeq) {
+                ui.toast("加载更多失败", "error");
+            }
         }
         finally {
             if (token === this.loadSeq) {
@@ -953,6 +1001,7 @@ export class GroupPollDetailDialog {
         if (!d || this.mutating || this.draftSelected.size === 0) {
             return;
         }
+        const token = this.loadSeq;
         this.mutating = true;
         this.render();
         try {
@@ -962,21 +1011,34 @@ export class GroupPollDetailDialog {
                 optionIds: [...this.draftSelected],
             });
             if (res.ok) {
+                if (res.detail) {
+                    publishPollDetail(res.detail);
+                }
+                if (token !== this.loadSeq || !this.dialogEl?.open) {
+                    return;
+                }
                 this.draftSelected.clear();
                 if (res.detail) {
                     this.detail = res.detail;
-                    publishPollDetail(res.detail);
                 }
                 ui.toast("投票成功", "success");
                 void this.refreshAll(true);
             }
-            else {
+            else if (token === this.loadSeq) {
                 ui.toast(res.error || "投票失败", "error");
             }
         }
+        catch (err) {
+            rendererLog.error(`submitGroupPollVote threw: ${String(err)}`);
+            if (token === this.loadSeq) {
+                ui.toast("投票失败", "error");
+            }
+        }
         finally {
-            this.mutating = false;
-            this.render();
+            if (token === this.loadSeq) {
+                this.mutating = false;
+                this.render();
+            }
         }
     }
 
@@ -985,6 +1047,7 @@ export class GroupPollDetailDialog {
         if (!d || this.mutating) {
             return;
         }
+        const token = this.loadSeq;
         this.mutating = true;
         this.render();
         try {
@@ -993,21 +1056,34 @@ export class GroupPollDetailDialog {
                 pollId: d.pollId,
             });
             if (res.ok) {
+                if (res.detail) {
+                    publishPollDetail(res.detail);
+                }
+                if (token !== this.loadSeq || !this.dialogEl?.open) {
+                    return;
+                }
                 this.draftSelected.clear();
                 if (res.detail) {
                     this.detail = res.detail;
-                    publishPollDetail(res.detail);
                 }
                 ui.toast("已撤销投票，可重新选择", "success");
                 void this.refreshAll(true);
             }
-            else {
+            else if (token === this.loadSeq) {
                 ui.toast(res.error || "撤销投票失败", "error");
             }
         }
+        catch (err) {
+            rendererLog.error(`revokeGroupPollVote threw: ${String(err)}`);
+            if (token === this.loadSeq) {
+                ui.toast("撤销投票失败", "error");
+            }
+        }
         finally {
-            this.mutating = false;
-            this.render();
+            if (token === this.loadSeq) {
+                this.mutating = false;
+                this.render();
+            }
         }
     }
 
@@ -1027,6 +1103,7 @@ export class GroupPollDetailDialog {
             return;
         }
         this.clearCloseArm();
+        const token = this.loadSeq;
         this.mutating = true;
         this.render();
         try {
@@ -1036,19 +1113,32 @@ export class GroupPollDetailDialog {
             });
             if (res.ok) {
                 if (res.detail) {
-                    this.detail = res.detail;
                     publishPollDetail(res.detail);
+                }
+                if (token !== this.loadSeq || !this.dialogEl?.open) {
+                    return;
+                }
+                if (res.detail) {
+                    this.detail = res.detail;
                 }
                 ui.toast("投票已结束", "success");
                 void this.refreshAll(true);
             }
-            else {
+            else if (token === this.loadSeq) {
                 ui.toast(res.error || "结束投票失败", "error");
             }
         }
+        catch (err) {
+            rendererLog.error(`closeGroupPoll threw: ${String(err)}`);
+            if (token === this.loadSeq) {
+                ui.toast("结束投票失败", "error");
+            }
+        }
         finally {
-            this.mutating = false;
-            this.render();
+            if (token === this.loadSeq) {
+                this.mutating = false;
+                this.render();
+            }
         }
     }
 

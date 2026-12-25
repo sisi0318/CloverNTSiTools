@@ -50,6 +50,7 @@ export interface MediaToolsConfig {
     contextMenuVoiceTools: boolean;
     preferShortVideo: boolean;
     shortVideoMaxSizeMB: number;
+    fixNonStandardVoice: boolean;
 }
 
 export interface ForwardBuilderConfig {
@@ -98,11 +99,42 @@ export interface SynthIdConfig {
 export type FloatingDockEdge = "bottom-right" | "right" | "left";
 export type FloatingWindowPlacement = "center" | "right" | "left" | "bottom-right";
 
+export interface SiToolsContextMenuItemDef {
+    id: string;
+    label: string;
+    scope: "avatar" | "message";
+    order: number;
+    danger?: boolean;
+    tail?: boolean;
+}
+
+export const SITOOLS_CONTEXT_MENU_ITEMS: readonly SiToolsContextMenuItemDef[] = [
+    // 头像右键菜单
+    { id: "clovernt-sitools:profile-like", label: "给 TA 点赞", scope: "avatar", order: 10 },
+    { id: "clovernt-sitools:qzone-user-space", label: "查看 TA 的空间", scope: "avatar", order: 20 },
+    { id: "clovernt-sitools:super-qqshow", label: "查看 2D QQ 秀", scope: "avatar", order: 30 },
+    { id: "clovernt-sitools:edit-special-title", label: "修改群头衔", scope: "avatar", order: 40 },
+    { id: "clovernt-sitools:group-add-universal-blacklist", label: "加入黑名单", scope: "avatar", order: 90, danger: true, tail: true },
+
+    // 消息右键菜单
+    { id: "clovernt-sitools:synthid-detect", label: "SynthID 检测", scope: "message", order: 110 },
+    { id: "clovernt-sitools:group-set-todo", label: "设为群待办", scope: "message", order: 120 },
+    { id: "clovernt-sitools:market-emoji-detail", label: "表情详情", scope: "message", order: 130 },
+    { id: "clovernt-sitools:copy-file-url", label: "复制文件直链", scope: "message", order: 140 },
+    { id: "clovernt-sitools:voice-to-text", label: "语音转文字", scope: "message", order: 150 },
+    { id: "clovernt-sitools:export-voice", label: "保存语音音频", scope: "message", order: 160 },
+    { id: "clovernt-sitools:inspect-message", label: "查看原始信息", scope: "message", order: 190, tail: true },
+];
+
 export interface FloatingUiConfig {
     /** 弹窗收折后的默认停靠位置（胶囊也可随时自由拖动） */
     dockEdge: FloatingDockEdge;
     /** 弹窗默认展开位置 */
     defaultPlacement: FloatingWindowPlacement;
+    /** 聊天与头像右键出现多个 SiTools 项时自动收纳为原生风格二级子菜单 */
+    foldContextMenu: boolean;
+    /** 按菜单项 ID 指定展示方式（true = 平铺在主菜单；false/缺省 = 收折到二级子菜单） */
+    contextMenuPinned: Record<string, boolean>;
 }
 
 export interface SiToolsConfig {
@@ -174,6 +206,7 @@ export const DEFAULT_CONFIG: SiToolsConfig = {
         contextMenuVoiceTools: true,
         preferShortVideo: true,
         shortVideoMaxSizeMB: 100,
+        fixNonStandardVoice: true,
     },
     forwardBuilder: {
         enabled: true,
@@ -228,6 +261,8 @@ export const DEFAULT_CONFIG: SiToolsConfig = {
     floatingUi: {
         dockEdge: "bottom-right",
         defaultPlacement: "center",
+        foldContextMenu: true,
+        contextMenuPinned: {},
     },
 };
 
@@ -302,6 +337,14 @@ function asClampedInt(
     min: number,
     max: number,
 ): number {
+    if (
+        value === null
+        || value === undefined
+        || typeof value === "boolean"
+        || (typeof value === "string" && value.trim() === "")
+    ) {
+        return fallback;
+    }
     const n = Number(value);
     if (!Number.isFinite(n)) {
         return fallback;
@@ -472,6 +515,10 @@ export function normalizeConfig(
                 5,
                 500,
             ),
+            fixNonStandardVoice: asBool(
+                mt.fixNonStandardVoice,
+                base.mediaTools.fixNonStandardVoice,
+            ),
         },
         forwardBuilder: {
             enabled: asBool(fb.enabled, base.forwardBuilder.enabled),
@@ -581,6 +628,14 @@ export function normalizeConfig(
             defaultPlacement: asWindowPlacement(
                 fui.defaultPlacement,
                 base.floatingUi.defaultPlacement,
+            ),
+            foldContextMenu: asBool(
+                fui.foldContextMenu,
+                base.floatingUi.foldContextMenu,
+            ),
+            contextMenuPinned: asBooleanRecord(
+                fui.contextMenuPinned,
+                base.floatingUi.contextMenuPinned,
             ),
         },
     };

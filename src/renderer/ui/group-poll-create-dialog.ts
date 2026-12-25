@@ -385,8 +385,8 @@ body.q-theme-tokens-dark .sitools-poll-create__seg-btn.is-active {
     font-weight: 500;
 }
 
-body[q-theme="dark"] .sitools-poll-create__preset,
-body.q-theme-tokens-dark .sitools-poll-create__preset {
+body[q-theme="dark"] .sitools-poll-create__preset:not(.is-active),
+body.q-theme-tokens-dark .sitools-poll-create__preset:not(.is-active) {
     border-color: rgba(255, 255, 255, 0.14);
     color: rgba(255, 255, 255, 0.72);
 }
@@ -506,6 +506,7 @@ export class GroupPollCreateDialog {
     private groupTagEl: HTMLElement | null = null;
     private bodyEl: HTMLElement | null = null;
     private submitBtn: HTMLButtonElement | null = null;
+    private sessionSeq = 0;
 
     open(initialGroupId?: string): void {
         const peer = resolveCurrentChatPeer();
@@ -515,6 +516,7 @@ export class GroupPollCreateDialog {
             ui.toast("请先打开一个群聊窗口再发起投票", "info");
             return;
         }
+        this.sessionSeq += 1;
         this.groupId = resolved;
         this.resetForm();
         this.ensureMounted();
@@ -526,6 +528,8 @@ export class GroupPollCreateDialog {
     }
 
     close(): void {
+        this.sessionSeq += 1;
+        this.submitting = false;
         if (this.dialogEl?.open) {
             this.dialogEl.close();
         }
@@ -533,10 +537,18 @@ export class GroupPollCreateDialog {
     }
 
     dispose(): void {
+        this.sessionSeq += 1;
+        this.submitting = false;
+        if (this.dialogEl?.open) {
+            this.dialogEl.close();
+        }
         this.dockHandle?.destroy();
         this.dockHandle = null;
         this.dialogEl?.remove();
         this.dialogEl = null;
+        this.groupTagEl = null;
+        this.bodyEl = null;
+        this.submitBtn = null;
         this.styleHandle?.();
         this.styleHandle = null;
     }
@@ -937,6 +949,7 @@ export class GroupPollCreateDialog {
             return;
         }
 
+        const seq = this.sessionSeq;
         this.submitting = true;
         this.updateSubmitState();
         try {
@@ -957,7 +970,9 @@ export class GroupPollCreateDialog {
             });
             if (res.ok) {
                 ui.toast("投票已发布到群聊", "success");
-                this.close();
+                if (seq === this.sessionSeq) {
+                    this.close();
+                }
             }
             else {
                 ui.toast(res.error || "发起投票失败", "error");
@@ -968,8 +983,10 @@ export class GroupPollCreateDialog {
             ui.toast("发起投票失败", "error");
         }
         finally {
-            this.submitting = false;
-            this.updateSubmitState();
+            if (seq === this.sessionSeq) {
+                this.submitting = false;
+                this.updateSubmitState();
+            }
         }
     }
 }

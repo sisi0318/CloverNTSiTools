@@ -110,6 +110,7 @@ function startPassiveCtxMenuObserver(): Cleanup {
                                 lastCtxMenuRecordAt = Date.now();
                             }
                             else if (isRecord(rawEl)) {
+                                lastCtxMenuMsgRecord = null;
                                 lastCtxMenuElement = rawEl;
                                 lastCtxMenuRecordAt = Date.now();
                             }
@@ -134,20 +135,38 @@ function startPassiveCtxMenuObserver(): Cleanup {
     }
 }
 
+let observerRefs = 0;
+
+function retainCtxMenuObserver(): () => void {
+    observerRefs += 1;
+    if (!stopCtxMenuObserver) {
+        stopCtxMenuObserver = startPassiveCtxMenuObserver();
+    }
+    let released = false;
+    return () => {
+        if (released) {
+            return;
+        }
+        released = true;
+        observerRefs = Math.max(0, observerRefs - 1);
+        if (observerRefs === 0) {
+            if (stopCtxMenuObserver) {
+                stopCtxMenuObserver();
+                stopCtxMenuObserver = null;
+            }
+            lastCtxMenuMsgRecord = null;
+            lastCtxMenuElement = null;
+            lastCtxMenuRecordAt = 0;
+        }
+    };
+}
+
 /**
  * 尽早注册对 QQNT 原生 CtxMenuConfig 的只读观察钩子（与 webpack 模块加载同步），
  * 每次右键任意消息（含商城表情、语音、文件等）时捕获完整的 msgRecord。
  */
 export function installMessageContextObserver(): () => void {
-    if (!stopCtxMenuObserver) {
-        stopCtxMenuObserver = startPassiveCtxMenuObserver();
-    }
-    return () => {
-        if (trackerRefs === 0 && stopCtxMenuObserver) {
-            stopCtxMenuObserver();
-            stopCtxMenuObserver = null;
-        }
-    };
+    return retainCtxMenuObserver();
 }
 
 /**
@@ -165,9 +184,7 @@ export function acquireMessageContextTargetTracker(): () => void {
             document.removeEventListener("contextmenu", onContextMenu, true);
         };
     }
-    if (!stopCtxMenuObserver) {
-        stopCtxMenuObserver = startPassiveCtxMenuObserver();
-    }
+    const releaseObserver = retainCtxMenuObserver();
 
     let released = false;
     return () => {
@@ -181,23 +198,29 @@ export function acquireMessageContextTargetTracker(): () => void {
                 removeTrackerListener();
                 removeTrackerListener = null;
             }
-            if (stopCtxMenuObserver) {
-                stopCtxMenuObserver();
-                stopCtxMenuObserver = null;
-            }
             lastContextMenuTarget = null;
             lastContextMenuAt = 0;
-            lastCtxMenuMsgRecord = null;
-            lastCtxMenuElement = null;
-            lastCtxMenuRecordAt = 0;
         }
+        releaseObserver();
     };
 }
 
+function belongsToSameMessageRow(target: Element, fallbackEl: HTMLElement): boolean {
+    if (fallbackEl === target || fallbackEl.contains(target) || target.contains(fallbackEl)) {
+        return true;
+    }
+    const rowA = target.closest(MESSAGE_ROW_SELECTOR);
+    const rowB = fallbackEl.closest(MESSAGE_ROW_SELECTOR);
+    return Boolean(rowA && rowB && rowA === rowB);
+}
+
 export function getRawContextTarget(fallbackEl: HTMLElement | null): Element | null {
-    return Date.now() - lastContextMenuAt < 1000 && lastContextMenuTarget
-        ? lastContextMenuTarget
-        : fallbackEl;
+    if (Date.now() - lastContextMenuAt < 1000 && lastContextMenuTarget?.isConnected) {
+        if (!fallbackEl || belongsToSameMessageRow(lastContextMenuTarget, fallbackEl)) {
+            return lastContextMenuTarget;
+        }
+    }
+    return fallbackEl;
 }
 
 export function isActualMessageBubbleTarget(fallbackEl: HTMLElement | null): boolean {
@@ -321,6 +344,7 @@ function pickBestMsgRecordFromObject(
 export function resolveFullMessageRecord(
     el: HTMLElement | null,
     initialMessage: Record<string, unknown> | null | undefined,
+    options?: { allowContextCache?: boolean },
 ): Record<string, unknown> | null {
     const base = initialMessage && isRecord(initialMessage)
         ? unwrapVueRaw(initialMessage)
@@ -328,6 +352,7 @@ export function resolveFullMessageRecord(
     const expectedMsgId = base && typeof base.msgId === "string"
         ? base.msgId.trim()
         : "";
+    const allowContextCache = options?.allowContextCache !== false;
 
     let best: { rec: Record<string, unknown>; score: number } | null = base
         ? { rec: base, score: scoreMsgRecord(base) }
@@ -344,22 +369,29 @@ export function resolveFullMessageRecord(
         }
     };
 
-    // 1. 优先复用 QQNT 原生 CtxMenuConfig 刚传入的完整 msgRecord（对商城表情/语音/文件 100% 命中）
-    if (Date.now() - lastCtxMenuRecordAt < 2_000 && lastCtxMenuMsgRecord) {
-        considerObject(lastCtxMenuMsgRecord);
-        if (
-            best
-            && (!Array.isArray(best.rec.elements) || best.rec.elements.length === 0)
-            && lastCtxMenuElement
-        ) {
-            const synth: Record<string, unknown> = {
-                ...best.rec,
-                elements: [lastCtxMenuElement],
-            };
-            considerObject(synth);
-        }
-        if (best && best.score >= 145) {
-            return best.rec;
+    // 1. 仅在右键上下文且同消息行匹配时复用 QQNT 原生 CtxMenuConfig 刚传入的完整 msgRecord
+    const ctxTargetMatchesEl = !el
+        || !lastContextMenuTarget
+        || (lastContextMenuTarget.isConnected && belongsToSameMessageRow(lastContextMenuTarget, el));
+    if (allowContextCache && ctxTargetMatchesEl && Date.now() - lastCtxMenuRecordAt < 2_000 && lastCtxMenuMsgRecord) {
+        const ctxHit = pickBestMsgRecordFromObject(lastCtxMenuMsgRecord, expectedMsgId);
+        if (ctxHit) {
+            if (!best || ctxHit.score > best.score) {
+                best = ctxHit;
+            }
+            if (
+                (!Array.isArray(ctxHit.rec.elements) || ctxHit.rec.elements.length === 0)
+                && lastCtxMenuElement
+            ) {
+                const synth: Record<string, unknown> = {
+                    ...ctxHit.rec,
+                    elements: [lastCtxMenuElement],
+                };
+                considerObject(synth);
+            }
+            if (best && best.score >= 145) {
+                return best.rec;
+            }
         }
     }
 
@@ -384,7 +416,7 @@ export function resolveFullMessageRecord(
         catch {}
     };
 
-    const rawTarget = getRawContextTarget(el);
+    const rawTarget = allowContextCache ? getRawContextTarget(el) : el;
     let cur: Element | null = rawTarget ?? el;
     for (let depth = 0; cur && depth < 14; depth += 1) {
         inspectElementVue(cur);

@@ -283,6 +283,7 @@ export class ShortVideoFeature implements MainFeature {
         this.env = env;
         const { ctx } = env;
         this.probeDir = path.join(ctx.dataDir, "short-video-probe");
+        void this.cleanupProbeDir();
 
         ctx.bridge.createStream(BRIDGE_STREAM.SHORT_VIDEO_STATUS, {
             exposure: "renderer",
@@ -327,6 +328,14 @@ export class ShortVideoFeature implements MainFeature {
         this.stopPush = null;
         this.convertedVideos.clear();
         this.bypassUntil = 0;
+        void this.cleanupProbeDir();
+    }
+
+    private async cleanupProbeDir(): Promise<void> {
+        if (!this.probeDir) {
+            return;
+        }
+        await fs.rm(this.probeDir, { recursive: true, force: true }).catch(() => undefined);
     }
 
     private trackConvertedVideo(md5: string): void {
@@ -386,6 +395,10 @@ export class ShortVideoFeature implements MainFeature {
     }
 
     private handleKernelPush(payload: unknown, command: string): void {
+        const enabled = this.isEnabled();
+        if (!enabled && this.convertedVideos.size === 0) {
+            return;
+        }
         const lowerCmd = command.toLowerCase();
         if (lowerCmd.includes("onrichmediauploadcomplete")) {
             const items: Record<string, unknown>[] = [];
@@ -445,7 +458,7 @@ export class ShortVideoFeature implements MainFeature {
                 }
                 const videoEl = rawEl.videoElement;
                 const videoMd5 = asStr(videoEl.videoMd5 || videoEl.originVideoMd5).toLowerCase();
-                const isSelf = asInt(rec.sendType) === 1;
+                const isSelf = enabled && asInt(rec.sendType) === 1;
                 if (!this.isTrackedVideo(videoMd5) && !isSelf) {
                     continue;
                 }
@@ -780,13 +793,19 @@ export class ShortVideoFeature implements MainFeature {
         }
 
         let raw: unknown;
+        let mainTimer: ReturnType<typeof setTimeout> | null = null;
         try {
             const script = buildThumbCaptureScript(
                 toAppImgUrl(probeTarget.probePath),
                 THUMB_MAX_EDGE,
                 THUMB_CAPTURE_TIMEOUT_MS,
             );
-            raw = await wc.executeJavaScript(script, true);
+            raw = await Promise.race([
+                wc.executeJavaScript(script, true),
+                new Promise<null>(resolve => {
+                    mainTimer = setTimeout(() => resolve(null), THUMB_CAPTURE_TIMEOUT_MS + 2_000);
+                }),
+            ]);
         }
         catch (err) {
             this.env.ctx.logger.debug(
@@ -795,6 +814,9 @@ export class ShortVideoFeature implements MainFeature {
             return null;
         }
         finally {
+            if (mainTimer !== null) {
+                clearTimeout(mainTimer);
+            }
             await probeTarget.cleanup();
         }
 

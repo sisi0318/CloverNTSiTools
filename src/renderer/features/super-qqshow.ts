@@ -84,7 +84,6 @@ export class SuperQQShowRendererFeature implements RendererFeature {
             },
         );
 
-        this.startObserver();
         this.syncSidebarButton();
         this.syncAioAvatarReplacer();
     }
@@ -175,13 +174,24 @@ export class SuperQQShowRendererFeature implements RendererFeature {
         this.observer.observe(document.body, { childList: true, subtree: true });
     }
 
+    private stopObserver(): void {
+        if (this.rafId) {
+            cancelAnimationFrame(this.rafId);
+            this.rafId = 0;
+        }
+        this.observer?.disconnect();
+        this.observer = null;
+    }
+
     private syncSidebarButton(): void {
         const shouldMount = Boolean(this.config.enabled && this.config.sidebarButton);
         if (!shouldMount) {
+            this.stopObserver();
             this.navBtn?.remove();
             this.navBtn = null;
             return;
         }
+        this.startObserver();
 
         const nav = document.querySelector<HTMLElement>(SIDEBAR_NAV_SELECTOR);
         if (!nav) {

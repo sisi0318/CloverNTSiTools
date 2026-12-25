@@ -142,6 +142,7 @@ function requestViaHttp2(
 ): Promise<RawHttpResponse> {
     return new Promise((resolve, reject) => {
         const client = http2.connect(url.origin);
+        let stream: http2.ClientHttp2Stream | null = null;
         let settled = false;
 
         const finishErr = (err: unknown): void => {
@@ -150,7 +151,11 @@ function requestViaHttp2(
             }
             settled = true;
             try {
-                client.close();
+                stream?.destroy();
+            }
+            catch {}
+            try {
+                client.destroy();
             }
             catch {}
             reject(err instanceof Error ? err : new Error(String(err)));
@@ -173,7 +178,7 @@ function requestViaHttp2(
             ...headers,
         };
 
-        const stream = client.request(reqHeaders);
+        stream = client.request(reqHeaders);
         let status = 0;
         let respHeaders: Record<string, string | string[] | undefined> = {};
         const chunks: Buffer[] = [];
@@ -202,6 +207,13 @@ function requestViaHttp2(
                 headers: respHeaders,
                 body: Buffer.concat(chunks),
             });
+        });
+
+        stream.on("close", () => {
+            clearTimeout(timer);
+            if (!settled) {
+                finishErr(new Error("HTTP/2 连接提前关闭"));
+            }
         });
 
         stream.on("error", err => {
@@ -253,15 +265,19 @@ async function fetchWithRedirects(
     headers: Record<string, string>,
 ): Promise<{ status: number; text: string }> {
     let currentUrl = initialUrl;
+    let currentHeaders: Record<string, string> = { ...headers };
 
     for (let hop = 0; hop <= MAX_REDIRECTS; hop += 1) {
         const parsed = new URL(currentUrl);
+        if (parsed.protocol !== "https:") {
+            throw new Error("仅允许 HTTPS 请求");
+        }
         let res: RawHttpResponse;
         try {
-            res = await requestViaHttp2(parsed, headers);
+            res = await requestViaHttp2(parsed, currentHeaders);
         }
         catch {
-            res = await requestViaHttps(parsed, headers);
+            res = await requestViaHttps(parsed, currentHeaders);
         }
 
         if (
@@ -271,7 +287,22 @@ async function fetchWithRedirects(
         ) {
             const location = getHeaderString(res.headers, "location");
             if (location) {
-                currentUrl = new URL(location, parsed).toString();
+                const nextUrl = new URL(location, parsed);
+                if (nextUrl.protocol !== "https:") {
+                    throw new Error("拒绝重定向到非 HTTPS 地址");
+                }
+                if (nextUrl.origin !== parsed.origin) {
+                    const stripped: Record<string, string> = {};
+                    for (const [k, v] of Object.entries(currentHeaders)) {
+                        const lk = k.toLowerCase();
+                        if (lk === "cookie" || lk === "authorization") {
+                            continue;
+                        }
+                        stripped[k] = v;
+                    }
+                    currentHeaders = stripped;
+                }
+                currentUrl = nextUrl.toString();
                 continue;
             }
         }
@@ -573,6 +604,8 @@ export class MarketEmojiFeature implements MainFeature {
     private cachedListUin = "";
     private lastListFetchedAt = 0;
     private lastListSource: MarketEmojiListSource = "unavailable";
+    private listFetchGen = 0;
+    private inFlightUin = "";
     private inFlightList: Promise<OwnedMarketEmojiListResult> | null = null;
     private readonly eventIds: number[] = [];
 
@@ -695,6 +728,20 @@ export class MarketEmojiFeature implements MainFeature {
         this.keyCache.clear();
         this.localPacks.clear();
         this.resetOwnedCache();
+        this.inFlightList = null;
+    }
+
+    private putKeyCache(id: string, key: string): void {
+        if (!id || !key) {
+            return;
+        }
+        if (this.keyCache.size >= 2048 && !this.keyCache.has(id)) {
+            const oldest = this.keyCache.keys().next().value;
+            if (oldest !== undefined) {
+                this.keyCache.delete(oldest);
+            }
+        }
+        this.keyCache.set(id, key);
     }
 
     private loadLocalPacksFromStorage(): void {
@@ -706,7 +753,7 @@ export class MarketEmojiFeature implements MainFeature {
                 this.localPacks.set(pack.id, pack);
                 for (const img of pack.imgs) {
                     if (img.key) {
-                        this.keyCache.set(img.id, img.key);
+                        this.putKeyCache(img.id, img.key);
                     }
                 }
             }
@@ -784,7 +831,7 @@ export class MarketEmojiFeature implements MainFeature {
         const recordKey = (id: string, key: string): void => {
             const trimmed = key.trim();
             if (id && trimmed) {
-                this.keyCache.set(id, trimmed);
+                this.putKeyCache(id, trimmed);
                 result.set(id, trimmed);
             }
         };
@@ -1022,6 +1069,8 @@ export class MarketEmojiFeature implements MainFeature {
     }
 
     private resetOwnedCache(): void {
+        this.listFetchGen += 1;
+        this.inFlightUin = "";
         this.ownedTabs.clear();
         this.hasListSnapshot = false;
         this.cachedListUin = "";
@@ -1080,9 +1129,12 @@ export class MarketEmojiFeature implements MainFeature {
             };
         }
 
-        if (this.inFlightList) {
+        if (!forceRefresh && this.inFlightList && this.inFlightUin === uin) {
             return this.inFlightList;
         }
+
+        const gen = ++this.listFetchGen;
+        this.inFlightUin = uin;
 
         const run = async (): Promise<OwnedMarketEmojiListResult> => {
             if (ctx.packet.packetLocked()) {
@@ -1116,6 +1168,13 @@ export class MarketEmojiFeature implements MainFeature {
                         reqBody,
                         TAB_SSO_TIMEOUT_MS,
                     );
+                    if (gen !== this.listFetchGen) {
+                        return {
+                            ok: this.hasListSnapshot,
+                            tabs: this.snapshotOwnedTabs(),
+                            source: this.hasListSnapshot ? "cache" : "unavailable",
+                        };
+                    }
                     const decoded = decodeTabOpRsp(rspBytes);
                     if (!decoded) {
                         throw new Error("BQMallSvc.TabOpReq 响应解析失败");
@@ -1133,6 +1192,14 @@ export class MarketEmojiFeature implements MainFeature {
                         break;
                     }
                     segment = decoded.nextSegment;
+                }
+
+                if (gen !== this.listFetchGen) {
+                    return {
+                        ok: this.hasListSnapshot,
+                        tabs: this.snapshotOwnedTabs(),
+                        source: this.hasListSnapshot ? "cache" : "unavailable",
+                    };
                 }
 
                 this.ownedTabs = nextTabs;
@@ -1169,10 +1236,14 @@ export class MarketEmojiFeature implements MainFeature {
             }
         };
 
-        this.inFlightList = run().finally(() => {
-            this.inFlightList = null;
+        const promise = run().finally(() => {
+            if (this.inFlightList === promise) {
+                this.inFlightList = null;
+                this.inFlightUin = "";
+            }
         });
-        return this.inFlightList;
+        this.inFlightList = promise;
+        return promise;
     }
 
     private async fetchPackDetail(
@@ -1421,6 +1492,7 @@ export class MarketEmojiFeature implements MainFeature {
         if (anyOk) {
             const pcAdded = outcomes.some(o => o.ok && o.platformId === 2) || platformIds.length === 1;
             if (pcAdded) {
+                this.listFetchGen += 1;
                 const knownName = this.detailCache.get(itemId)?.name || req.faceName || "";
                 if (!this.ownedTabs.has(itemId) || (!this.ownedTabs.get(itemId) && knownName)) {
                     this.ownedTabs.set(itemId, knownName);
@@ -1534,6 +1606,7 @@ export class MarketEmojiFeature implements MainFeature {
         if (anyOk) {
             const pcRemoved = outcomes.some(o => o.ok && o.platId === 109) || platIds.length === 1;
             if (pcRemoved) {
+                this.listFetchGen += 1;
                 this.ownedTabs.delete(itemId);
                 this.hasListSnapshot = true;
                 this.lastListFetchedAt = Date.now();

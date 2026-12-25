@@ -4,6 +4,8 @@ import type {
     CommentQzoneFeedRequest,
     CommentQzoneFeedResult,
     CommentQzoneIntimateFeedRequest,
+    CopyQzoneImageRequest,
+    CopyQzoneImageResult,
     DeleteQzoneCommentRequest,
     DoQzoneTapRequest,
     FavQzoneFeedRequest,
@@ -48,6 +50,8 @@ import type {
     QzoneEventTagSummary,
     QzoneRecomFeedItem,
     ReportQzoneDislikeRequest,
+    SaveQzoneMediaRequest,
+    SaveQzoneMediaResult,
     SearchQzoneTagsRequest,
     SearchQzoneTagsResult,
     SetQzoneFeedContributeRequest,
@@ -60,9 +64,13 @@ import type {
 import type { MainFeature, MainFeatureEnv } from "./types";
 
 import { Buffer } from "node:buffer";
+import * as fs from "node:fs";
+import * as http from "node:http";
 import * as https from "node:https";
+import * as os from "node:os";
+import * as path from "node:path";
 import * as zlib from "node:zlib";
-import { shell } from "electron";
+import { clipboard, dialog, nativeImage, shell } from "electron";
 import { BRIDGE_RPC, normalizeNumericId } from "../../shared";
 import {
     decodeAuthorFeedListRsp,
@@ -168,6 +176,12 @@ import {
     QZONE_V4_GET_TAG_FEEDS_CMD,
     QZONE_V4_GET_TAPTAP_LIST_CMD,
 } from "../proto/qzone-ext";
+
+import {
+    assertPublicDnsHost,
+    parseSafeExternalUrl,
+    sanitizeSafeFileName,
+} from "../utils/net-safety";
 
 const MSF_TIMEOUT_MS = 12_000;
 const HTTP_TIMEOUT_MS = 12_000;
@@ -586,6 +600,20 @@ export class QzoneRecomFeature implements MainFeature {
         );
 
         ctx.bridge.handle(
+            BRIDGE_RPC.COPY_QZONE_IMAGE,
+            async (req: CopyQzoneImageRequest): Promise<CopyQzoneImageResult> =>
+                this.copyQzoneImage(req),
+            { exposure: "renderer" },
+        );
+
+        ctx.bridge.handle(
+            BRIDGE_RPC.SAVE_QZONE_MEDIA,
+            async (req: SaveQzoneMediaRequest): Promise<SaveQzoneMediaResult> =>
+                this.saveQzoneMedia(req),
+            { exposure: "renderer" },
+        );
+
+        ctx.bridge.handle(
             BRIDGE_RPC.OPEN_EXTERNAL_URL,
             async (url: string): Promise<{ ok: boolean; error?: string }> => {
                 const clean = typeof url === "string" ? url.trim() : "";
@@ -832,8 +860,8 @@ export class QzoneRecomFeature implements MainFeature {
 
         try {
             const primary = await fetchByMode(mode);
-            // 首次加载公域精选列表为空时自动回退拉取个人空间主页说说
-            if (mode === "public" && !req.attachInfo && (!primary.ok || primary.feeds.length === 0)) {
+            // 首次加载公域精选列表为空时自动回退拉取个人空间主页说说（用户显式切换公域标签时跳过回退）
+            if (mode === "public" && req.allowFallback !== false && !req.attachInfo && (!primary.ok || primary.feeds.length === 0)) {
                 const fallback = await fetchByMode("mainpage");
                 if (fallback.ok && fallback.feeds.length > 0) {
                     return fallback;
@@ -1570,6 +1598,15 @@ export class QzoneRecomFeature implements MainFeature {
                     error: env?.errMsg || `拉取我的说说失败 (${env?.retCode ?? -1})`,
                 };
             }
+            if (decoded.retCode !== 0) {
+                return {
+                    ok: false,
+                    feeds: [],
+                    attachInfo: "",
+                    hasMore: false,
+                    error: decoded.errMsg || `拉取我的说说失败 (${decoded.retCode})`,
+                };
+            }
             const ownFeeds = decoded.feeds.filter(f => !f.uin || f.uin === guard.uin);
             return {
                 ok: true,
@@ -1628,7 +1665,7 @@ export class QzoneRecomFeature implements MainFeature {
             return { ok: false, moments: [], attachInfo: "", hasMore: false, error: guard.error };
         }
         try {
-            const packet = encodeGetMemoryMomentsReq(guard.uin, {
+            const encodeReq = () => encodeGetMemoryMomentsReq(guard.uin, {
                 attachInfo: req?.attachInfo,
                 startTime: req?.startTime,
                 endTime: req?.endTime,
@@ -1636,33 +1673,47 @@ export class QzoneRecomFeature implements MainFeature {
             if (req?.mode === "feed") {
                 const rspBytes = await ctx.nt.system.sendMsfRequest(
                     QZONE_V4_GET_MEMORY_FEEDS_CMD,
-                    packet,
+                    encodeReq(),
                     MSF_TIMEOUT_MS,
                 );
-                return decodeGetMemoryFeedsRsp(rspBytes);
+                return {
+                    ...decodeGetMemoryFeedsRsp(rspBytes),
+                    effectiveMode: "feed",
+                };
             }
             const rspBytes = await ctx.nt.system.sendMsfRequest(
                 QZONE_V4_GET_MEMORY_MOMENTS_CMD,
-                packet,
+                encodeReq(),
                 MSF_TIMEOUT_MS,
             );
             const momentRes = decodeGetMemoryMomentsRsp(rspBytes);
             if (momentRes.ok && momentRes.moments.length > 0) {
-                return momentRes;
+                return {
+                    ...momentRes,
+                    effectiveMode: "moment",
+                };
             }
-            // 若精编回忆为空或时间范围不匹配，自动回退 FeedsReader.GetMemoryFeedList
-            const feedRspBytes = await ctx.nt.system.sendMsfRequest(
-                QZONE_V4_GET_MEMORY_FEEDS_CMD,
-                packet,
-                MSF_TIMEOUT_MS,
-            ).catch(() => null);
-            if (feedRspBytes) {
-                const feedRes = decodeGetMemoryFeedsRsp(feedRspBytes);
-                if (feedRes.ok && (feedRes.moments.length > 0 || !momentRes.ok)) {
-                    return feedRes;
+            // 仅首页拉取精编回忆为空或失败时，自动回退 FeedsReader.GetMemoryFeedList（并编码独立请求包，避免复用游标）
+            if (!req?.attachInfo) {
+                const feedRspBytes = await ctx.nt.system.sendMsfRequest(
+                    QZONE_V4_GET_MEMORY_FEEDS_CMD,
+                    encodeReq(),
+                    MSF_TIMEOUT_MS,
+                ).catch(() => null);
+                if (feedRspBytes) {
+                    const feedRes = decodeGetMemoryFeedsRsp(feedRspBytes);
+                    if (feedRes.ok && (feedRes.moments.length > 0 || !momentRes.ok)) {
+                        return {
+                            ...feedRes,
+                            effectiveMode: "feed",
+                        };
+                    }
                 }
             }
-            return momentRes;
+            return {
+                ...momentRes,
+                effectiveMode: "moment",
+            };
         }
         catch (err) {
             return {
@@ -1852,49 +1903,79 @@ export class QzoneRecomFeature implements MainFeature {
             return;
         const { ctx, refreshSelf } = this.env;
         const self = await refreshSelf().catch(() => ({ uin: "", uid: "", nickname: "" }));
-        const uidCache = new Map<string, { uin: string; nickname: string }>();
+        const uidCache = new Map<string, Promise<{ uin: string; nickname: string }>>();
 
-        const resolveByUid = async (uid: string): Promise<{ uin: string; nickname: string }> => {
+        const resolveByUid = (uid: string): Promise<{ uin: string; nickname: string }> => {
             const hit = uidCache.get(uid);
             if (hit)
                 return hit;
-            if (uid === self.uid) {
-                const entry = { uin: self.uin, nickname: self.nickname || self.uin || uid };
-                uidCache.set(uid, entry);
-                return entry;
+            const task = (async () => {
+                if (uid === self.uid) {
+                    return { uin: self.uin, nickname: self.nickname || self.uin || uid };
+                }
+                let uin = "";
+                let nickname = "";
+                try {
+                    const info = await ctx.nt.user.getProfileByUid(uid, false);
+                    if (info?.uin)
+                        uin = normalizeNumericId(info.uin);
+                    if (info?.nickname?.trim())
+                        nickname = info.nickname.trim();
+                }
+                catch {}
+                if (!uin) {
+                    uin = normalizeNumericId(await ctx.nt.user.resolveUin(uid).catch(() => ""));
+                }
+                return { uin, nickname };
+            })();
+            uidCache.set(uid, task);
+            return task;
+        };
+
+        const resolveUserFields = async (entity: { uin: string; nickname: string; avatarUrl: string }): Promise<void> => {
+            const rawUid = entity.nickname.startsWith("u_")
+                ? entity.nickname
+                : (entity.uin.startsWith("u_") ? entity.uin : "");
+            if (!rawUid)
+                return;
+            const resolved = await resolveByUid(rawUid);
+            if (resolved.uin) {
+                entity.uin = resolved.uin;
+                if (!entity.avatarUrl) {
+                    entity.avatarUrl = `https://q1.qlogo.cn/g?b=qq&nk=${resolved.uin}&s=100`;
+                }
             }
-            let uin = "";
-            let nickname = "";
-            try {
-                const info = await ctx.nt.user.getProfileByUid(uid, false);
-                if (info?.uin)
-                    uin = normalizeNumericId(info.uin);
-                if (info?.nickname?.trim())
-                    nickname = info.nickname.trim();
+            if (resolved.nickname) {
+                entity.nickname = resolved.nickname;
             }
-            catch {}
-            if (!uin) {
-                uin = normalizeNumericId(await ctx.nt.user.resolveUin(uid).catch(() => ""));
-            }
-            const entry = { uin, nickname };
-            uidCache.set(uid, entry);
-            return entry;
         };
 
         await Promise.all(
             feeds.map(async f => {
-                const rawUid = f.nickname.startsWith("u_") ? f.nickname : (f.uin.startsWith("u_") ? f.uin : "");
-                if (rawUid) {
-                    const resolved = await resolveByUid(rawUid);
-                    if (resolved.uin) {
-                        f.uin = resolved.uin;
-                        if (!f.avatarUrl) {
-                            f.avatarUrl = `https://q1.qlogo.cn/g?b=qq&nk=${resolved.uin}&s=100`;
-                        }
-                    }
-                    if (resolved.nickname) {
-                        f.nickname = resolved.nickname;
-                    }
+                await resolveUserFields(f);
+                if (f.comments.length > 0) {
+                    await Promise.all(
+                        f.comments.map(async c => {
+                            await resolveUserFields(c);
+                            if (c.replies.length > 0) {
+                                await Promise.all(
+                                    c.replies.map(async r => {
+                                        await resolveUserFields(r);
+                                        const rawTargetUid = r.targetNickname?.startsWith("u_")
+                                            ? r.targetNickname
+                                            : (r.targetUin?.startsWith("u_") ? r.targetUin : "");
+                                        if (rawTargetUid) {
+                                            const resolvedTarget = await resolveByUid(rawTargetUid);
+                                            if (resolvedTarget.uin)
+                                                r.targetUin = resolvedTarget.uin;
+                                            if (resolvedTarget.nickname)
+                                                r.targetNickname = resolvedTarget.nickname;
+                                        }
+                                    }),
+                                );
+                            }
+                        }),
+                    );
                 }
             }),
         );
@@ -2408,6 +2489,469 @@ export class QzoneRecomFeature implements MainFeature {
                 srHeight: 0,
                 srSize: 0,
                 error: formatMsfError(err, "查询超分状态失败"),
+            };
+        }
+    }
+
+    private async resolveSafeMediaUrl(raw: string): Promise<URL> {
+        const parsed = parseSafeExternalUrl(raw);
+        if (!parsed) {
+            throw new Error("无效或受限的媒体链接");
+        }
+        await assertPublicDnsHost(parsed.hostname);
+        return parsed;
+    }
+
+    private sniffStrictImageMime(buf: Buffer): { mime: string; ext: string } | null {
+        if (buf.length >= 8 && buf[0] === 0x89 && buf[1] === 0x50 && buf[2] === 0x4E && buf[3] === 0x47) {
+            return { mime: "image/png", ext: "png" };
+        }
+        if (buf.length >= 3 && buf[0] === 0xFF && buf[1] === 0xD8 && buf[2] === 0xFF) {
+            return { mime: "image/jpeg", ext: "jpg" };
+        }
+        if (buf.length >= 6 && (buf.subarray(0, 6).toString("ascii") === "GIF89a" || buf.subarray(0, 6).toString("ascii") === "GIF87a")) {
+            return { mime: "image/gif", ext: "gif" };
+        }
+        if (buf.length >= 12 && buf.subarray(0, 4).toString("ascii") === "RIFF" && buf.subarray(8, 12).toString("ascii") === "WEBP") {
+            return { mime: "image/webp", ext: "webp" };
+        }
+        if (buf.length >= 2 && buf[0] === 0x42 && buf[1] === 0x4D) {
+            return { mime: "image/bmp", ext: "bmp" };
+        }
+        if (buf.length >= 12 && buf.subarray(4, 8).toString("ascii") === "ftyp") {
+            const brand = buf.subarray(8, 12).toString("ascii");
+            if (brand === "avif" || brand === "avis") {
+                return { mime: "image/avif", ext: "avif" };
+            }
+            if (brand === "heic" || brand === "heix" || brand === "mif1") {
+                return { mime: "image/heic", ext: "heic" };
+            }
+        }
+        return null;
+    }
+
+    private async downloadQzoneMediaBuffer(
+        rawUrl: string,
+        maxBytes = 30 * 1024 * 1024,
+        redirectsLeft = 4,
+    ): Promise<{ buf: Buffer; contentType: string }> {
+        const parsed = await this.resolveSafeMediaUrl(rawUrl);
+        return new Promise((resolve, reject) => {
+            let settled = false;
+            const finishErr = (err: Error): void => {
+                if (settled)
+                    return;
+                settled = true;
+                reject(err);
+            };
+            const mod = parsed.protocol === "https:" ? https : http;
+            const req = mod.get(
+                parsed,
+                {
+                    timeout: 20_000,
+                    headers: {
+                        "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
+                        "Referer": "https://user.qzone.qq.com/",
+                        "Accept": "image/avif,image/webp,image/apng,image/*,*/*;q=0.8",
+                    },
+                },
+                res => {
+                    const status = res.statusCode ?? 0;
+                    const location = res.headers.location;
+                    if (status >= 300 && status < 400 && location) {
+                        res.resume();
+                        if (redirectsLeft <= 0) {
+                            finishErr(new Error("媒体重定向次数过多"));
+                            return;
+                        }
+                        let nextUrl: string;
+                        try {
+                            nextUrl = new URL(location, parsed).toString();
+                        }
+                        catch {
+                            finishErr(new Error("无效的重定向媒体链接"));
+                            return;
+                        }
+                        this.downloadQzoneMediaBuffer(nextUrl, maxBytes, redirectsLeft - 1)
+                            .then(
+                                data => {
+                                    if (!settled) {
+                                        settled = true;
+                                        resolve(data);
+                                    }
+                                },
+                                err => finishErr(err instanceof Error ? err : new Error(String(err))),
+                            );
+                        return;
+                    }
+                    if (status < 200 || status >= 300) {
+                        res.resume();
+                        finishErr(new Error(`下载媒体失败 (HTTP ${status})`));
+                        return;
+                    }
+                    const chunks: Buffer[] = [];
+                    let total = 0;
+                    res.on("data", (chunk: Buffer) => {
+                        if (settled)
+                            return;
+                        total += chunk.length;
+                        if (total > maxBytes) {
+                            req.destroy();
+                            finishErr(new Error("媒体体积超过限制"));
+                            return;
+                        }
+                        chunks.push(chunk);
+                    });
+                    res.on("aborted", () => {
+                        finishErr(new Error("下载媒体连接中断"));
+                    });
+                    res.on("end", () => {
+                        if (settled)
+                            return;
+                        if (!res.complete) {
+                            finishErr(new Error("下载媒体未完整结束"));
+                            return;
+                        }
+                        settled = true;
+                        resolve({
+                            buf: Buffer.concat(chunks, total),
+                            contentType: String(res.headers["content-type"] || ""),
+                        });
+                    });
+                    res.on("error", err => finishErr(err instanceof Error ? err : new Error(String(err))));
+                },
+            );
+            req.on("timeout", () => {
+                req.destroy(new Error("下载媒体超时"));
+            });
+            req.on("error", err => finishErr(err instanceof Error ? err : new Error(String(err))));
+        });
+    }
+
+    private async downloadQzoneMediaToFile(
+        rawUrl: string,
+        savePath: string,
+        maxBytes = 300 * 1024 * 1024,
+        redirectsLeft = 4,
+    ): Promise<void> {
+        const parsed = await this.resolveSafeMediaUrl(rawUrl);
+        return new Promise((resolve, reject) => {
+            const partPath = `${savePath}.part.${process.pid}.${Date.now().toString(36)}`;
+            let out: fs.WriteStream | null = null;
+            let settled = false;
+            const cleanupPart = (): void => {
+                fs.promises.unlink(partPath).catch(() => {});
+            };
+            const fail = (err: Error): void => {
+                if (settled)
+                    return;
+                settled = true;
+                if (out) {
+                    const streamRef = out;
+                    out = null;
+                    if (streamRef.closed) {
+                        cleanupPart();
+                    }
+                    else {
+                        streamRef.once("close", cleanupPart);
+                        streamRef.destroy();
+                    }
+                }
+                else {
+                    cleanupPart();
+                }
+                reject(err);
+            };
+            const mod = parsed.protocol === "https:" ? https : http;
+            const req = mod.get(
+                parsed,
+                {
+                    timeout: 45_000,
+                    headers: {
+                        "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
+                        "Referer": "https://user.qzone.qq.com/",
+                        "Accept": "*/*",
+                    },
+                },
+                res => {
+                    const status = res.statusCode ?? 0;
+                    const location = res.headers.location;
+                    if (status >= 300 && status < 400 && location) {
+                        res.resume();
+                        if (redirectsLeft <= 0) {
+                            fail(new Error("视频重定向次数过多"));
+                            return;
+                        }
+                        let nextUrl: string;
+                        try {
+                            nextUrl = new URL(location, parsed).toString();
+                        }
+                        catch {
+                            fail(new Error("无效的重定向视频链接"));
+                            return;
+                        }
+                        this.downloadQzoneMediaToFile(nextUrl, savePath, maxBytes, redirectsLeft - 1)
+                            .then(
+                                () => {
+                                    if (!settled) {
+                                        settled = true;
+                                        resolve();
+                                    }
+                                },
+                                err => fail(err instanceof Error ? err : new Error(String(err))),
+                            );
+                        return;
+                    }
+                    if (status < 200 || status >= 300) {
+                        res.resume();
+                        fail(new Error(`下载视频失败 (HTTP ${status})`));
+                        return;
+                    }
+                    const fileStream = fs.createWriteStream(partPath);
+                    out = fileStream;
+                    let total = 0;
+                    res.on("data", (chunk: Buffer) => {
+                        if (settled)
+                            return;
+                        total += chunk.length;
+                        if (total > maxBytes) {
+                            req.destroy();
+                            fail(new Error("视频体积超过 300 MB 限制"));
+                        }
+                    });
+                    res.on("aborted", () => {
+                        fail(new Error("下载视频连接中断"));
+                    });
+                    res.on("close", () => {
+                        if (!settled && !res.complete) {
+                            fail(new Error("下载视频未完整结束"));
+                        }
+                    });
+                    res.on("error", err => fail(err instanceof Error ? err : new Error(String(err))));
+                    fileStream.on("error", err => fail(err instanceof Error ? err : new Error(String(err))));
+                    fileStream.on("finish", () => {
+                        if (settled)
+                            return;
+                        if (!res.complete || total === 0) {
+                            fail(new Error("下载视频内容不完整"));
+                            return;
+                        }
+                        const finalize = (): void => {
+                            if (settled)
+                                return;
+                            fs.promises.rename(partPath, savePath).then(
+                                () => {
+                                    if (!settled) {
+                                        settled = true;
+                                        out = null;
+                                        resolve();
+                                    }
+                                },
+                                err => fail(err instanceof Error ? err : new Error(String(err))),
+                            );
+                        };
+                        if (fileStream.closed) {
+                            finalize();
+                        }
+                        else {
+                            fileStream.once("close", finalize);
+                        }
+                    });
+                    res.pipe(fileStream);
+                },
+            );
+            req.on("timeout", () => {
+                req.destroy(new Error("下载视频超时"));
+            });
+            req.on("error", err => fail(err instanceof Error ? err : new Error(String(err))));
+        });
+    }
+
+    private async copyQzoneImage(req: CopyQzoneImageRequest): Promise<CopyQzoneImageResult> {
+        try {
+            const rawB64 = typeof req?.pngBase64 === "string" ? req.pngBase64.trim() : "";
+            if (rawB64) {
+                const cleanB64 = rawB64.replace(/^data:image\/[a-z0-9.+-]+;base64,/i, "");
+                const buf = Buffer.from(cleanB64, "base64");
+                if (buf.length === 0 || buf.length > 35 * 1024 * 1024) {
+                    return { ok: false, error: "图片数据无效或过大" };
+                }
+                const img = nativeImage.createFromBuffer(buf);
+                if (img.isEmpty()) {
+                    return { ok: false, error: "无法解码图片数据" };
+                }
+                clipboard.writeImage(img);
+                return { ok: true, copied: true };
+            }
+
+            const primaryUrl = typeof req?.url === "string" ? req.url.trim() : "";
+            const fallbackUrl = typeof req?.fallbackUrl === "string" ? req.fallbackUrl.trim() : "";
+            if (!primaryUrl && !fallbackUrl) {
+                return { ok: false, error: "缺少图片地址" };
+            }
+
+            let downloaded: { buf: Buffer; contentType: string; strictMime: string } | null = null;
+            let lastErr = "";
+            for (const candidate of [primaryUrl, fallbackUrl]) {
+                if (!candidate || !parseSafeExternalUrl(candidate)) {
+                    continue;
+                }
+                try {
+                    const result = await this.downloadQzoneMediaBuffer(candidate, 30 * 1024 * 1024);
+                    if (result.buf.length > 0) {
+                        const strictImg = this.sniffStrictImageMime(result.buf);
+                        if (!strictImg) {
+                            lastErr = "目标响应不是有效的图片数据";
+                            continue;
+                        }
+                        downloaded = { ...result, strictMime: strictImg.mime };
+                        break;
+                    }
+                }
+                catch (err) {
+                    lastErr = err instanceof Error ? err.message : String(err);
+                }
+            }
+            if (!downloaded || downloaded.buf.length === 0) {
+                return { ok: false, error: lastErr || "拉取图片失败" };
+            }
+
+            const mime = downloaded.strictMime;
+            const isAnimatedGif = mime === "image/gif";
+            const img = nativeImage.createFromBuffer(downloaded.buf);
+            if (!img.isEmpty()) {
+                clipboard.writeImage(img);
+                return { ok: true, copied: true, isAnimatedGif };
+            }
+
+            return {
+                ok: true,
+                copied: false,
+                fallbackDataUrl: `data:${mime};base64,${downloaded.buf.toString("base64")}`,
+                isAnimatedGif,
+            };
+        }
+        catch (err) {
+            return {
+                ok: false,
+                error: err instanceof Error ? err.message : "复制图片失败",
+            };
+        }
+    }
+
+    private async saveQzoneMedia(req: SaveQzoneMediaRequest): Promise<SaveQzoneMediaResult> {
+        const primaryUrl = typeof req?.url === "string" ? req.url.trim() : "";
+        const fallbackUrl = typeof req?.fallbackUrl === "string" ? req.fallbackUrl.trim() : "";
+        const mediaType = req?.mediaType === "video" ? "video" : "image";
+        if (!primaryUrl && !fallbackUrl) {
+            return { ok: false, error: "缺少媒体地址" };
+        }
+
+        const stamp = new Date().toISOString().replace(/[-:T]/g, "").slice(0, 14);
+        const uniqSuffix = Math.random().toString(36).slice(2, 6);
+
+        try {
+            if (mediaType === "video") {
+                const safeBase = sanitizeSafeFileName(req?.suggestedName || "", `qzone-video-${stamp}`, 48);
+                const defaultName = this.env.ctx.env.hasUI
+                    ? `${safeBase}.mp4`
+                    : `${safeBase}-${uniqSuffix}.mp4`;
+                const dlDir = path.join(os.homedir(), "Downloads");
+                let savePath = "";
+                if (this.env.ctx.env.hasUI) {
+                    const picked = await dialog.showSaveDialog({
+                        title: "保存 QQ 空间视频",
+                        defaultPath: path.join(dlDir, defaultName),
+                        filters: [
+                            { name: "视频文件", extensions: ["mp4", "mov", "webm"] },
+                            { name: "所有文件", extensions: ["*"] },
+                        ],
+                    });
+                    if (picked.canceled || !picked.filePath) {
+                        return { ok: false, cancelled: true };
+                    }
+                    savePath = picked.filePath;
+                }
+                else {
+                    await fs.promises.mkdir(dlDir, { recursive: true });
+                    savePath = path.join(dlDir, defaultName);
+                }
+
+                let lastErr = "";
+                for (const candidate of [primaryUrl, fallbackUrl]) {
+                    if (!candidate || !parseSafeExternalUrl(candidate)) {
+                        continue;
+                    }
+                    try {
+                        await this.downloadQzoneMediaToFile(candidate, savePath);
+                        return { ok: true, savedPath: savePath };
+                    }
+                    catch (err) {
+                        lastErr = err instanceof Error ? err.message : String(err);
+                    }
+                }
+                return { ok: false, error: lastErr || "保存视频失败" };
+            }
+
+            let downloaded: { buf: Buffer; contentType: string; ext: string } | null = null;
+            let lastErr = "";
+            for (const candidate of [primaryUrl, fallbackUrl]) {
+                if (!candidate || !parseSafeExternalUrl(candidate)) {
+                    continue;
+                }
+                try {
+                    const result = await this.downloadQzoneMediaBuffer(candidate, 50 * 1024 * 1024);
+                    if (result.buf.length > 0) {
+                        const strictImg = this.sniffStrictImageMime(result.buf);
+                        if (!strictImg) {
+                            lastErr = "下载内容不是有效的图片格式";
+                            continue;
+                        }
+                        downloaded = { ...result, ext: strictImg.ext };
+                        break;
+                    }
+                }
+                catch (err) {
+                    lastErr = err instanceof Error ? err.message : String(err);
+                }
+            }
+            if (!downloaded || downloaded.buf.length === 0) {
+                return { ok: false, error: lastErr || "下载图片失败" };
+            }
+
+            const { ext } = downloaded;
+            const safeBase = sanitizeSafeFileName(req?.suggestedName || "", `qzone-photo-${stamp}`, 48);
+            const defaultName = this.env.ctx.env.hasUI
+                ? `${safeBase}.${ext}`
+                : `${safeBase}-${uniqSuffix}.${ext}`;
+            const dlDir = path.join(os.homedir(), "Downloads");
+            let savePath = "";
+            if (this.env.ctx.env.hasUI) {
+                const picked = await dialog.showSaveDialog({
+                    title: "保存 QQ 空间图片",
+                    defaultPath: path.join(dlDir, defaultName),
+                    filters: [
+                        { name: "图片文件", extensions: [ext, "jpg", "jpeg", "png", "gif", "webp"] },
+                        { name: "所有文件", extensions: ["*"] },
+                    ],
+                });
+                if (picked.canceled || !picked.filePath) {
+                    return { ok: false, cancelled: true };
+                }
+                savePath = picked.filePath;
+            }
+            else {
+                await fs.promises.mkdir(dlDir, { recursive: true });
+                savePath = path.join(dlDir, defaultName);
+            }
+
+            await fs.promises.writeFile(savePath, downloaded.buf);
+            return { ok: true, savedPath: savePath };
+        }
+        catch (err) {
+            return {
+                ok: false,
+                error: err instanceof Error ? err.message : "保存媒体失败",
             };
         }
     }

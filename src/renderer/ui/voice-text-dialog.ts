@@ -52,7 +52,8 @@ dialog.sitools-voice-dialog::backdrop {
     font-family: inherit;
 }
 
-body[q-theme="dark"] .sitools-voice__card {
+body[q-theme="dark"] .sitools-voice__card,
+body.q-theme-tokens-dark .sitools-voice__card {
     background: var(--bg_top_light, #2b2b2b);
     color: var(--text_primary, rgba(255, 255, 255, 0.92));
     border-color: var(--border_primary, rgba(255, 255, 255, 0.12));
@@ -93,7 +94,8 @@ body[q-theme="dark"] .sitools-voice__card {
     background: var(--overlay_hover, rgba(0, 0, 0, 0.06));
 }
 
-body[q-theme="dark"] .sitools-voice__close {
+body[q-theme="dark"] .sitools-voice__close,
+body.q-theme-tokens-dark .sitools-voice__close {
     color: rgba(255, 255, 255, 0.78);
 }
 
@@ -116,7 +118,8 @@ body[q-theme="dark"] .sitools-voice__close {
     user-select: text;
 }
 
-body[q-theme="dark"] .sitools-voice__content {
+body[q-theme="dark"] .sitools-voice__content,
+body.q-theme-tokens-dark .sitools-voice__content {
     background: rgba(255, 255, 255, 0.06);
 }
 
@@ -153,6 +156,12 @@ function ensureMounted(): void {
     if (dialogEl && dialogEl.isConnected) {
         return;
     }
+    if (dockHandle) {
+        dockHandle.destroy();
+        dockHandle = null;
+    }
+    dialogEl?.remove();
+    dialogEl = null;
 
     const dialog = document.createElement("dialog");
     dialog.className = "sitools-voice-dialog";
@@ -232,11 +241,19 @@ function ensureMounted(): void {
     });
 }
 
+export function isVoiceTextDialogActive(): boolean {
+    return Boolean(dialogEl?.isConnected && (dialogEl.open || dockHandle?.isMinimized()));
+}
+
 export function openVoiceTextDialog(state: {
     loading?: boolean;
     text?: string;
     error?: string;
+    onlyIfOpen?: boolean;
 }): void {
+    if (state.onlyIfOpen && !isVoiceTextDialogActive()) {
+        return;
+    }
     ensureMounted();
     const content = contentEl!;
     const footer = footerEl!;

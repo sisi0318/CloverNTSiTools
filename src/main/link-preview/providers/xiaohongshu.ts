@@ -25,7 +25,7 @@ import {
 
 const XHS_HOSTS = ["xiaohongshu.com", "xhslink.com"] as const;
 const XHS_NOTE_PATH_RE = /\/(?:discovery\/item|explore|user\/profile\/[^/]+)\/([a-f0-9]{16,32})(?:\/|$)/i;
-const INITIAL_STATE_RE = /window\.__INITIAL_STATE__\s*=\s*(\{[\s\S]*?\})\s*<\/script>/;
+const INITIAL_STATE_RE = /window\.__INITIAL_STATE__\s*=\s*(\{[\s\S]*?\})\s*;*\s*<\/script>/;
 const GENERIC_XHS_TITLE_RE = /^[-—·\s]*小红书$/;
 
 const XHS_MOBILE_UA

@@ -585,8 +585,10 @@ export class SuperQQShowDialog {
 
     // Cached 2D bundle for current user
     private cached2dBundle: SuperQQShow2DBundleResult | null = null;
+    private cached2dBundleUin = "";
     private spinePlayer: Spine2DPlayer | null = null;
     private show2dStaticOnly = false;
+    private userPaused = false;
     private currentStaticDataUrl = "";
 
     private disposed = false;
@@ -656,6 +658,7 @@ export class SuperQQShowDialog {
 
     close(): void {
         this.loadToken += 1;
+        this.profileToken += 1;
         this.destroyRenderers();
         if (this.dialog?.open) {
             this.dialog.close();
@@ -874,9 +877,9 @@ export class SuperQQShowDialog {
         myPillBtn.type = "button";
         myPillBtn.className = "sitools-sqs-my-pill";
         myPillBtn.textContent = "查看我的 QQ 秀 ›";
-        myPillBtn.addEventListener("click", () => {
+        myPillBtn.onclick = () => {
             void this.loadTarget({});
-        });
+        };
         this.myPillBtn = myPillBtn;
 
         bottom.append(actions, myPillBtn);
@@ -899,7 +902,7 @@ export class SuperQQShowDialog {
                 if (minimized) {
                     this.spinePlayer?.setPlaying(false);
                 }
-                else if (this.config.autoPlayAnimation) {
+                else if (this.config.autoPlayAnimation && !this.userPaused) {
                     this.spinePlayer?.setPlaying(true);
                     this.spinePlayer?.resize();
                 }
@@ -959,17 +962,19 @@ export class SuperQQShowDialog {
         if (!profile?.uin || this.liking) {
             return;
         }
+        const myProfileToken = this.profileToken;
+        const targetUin = profile.uin;
         this.liking = true;
         this.likeBtn.disabled = true;
         this.likeLabel.textContent = "点赞中…";
         try {
             const res = await siToolsApi.sendProfileLike({
-                targetUin: profile.uin,
+                targetUin,
                 targetUid: profile.uid || undefined,
                 groupId: this.currentGroupId || undefined,
                 displayName: profile.displayName || undefined,
             });
-            if (this.disposed) {
+            if (this.disposed || myProfileToken !== this.profileToken || this.currentProfile?.uin !== targetUin) {
                 return;
             }
             if (res.ok) {
@@ -980,7 +985,7 @@ export class SuperQQShowDialog {
                     delete this.likeBtn.dataset.pop;
                 }, 360);
                 this.likeLabel.textContent = `已赞 +${res.count}`;
-                ui.toast(res.message || `已给 ${profile.displayName || profile.uin} 点赞 ${res.count} 次`, "success");
+                ui.toast(res.message || `已给 ${profile.displayName || targetUin} 点赞 ${res.count} 次`, "success");
             }
             else {
                 this.likeLabel.textContent = "点赞";
@@ -988,12 +993,16 @@ export class SuperQQShowDialog {
             }
         }
         catch {
-            this.likeLabel.textContent = "点赞";
-            ui.toast("点赞请求失败", "error");
+            if (!this.disposed && myProfileToken === this.profileToken && this.currentProfile?.uin === targetUin) {
+                this.likeLabel.textContent = "点赞";
+                ui.toast("点赞请求失败", "error");
+            }
         }
         finally {
             this.liking = false;
-            this.likeBtn.disabled = false;
+            if (!this.disposed) {
+                this.likeBtn.disabled = !this.currentProfile?.uin;
+            }
         }
     }
 
@@ -1045,10 +1054,14 @@ export class SuperQQShowDialog {
     ): Promise<void> {
         const myToken = ++this.loadToken;
         const myProfileToken = ++this.profileToken;
+        this.currentProfile = null;
         this.cached2dBundle = null;
+        this.cached2dBundleUin = "";
         this.show2dStaticOnly = false;
+        this.userPaused = false;
         this.dressDrawerOpen = false;
         this.dressDrawer.hidden = true;
+        this.avatarImg.removeAttribute("src");
         this.currentGroupId = target.groupId ?? "";
         this.currentOpenNativeProfile = target.openNativeProfile ?? null;
 
@@ -1263,6 +1276,7 @@ export class SuperQQShowDialog {
                 player.isPlaying() ? "暂停" : "播放",
                 () => {
                     const next = !player.isPlaying();
+                    this.userPaused = !next;
                     player.setPlaying(next);
                     playBtn.innerHTML = `${next ? ICON_PAUSE : ICON_PLAY}<span>${next ? "暂停" : "播放"}</span>`;
                     playBtn.dataset.active = next ? "0" : "1";
@@ -1304,7 +1318,7 @@ export class SuperQQShowDialog {
             true,
         );
 
-        let bundle = this.cached2dBundle;
+        let bundle = this.cached2dBundleUin === profile.uin ? this.cached2dBundle : null;
         if (!bundle) {
             try {
                 bundle = await siToolsApi.getSuperQQShow2DBundle({
@@ -1314,9 +1328,6 @@ export class SuperQQShowDialog {
                     firstFrameIcon: profile.profile2d.firstFrameIcon,
                     hdImage: profile.profile2d.hdImage,
                 });
-                if (bundle.ok) {
-                    this.cached2dBundle = bundle;
-                }
             }
             catch (err) {
                 if (myToken !== this.loadToken || this.disposed)
@@ -1328,6 +1339,10 @@ export class SuperQQShowDialog {
 
         if (myToken !== this.loadToken || this.disposed) {
             return;
+        }
+        if (bundle.ok) {
+            this.cached2dBundle = bundle;
+            this.cached2dBundleUin = profile.uin;
         }
 
         if (!bundle.ok || this.show2dStaticOnly) {
@@ -1346,9 +1361,10 @@ export class SuperQQShowDialog {
         canvas.title = "点击重播动作 · 拖拽移动 · 滚轮缩放";
         this.stageContent.append(canvas);
 
+        let player: Spine2DPlayer | null = null;
         try {
-            const player = new Spine2DPlayer(canvas, {
-                autoPlay: this.config.autoPlayAnimation,
+            player = new Spine2DPlayer(canvas, {
+                autoPlay: this.config.autoPlayAnimation && !this.userPaused && !this.dock?.isMinimized(),
             });
             this.spinePlayer = player;
             await player.loadBundle(bundle);
@@ -1358,7 +1374,11 @@ export class SuperQQShowDialog {
                     this.spinePlayer = null;
                 return;
             }
+            if (this.dock?.isMinimized() || this.userPaused) {
+                player.setPlaying(false);
+            }
 
+            const activePlayer = player;
             let dragging = false;
             let moved = false;
             let lastX = 0;
@@ -1379,7 +1399,7 @@ export class SuperQQShowDialog {
                     moved = true;
                 lastX = e.clientX;
                 lastY = e.clientY;
-                player.adjustPan(dx, dy);
+                activePlayer.adjustPan(dx, dy);
             });
             canvas.addEventListener("pointerup", e => {
                 dragging = false;
@@ -1388,18 +1408,27 @@ export class SuperQQShowDialog {
                 }
                 catch {}
                 if (!moved) {
-                    player.replay();
+                    activePlayer.replay();
                 }
             });
             canvas.addEventListener("wheel", e => {
                 e.preventDefault();
-                player.adjustZoom(e.deltaY < 0 ? 0.14 : -0.14);
+                activePlayer.adjustZoom(e.deltaY < 0 ? 0.14 : -0.14);
             }, { passive: false });
 
             this.exportBtn.disabled = false;
-            this.renderRightRail(profile, bundle, player);
+            this.renderRightRail(profile, bundle, activePlayer);
         }
         catch (err) {
+            if (player) {
+                player.dispose();
+                if (this.spinePlayer === player) {
+                    this.spinePlayer = null;
+                }
+            }
+            if (myToken !== this.loadToken || this.disposed) {
+                return;
+            }
             rendererLog.warn(`Spine2DPlayer render error: ${String(err)}`);
             const staticSrc = bundle.hdImageDataUrl || bundle.firstFrameDataUrl;
             if (staticSrc) {

@@ -182,8 +182,19 @@ export class AioSpineAnimator {
         }
         if (document.hidden) {
             this.stopLoop();
+            if (this.slots.size > 0 || this.context) {
+                this.scheduleIdleDispose();
+            }
         }
         else {
+            this.clearIdleTimer();
+            if (!this.paused) {
+                for (const rec of this.attached.values()) {
+                    if (rec.visible && rec.canvas.isConnected && !this.slots.has(rec.uin)) {
+                        void this.ensureSlotLoaded(rec.source);
+                    }
+                }
+            }
             this.syncLoopState();
         }
     };
@@ -457,77 +468,86 @@ export class AioSpineAnimator {
 
             // 预解码所有 PNG（在触碰 GL 上下文前完成异步解码）
             const atlas = new TextureAtlas(bundle.combinedAtlasText);
-            const decodedPages = new Map<string, HTMLImageElement>();
-            await Promise.all(
-                atlas.pages.map(async page => {
-                    const dataUrl = bundle.textures[page.name];
-                    if (!dataUrl) {
-                        throw new Error(`missing texture: ${page.name}`);
-                    }
-                    const img = await loadImageFromDataUrl(dataUrl);
-                    decodedPages.set(page.name, img);
-                }),
-            );
+            let atlasOwned = false;
+            try {
+                const decodedPages = new Map<string, HTMLImageElement>();
+                await Promise.all(
+                    atlas.pages.map(async page => {
+                        const dataUrl = bundle.textures[page.name];
+                        if (!dataUrl) {
+                            throw new Error(`missing texture: ${page.name}`);
+                        }
+                        const img = await loadImageFromDataUrl(dataUrl);
+                        decodedPages.set(page.name, img);
+                    }),
+                );
 
-            if (this.disposed || this.paused || !this.hasVisibleCanvasesForUin(uin)) {
-                atlas.dispose();
-                return;
-            }
-            if (!this.evictSlotIfNeeded(uin) || !this.ensureGlContext() || !this.context) {
-                atlas.dispose();
-                return;
-            }
-
-            const epochAtUpload = this.glEpoch;
-            for (const page of atlas.pages) {
-                const img = decodedPages.get(page.name);
-                if (!img) {
-                    throw new Error(`missing decoded page: ${page.name}`);
+                if (this.disposed || this.paused || !this.hasVisibleCanvasesForUin(uin)) {
+                    return;
                 }
-                const glTex = new GLTexture(this.context, img, false);
-                page.setTexture(glTex);
+                if (!this.evictSlotIfNeeded(uin) || !this.ensureGlContext() || !this.context) {
+                    return;
+                }
+
+                const epochAtUpload = this.glEpoch;
+                for (const page of atlas.pages) {
+                    const img = decodedPages.get(page.name);
+                    if (!img) {
+                        throw new Error(`missing decoded page: ${page.name}`);
+                    }
+                    const glTex = new GLTexture(this.context, img, false);
+                    page.setTexture(glTex);
+                }
+
+                if (this.disposed || this.paused || epochAtUpload !== this.glEpoch) {
+                    return;
+                }
+
+                const loader = new AtlasAttachmentLoader(atlas);
+                const jsonParser = new SkeletonJson(loader);
+                const skeletonData = jsonParser.readSkeletonData(JSON.parse(bundle.mergedSkeletonJson));
+                const skeleton = new Skeleton(skeletonData);
+                skeleton.setToSetupPose();
+                skeleton.updateWorldTransform(Physics.update);
+
+                const stateData = new AnimationStateData(skeletonData);
+                stateData.defaultMix = 0.15;
+                const state = new AnimationState(stateData);
+                const animName = skeletonData.animations[0]?.name ?? "";
+                const cam = computeUnionCamera(skeleton, state, animName);
+
+                // 若之前有旧版本装扮，先释放旧纹理
+                if (this.slots.has(uin)) {
+                    this.disposeSlot(uin);
+                }
+
+                const compiled: CompiledSpineSlot = {
+                    uin,
+                    sourceKey,
+                    atlas,
+                    skeleton,
+                    state,
+                    animName,
+                    viewX: cam.viewX,
+                    viewY: cam.viewY,
+                    viewW: cam.viewW,
+                    viewH: cam.viewH,
+                    lastUsedAt: Date.now(),
+                };
+                atlasOwned = true;
+                this.refineCameraByVisiblePixels(compiled);
+                this.slots.set(uin, compiled);
+                this.renderSlotToCanvases(compiled, 0);
+                this.syncLoopState();
             }
-
-            if (this.disposed || this.paused || epochAtUpload !== this.glEpoch) {
-                atlas.dispose();
-                return;
+            finally {
+                if (!atlasOwned) {
+                    try {
+                        atlas.dispose();
+                    }
+                    catch {}
+                }
             }
-
-            const loader = new AtlasAttachmentLoader(atlas);
-            const jsonParser = new SkeletonJson(loader);
-            const skeletonData = jsonParser.readSkeletonData(JSON.parse(bundle.mergedSkeletonJson));
-            const skeleton = new Skeleton(skeletonData);
-            skeleton.setToSetupPose();
-            skeleton.updateWorldTransform(Physics.update);
-
-            const stateData = new AnimationStateData(skeletonData);
-            stateData.defaultMix = 0.15;
-            const state = new AnimationState(stateData);
-            const animName = skeletonData.animations[0]?.name ?? "";
-            const cam = computeUnionCamera(skeleton, state, animName);
-
-            // 若之前有旧版本装扮，先释放旧纹理
-            if (this.slots.has(uin)) {
-                this.disposeSlot(uin);
-            }
-
-            const compiled: CompiledSpineSlot = {
-                uin,
-                sourceKey,
-                atlas,
-                skeleton,
-                state,
-                animName,
-                viewX: cam.viewX,
-                viewY: cam.viewY,
-                viewW: cam.viewW,
-                viewH: cam.viewH,
-                lastUsedAt: Date.now(),
-            };
-            this.refineCameraByVisiblePixels(compiled);
-            this.slots.set(uin, compiled);
-            this.renderSlotToCanvases(compiled, 0);
-            this.syncLoopState();
         }
         catch {
             this.failedUntil.set(uin, Date.now() + FAILED_RETRY_COOLDOWN_MS);
@@ -762,13 +782,14 @@ export class AioSpineAnimator {
         }
         this.idleTimer = window.setTimeout(() => {
             this.idleTimer = 0;
-            if (!this.disposed && !this.hasAnyVisibleAttached()) {
+            if (!this.disposed && (document.hidden || !this.hasAnyVisibleAttached())) {
                 this.releaseAllGlResources(true);
             }
         }, IDLE_DISPOSE_MS);
     }
 
     private releaseAllGlResources(notifyFallback: boolean): void {
+        this.glEpoch += 1;
         this.stopLoop();
         for (const slot of this.slots.values()) {
             try {

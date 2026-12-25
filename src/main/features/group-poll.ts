@@ -398,8 +398,21 @@ export class GroupPollFeature implements MainFeature {
                         map.set(id, name);
                     }
                 }
+                const now = Date.now();
+                for (const [k, v] of this.memberNameCache) {
+                    if (now - v.fetchedAt >= MEMBER_NAME_CACHE_TTL_MS) {
+                        this.memberNameCache.delete(k);
+                    }
+                }
+                while (this.memberNameCache.size >= 30) {
+                    const oldest = this.memberNameCache.keys().next().value;
+                    if (!oldest) {
+                        break;
+                    }
+                    this.memberNameCache.delete(oldest);
+                }
                 this.memberNameCache.set(groupId, {
-                    fetchedAt: Date.now(),
+                    fetchedAt: now,
                     names: map,
                 });
                 return map.get(uin) ?? "";

@@ -91,11 +91,13 @@ export class QzoneRecomRendererFeature implements RendererFeature {
     private nativeNavRef: NativeNavItemRef | null = null;
     private stopAvatarMenu: Cleanup | null = null;
     private selfUin = "";
+    private selfUinFetchPromise: Promise<void> | null = null;
     private entryMenuEl: HTMLDivElement | null = null;
     private entryMenuAnchor: HTMLElement | null = null;
     private entryMenuBound = false;
     private bypassNativeOnce = false;
     private observer: MutationObserver | null = null;
+    private observedTarget: HTMLElement | null = null;
     private rafId = 0;
     private disposed = false;
 
@@ -222,7 +224,28 @@ export class QzoneRecomRendererFeature implements RendererFeature {
         this.dialog?.toggle();
     };
 
+    private refreshSelfUinIfNeeded(): void {
+        if (this.selfUin || this.selfUinFetchPromise || this.disposed) {
+            return;
+        }
+        this.selfUinFetchPromise = siToolsApi
+            .getStatus()
+            .then(st => {
+                if (!this.disposed) {
+                    const uin = normalizeNumericId(st.selfUin);
+                    if (uin) {
+                        this.selfUin = uin;
+                    }
+                }
+            })
+            .catch(() => {})
+            .finally(() => {
+                this.selfUinFetchPromise = null;
+            });
+    }
+
     init(config: SiToolsConfig): void {
+        this.disposed = false;
         this.config = config;
         this.dialog = new QzoneRecomDialog(
             config.qzoneRecom,
@@ -235,18 +258,16 @@ export class QzoneRecomRendererFeature implements RendererFeature {
         );
         this.dialog.ensureStyle();
 
-        void siToolsApi
-            .getStatus()
-            .then(st => {
-                this.selfUin = normalizeNumericId(st.selfUin);
-            })
-            .catch(() => {});
+        this.refreshSelfUinIfNeeded();
 
         this.stopAvatarMenu = chat.registerMenu(
             "avatar",
             ({ el, message }): CloverMenuItem | null => {
                 if (!this.config?.qzoneRecom.enabled || !this.config?.qzoneRecom.avatarContextMenu) {
                     return null;
+                }
+                if (!this.selfUin) {
+                    this.refreshSelfUinIfNeeded();
                 }
                 let target = extractAvatarTargetFromMessage(message, {
                     groupOnly: false,
@@ -276,7 +297,9 @@ export class QzoneRecomRendererFeature implements RendererFeature {
         );
 
         window.addEventListener("keydown", this.onKeyDown, true);
-        this.startObserver();
+        if (config.qzoneRecom.enabled) {
+            this.startObserver();
+        }
         this.syncSidebarEntry();
     }
 
@@ -284,8 +307,13 @@ export class QzoneRecomRendererFeature implements RendererFeature {
         this.config = next;
         this.dialog?.updateConfig(next.qzoneRecom);
         if (!next.qzoneRecom.enabled) {
+            this.stopObserver();
             this.closeEntryMenu();
             this.dialog?.close();
+        }
+        else {
+            this.refreshSelfUinIfNeeded();
+            this.startObserver();
         }
         this.syncSidebarEntry();
     }
@@ -300,12 +328,7 @@ export class QzoneRecomRendererFeature implements RendererFeature {
 
     dispose(): void {
         this.disposed = true;
-        if (this.rafId) {
-            cancelAnimationFrame(this.rafId);
-            this.rafId = 0;
-        }
-        this.observer?.disconnect();
-        this.observer = null;
+        this.stopObserver();
         this.closeEntryMenu();
         this.stopAvatarMenu?.();
         this.stopAvatarMenu = null;
@@ -533,7 +556,8 @@ export class QzoneRecomRendererFeature implements RendererFeature {
             try {
                 ref.activator.click();
             }
-            catch {
+            catch {}
+            finally {
                 this.bypassNativeOnce = false;
             }
             return;
@@ -603,10 +627,27 @@ export class QzoneRecomRendererFeature implements RendererFeature {
         }
     }
 
-    private startObserver(): void {
-        if (this.observer || !document.body) {
+    private stopObserver(): void {
+        if (this.rafId) {
+            cancelAnimationFrame(this.rafId);
+            this.rafId = 0;
+        }
+        this.observer?.disconnect();
+        this.observer = null;
+        this.observedTarget = null;
+    }
+
+    private startObserver(preferredTarget?: HTMLElement | null): void {
+        if (this.disposed || !this.config?.qzoneRecom.enabled || !document.body) {
             return;
         }
+        const target = (preferredTarget && preferredTarget.isConnected)
+            ? preferredTarget
+            : (document.querySelector<HTMLElement>(".sidebar") ?? document.body);
+        if (this.observer && this.observedTarget === target && target.isConnected) {
+            return;
+        }
+        this.observer?.disconnect();
         this.observer = new MutationObserver(() => {
             if (this.disposed || this.rafId) {
                 return;
@@ -634,12 +675,14 @@ export class QzoneRecomRendererFeature implements RendererFeature {
                 }
             });
         });
-        this.observer.observe(document.body, { childList: true, subtree: true });
+        this.observer.observe(target, { childList: true, subtree: true });
+        this.observedTarget = target;
     }
 
     private syncSidebarEntry(): void {
         const enabled = Boolean(this.config?.qzoneRecom.enabled);
         if (!enabled) {
+            this.stopObserver();
             this.closeEntryMenu();
             this.unbindNativeQzone();
             this.navBtn?.remove();
@@ -649,7 +692,12 @@ export class QzoneRecomRendererFeature implements RendererFeature {
 
         const nav = document.querySelector<HTMLElement>(SIDEBAR_NAV_SELECTOR);
         if (!nav) {
+            this.startObserver(document.body);
             return;
+        }
+        const sidebarRoot = nav.closest<HTMLElement>(".sidebar") ?? nav;
+        if (this.observedTarget !== sidebarRoot) {
+            this.startObserver(sidebarRoot);
         }
 
         const curState = this.dialog?.getWindowState() ?? "closed";

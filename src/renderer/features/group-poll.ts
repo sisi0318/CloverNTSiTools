@@ -270,7 +270,7 @@ export class GroupPollRendererFeature implements RendererFeature {
                     if (!msgEl || this.mountedByMsg.has(msgEl)) {
                         return;
                     }
-                    this.tryMountForMessage(msgEl, null, null);
+                    return this.tryMountForMessage(msgEl, null, null);
                 },
             );
         }

@@ -782,6 +782,8 @@ export function openMarketEmojiDetailDialog(target: MarketEmojiDialogTarget): vo
             });
     };
 
+    let dockHandle: DockableWindowHandle | null = null;
+
     const applyDetail = (res: GetMarketEmojiDetailResult): void => {
         loading = false;
 
@@ -797,6 +799,9 @@ export function openMarketEmojiDetailDialog(target: MarketEmojiDialogTarget): vo
         if (detail) {
             nameEl.textContent = detail.name;
             nameEl.title = detail.name;
+            if (detail.name) {
+                dockHandle?.setTitle(detail.name);
+            }
             if (detail.coverUrl && coverImg.src !== detail.coverUrl) {
                 coverImg.src = detail.coverUrl;
             }
@@ -1014,8 +1019,15 @@ export function openMarketEmojiDetailDialog(target: MarketEmojiDialogTarget): vo
                     return;
                 }
                 if (res.ok && res.pack) {
-                    localDownloaded = true;
-                    currentDetail = res.pack;
+                    applyDetail({
+                        ok: true,
+                        itemId: target.itemId,
+                        detail: res.pack,
+                        owned,
+                        localDownloaded: true,
+                        localPack: res.pack,
+                        listChecked: true,
+                    });
                     if (
                         res.keyCount !== undefined
                         && res.totalCount !== undefined
@@ -1050,7 +1062,7 @@ export function openMarketEmojiDetailDialog(target: MarketEmojiDialogTarget): vo
             });
     });
 
-    const dockHandle: DockableWindowHandle = createDockableWindow({
+    dockHandle = createDockableWindow({
         id: "market-emoji",
         title: target.faceName || "表情详情",
         iconSvg: EMOJI_DOCK_ICON_SVG,
@@ -1067,7 +1079,8 @@ export function openMarketEmojiDetailDialog(target: MarketEmojiDialogTarget): vo
 
     dialog.addEventListener("close", () => {
         closed = true;
-        dockHandle.destroy();
+        dockHandle?.destroy();
+        dockHandle = null;
         dialog.returnValue = "";
         dialog.remove();
         if (activeDialog === dialog) {

@@ -22,6 +22,7 @@ export interface RefreshTemplateCardDataRequest {
     appId: string;
     bizSrc: string;
     bizData: string;
+    forceRefresh?: boolean;
 }
 
 export interface RefreshTemplateCardDataResult {

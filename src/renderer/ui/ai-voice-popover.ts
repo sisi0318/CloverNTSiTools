@@ -545,15 +545,17 @@ export class ToolbarAiVoicePopoverController {
     }
 
     private stopPreview(): void {
-        if (this.previewAudio) {
+        const audio = this.previewAudio;
+        this.previewAudio = null;
+        this.playingCharId = "";
+        if (audio) {
             try {
-                this.previewAudio.pause();
-                this.previewAudio.src = "";
+                audio.pause();
+                audio.removeAttribute("src");
+                audio.load();
             }
             catch {}
-            this.previewAudio = null;
         }
-        this.playingCharId = "";
     }
 
     private ensureStyle(): void {
@@ -843,21 +845,32 @@ export class ToolbarAiVoicePopoverController {
                         this.previewAudio = audio;
                         this.playingCharId = item.id;
                         audio.addEventListener("ended", () => {
-                            if (this.playingCharId === item.id) {
-                                this.stopPreview();
+                            if (this.previewAudio !== audio) {
+                                return;
+                            }
+                            this.stopPreview();
+                            if (wrapper.isConnected) {
                                 renderCharacters();
                             }
                         });
                         audio.addEventListener("error", () => {
-                            if (this.playingCharId === item.id) {
-                                this.stopPreview();
-                                renderCharacters();
-                                ui.toast("试听音频加载失败", "error");
+                            if (this.previewAudio !== audio) {
+                                return;
                             }
+                            this.stopPreview();
+                            if (wrapper.isConnected) {
+                                renderCharacters();
+                            }
+                            ui.toast("试听音频加载失败", "error");
                         });
                         void audio.play().catch(() => {
+                            if (this.previewAudio !== audio) {
+                                return;
+                            }
                             this.stopPreview();
-                            renderCharacters();
+                            if (wrapper.isConnected) {
+                                renderCharacters();
+                            }
                         });
                         renderCharacters();
                     });
@@ -887,6 +900,8 @@ export class ToolbarAiVoicePopoverController {
             const peer = resolveCurrentChatPeer();
             currentGroupId = peer?.chatType === 2 ? peer.peerUid : "";
             if (!currentGroupId) {
+                loadSeq += 1;
+                loading = false;
                 categories = [];
                 selectedChar = null;
                 renderCharacters();
@@ -934,18 +949,24 @@ export class ToolbarAiVoicePopoverController {
             if (!text) {
                 return;
             }
+            const sentGroupId = currentGroupId;
             sending = true;
             syncComposerState();
             try {
                 const res = await siToolsApi.sendGroupAiVoice({
-                    groupId: currentGroupId,
+                    groupId: sentGroupId,
                     characterId: selectedChar.id,
                     text,
                     chatType,
                 });
+                if (!wrapper.isConnected) {
+                    return;
+                }
                 if (res.ok) {
-                    textarea.value = "";
-                    closePopover();
+                    if (currentGroupId === sentGroupId && textarea.value.trim() === text) {
+                        textarea.value = "";
+                        closePopover();
+                    }
                 }
                 else {
                     ui.toast(res.error || "发送 AI 语音失败", "error");
@@ -953,16 +974,21 @@ export class ToolbarAiVoicePopoverController {
             }
             catch (err) {
                 rendererLog.error(`sendGroupAiVoice threw: ${String(err)}`);
-                ui.toast("发送 AI 语音失败", "error");
+                if (wrapper.isConnected) {
+                    ui.toast("发送 AI 语音失败", "error");
+                }
             }
             finally {
                 sending = false;
-                syncComposerState();
+                if (wrapper.isConnected) {
+                    syncComposerState();
+                }
             }
         };
 
         voiceModeBtn.addEventListener("click", () => {
             if (chatType !== 1) {
+                this.stopPreview();
                 chatType = 1;
                 selectedChar = null;
                 void loadCharacters(false);
@@ -970,12 +996,14 @@ export class ToolbarAiVoicePopoverController {
         });
         songModeBtn.addEventListener("click", () => {
             if (chatType !== 2) {
+                this.stopPreview();
                 chatType = 2;
                 selectedChar = null;
                 void loadCharacters(false);
             }
         });
         refreshBtn.addEventListener("click", () => {
+            this.stopPreview();
             void loadCharacters(true);
         });
         textarea.addEventListener("input", syncComposerState);
@@ -1047,6 +1075,7 @@ export class ToolbarAiVoicePopoverController {
         return {
             wrapper,
             cleanup: () => {
+                loadSeq += 1;
                 this.stopPreview();
                 fallbackDocCleanup?.();
                 wrapper.remove();

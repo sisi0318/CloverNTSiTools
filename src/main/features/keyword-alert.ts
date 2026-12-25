@@ -9,6 +9,11 @@ interface CompiledKeywordRule {
     lower?: string;
 }
 
+const MAX_REGEX_PATTERN_LEN = 128;
+const MAX_REGEX_INPUT_LEN = 2_000;
+const SAFE_REGEX_FLAGS_RE = /[^imsu]/g;
+const RISKY_NESTED_QUANTIFIER_RE = /\([^)]*[+*?][^)]*\)[+*{]|\(\?[^)]*[+*?][^)]*\)[+*{]|\[[^\]]*\][+*]{2,}|[+*?]{2,}|\\[1-9]|(?:\.\*){2,}/;
+
 function compileRules(keywords: readonly string[]): CompiledKeywordRule[] {
     const out: CompiledKeywordRule[] = [];
     for (const raw of keywords) {
@@ -18,14 +23,17 @@ function compileRules(keywords: readonly string[]): CompiledKeywordRule[] {
         }
         if (trimmed.startsWith("/") && trimmed.length >= 3) {
             const lastSlash = trimmed.lastIndexOf("/");
-            if (lastSlash > 0) {
+            if (lastSlash > 1) {
                 const pattern = trimmed.slice(1, lastSlash);
-                const flags = trimmed.slice(lastSlash + 1) || "i";
-                try {
-                    out.push({ raw: trimmed, regex: new RegExp(pattern, flags) });
-                    continue;
+                const rawFlags = trimmed.slice(lastSlash + 1);
+                const flags = rawFlags.replace(SAFE_REGEX_FLAGS_RE, "") || "i";
+                if (pattern.length <= MAX_REGEX_PATTERN_LEN && !RISKY_NESTED_QUANTIFIER_RE.test(pattern)) {
+                    try {
+                        out.push({ raw: trimmed, regex: new RegExp(pattern, flags) });
+                        continue;
+                    }
+                    catch {}
                 }
-                catch {}
             }
         }
         out.push({ raw: trimmed, lower: trimmed.toLowerCase() });
@@ -39,6 +47,17 @@ export class KeywordAlertFeature implements MainFeature {
     private env!: MainFeatureEnv;
     private monitorId: number | null = null;
     private readonly lastAlertByGroup = new Map<string, number>();
+    private cachedRulesKey = "";
+    private cachedRules: CompiledKeywordRule[] = [];
+
+    private getCompiledRules(keywords: readonly string[]): CompiledKeywordRule[] {
+        const key = keywords.join("\0");
+        if (key !== this.cachedRulesKey) {
+            this.cachedRulesKey = key;
+            this.cachedRules = compileRules(keywords);
+        }
+        return this.cachedRules;
+    }
 
     init(env: MainFeatureEnv): void {
         this.env = env;
@@ -62,6 +81,7 @@ export class KeywordAlertFeature implements MainFeature {
                     matchedRule: "测试提醒",
                     preview: "这是一条免打扰群关键词提醒测试消息",
                     timestamp: Date.now(),
+                    force: true,
                 };
                 await this.dispatchAlert(payload, true);
                 return { ok: true };
@@ -120,9 +140,10 @@ export class KeywordAlertFeature implements MainFeature {
         else if (cfg.keywords.length > 0) {
             const text = (ev.rawText || "").trim();
             if (text) {
+                const boundedText = text.length > MAX_REGEX_INPUT_LEN ? text.slice(0, MAX_REGEX_INPUT_LEN) : text;
                 const lowerText = text.toLowerCase();
-                for (const rule of compileRules(cfg.keywords)) {
-                    if (rule.regex ? rule.regex.test(text) : lowerText.includes(rule.lower!)) {
+                for (const rule of this.getCompiledRules(cfg.keywords)) {
+                    if (rule.regex ? rule.regex.test(boundedText) : lowerText.includes(rule.lower!)) {
                         matchedRule = `关键词「${rule.raw}」`;
                         break;
                     }

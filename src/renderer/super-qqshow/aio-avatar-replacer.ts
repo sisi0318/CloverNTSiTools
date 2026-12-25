@@ -491,6 +491,10 @@ export class SuperQQShowAioAvatarReplacer {
                 this.trackedNodes.delete(msgEl);
                 continue;
             }
+            if (!enabled) {
+                this.cleanupTrackedAnimations(tracked);
+                continue;
+            }
             const cached = this.getFreshCache(tracked.uin);
             const avatarSpan = msgEl.querySelector<HTMLElement>(":scope > .avatar-span")
                 ?? msgEl.querySelector<HTMLElement>(".avatar-span");
@@ -563,12 +567,11 @@ export class SuperQQShowAioAvatarReplacer {
                 }
                 if (node instanceof HTMLElement) {
                     this.processMessageEl(node, null);
+                    return () => {
+                        this.restoreMessageEl(node);
+                    };
                 }
             });
-        }
-
-        for (const msgEl of document.querySelectorAll<HTMLElement>(".message-container")) {
-            this.processMessageEl(msgEl, null);
         }
     }
 
@@ -639,6 +642,13 @@ export class SuperQQShowAioAvatarReplacer {
             this.entryCache.delete(uin);
             return null;
         }
+        if (cached.blobUrl) {
+            const currentBlob = this.blobUrlByUin.get(uin);
+            if (currentBlob) {
+                this.blobUrlByUin.delete(uin);
+                this.blobUrlByUin.set(uin, currentBlob);
+            }
+        }
         return cached;
     }
 
@@ -665,19 +675,26 @@ export class SuperQQShowAioAvatarReplacer {
             URL.revokeObjectURL(prev);
         }
         this.blobUrlByUin.set(uin, blobUrl);
-        while (this.blobUrlByUin.size > MAX_BLOB_CACHE_SIZE) {
-            const oldestKey = this.blobUrlByUin.keys().next().value;
-            if (!oldestKey) {
-                break;
+        if (this.blobUrlByUin.size > MAX_BLOB_CACHE_SIZE) {
+            const activeBlobUrls = new Set<string>();
+            for (const [msgEl, tracked] of this.trackedNodes.entries()) {
+                if (msgEl.isConnected && tracked.appliedUrl) {
+                    activeBlobUrls.add(tracked.appliedUrl);
+                }
             }
-            const oldestUrl = this.blobUrlByUin.get(oldestKey);
-            this.blobUrlByUin.delete(oldestKey);
-            if (oldestUrl) {
-                URL.revokeObjectURL(oldestUrl);
-            }
-            const cached = this.entryCache.get(oldestKey);
-            if (cached) {
-                cached.blobUrl = undefined;
+            for (const [candKey, candUrl] of [...this.blobUrlByUin.entries()]) {
+                if (this.blobUrlByUin.size <= MAX_BLOB_CACHE_SIZE) {
+                    break;
+                }
+                if (candKey === uin || activeBlobUrls.has(candUrl)) {
+                    continue;
+                }
+                this.blobUrlByUin.delete(candKey);
+                URL.revokeObjectURL(candUrl);
+                const cached = this.entryCache.get(candKey);
+                if (cached) {
+                    cached.blobUrl = undefined;
+                }
             }
         }
         return blobUrl;

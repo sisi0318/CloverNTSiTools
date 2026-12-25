@@ -1332,6 +1332,7 @@ export class GroupDataCenterDialog {
     }
 
     dispose(): void {
+        this.loadSeq += 1;
         this.dockHandle?.destroy();
         this.dockHandle = null;
         if (this.dialog?.open) {
@@ -1365,6 +1366,8 @@ export class GroupDataCenterDialog {
         if (this.dialog && this.dialog.isConnected) {
             return this.dialog;
         }
+        this.dockHandle?.destroy();
+        this.dockHandle = null;
 
         const dialog = document.createElement("dialog");
         dialog.className = "sitools-gdc-dialog";
@@ -1428,6 +1431,7 @@ export class GroupDataCenterDialog {
         scopeSelect.setAttribute("aria-label", "选择统计群聊范围");
         scopeSelect.addEventListener("change", () => {
             this.selectedGroupCode = scopeSelect.value;
+            this.stats = null;
             void this.loadStats(this.selectedGroupCode);
         });
         scopeWrap.append(scopeSelect);
@@ -1515,6 +1519,9 @@ export class GroupDataCenterDialog {
         this.loading = true;
         this.errorText = "";
         this.stats = null;
+        if (this.refreshBtn) {
+            this.refreshBtn.disabled = true;
+        }
         this.renderScopeOptions();
         this.renderBody();
 
@@ -1528,6 +1535,9 @@ export class GroupDataCenterDialog {
             }
             else if (groupsRes.packetLocked) {
                 this.loading = false;
+                if (this.refreshBtn) {
+                    this.refreshBtn.disabled = false;
+                }
                 this.errorText = groupsRes.error || "Packet 接口未解锁";
                 this.renderBody();
                 return;
