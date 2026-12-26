@@ -515,28 +515,34 @@ function createStickerTile(
     return tile;
 }
 
-export function disposeMarketEmojiDialogHost(): void {
+let activeDockHandle: DockableWindowHandle | null = null;
+
+function releaseActiveDialog(): void {
+    if (activeDockHandle) {
+        activeDockHandle.destroy();
+        activeDockHandle = null;
+    }
     if (activeDialog) {
+        for (const img of activeDialog.querySelectorAll("img")) {
+            img.removeAttribute("src");
+        }
         if (activeDialog.open) {
             activeDialog.close();
         }
         activeDialog.remove();
         activeDialog = null;
     }
+}
+
+export function disposeMarketEmojiDialogHost(): void {
+    releaseActiveDialog();
     styleHandle?.();
     styleHandle = null;
 }
 
 export function openMarketEmojiDetailDialog(target: MarketEmojiDialogTarget): void {
     ensureStyles();
-
-    if (activeDialog) {
-        if (activeDialog.open) {
-            activeDialog.close();
-        }
-        activeDialog.remove();
-        activeDialog = null;
-    }
+    releaseActiveDialog();
 
     let closed = false;
     let loading = true;
@@ -1079,8 +1085,14 @@ export function openMarketEmojiDetailDialog(target: MarketEmojiDialogTarget): vo
 
     dialog.addEventListener("close", () => {
         closed = true;
+        if (activeDockHandle === dockHandle) {
+            activeDockHandle = null;
+        }
         dockHandle?.destroy();
         dockHandle = null;
+        for (const img of dialog.querySelectorAll("img")) {
+            img.removeAttribute("src");
+        }
         dialog.returnValue = "";
         dialog.remove();
         if (activeDialog === dialog) {
@@ -1092,6 +1104,7 @@ export function openMarketEmojiDetailDialog(target: MarketEmojiDialogTarget): vo
     renderSkeleton();
     document.body.append(dialog);
     activeDialog = dialog;
+    activeDockHandle = dockHandle;
     dockHandle.open();
 
     void loadDetail(false);

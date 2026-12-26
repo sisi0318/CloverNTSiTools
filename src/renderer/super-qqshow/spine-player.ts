@@ -21,13 +21,37 @@ export interface Spine2DPlayerOptions {
     autoPlay?: boolean;
 }
 
-function loadImageFromDataUrl(dataUrl: string): Promise<HTMLImageElement> {
-    return new Promise((resolve, reject) => {
-        const img = new Image();
-        img.onload = () => resolve(img);
-        img.onerror = () => reject(new Error("贴图解码失败"));
-        img.src = dataUrl;
-    });
+async function decodeImageBitmapFromDataUrl(dataUrl: string): Promise<ImageBitmap> {
+    const commaIdx = dataUrl.indexOf(",");
+    if (commaIdx < 0) {
+        throw new Error("无效贴图 data URL");
+    }
+    const header = dataUrl.slice(0, commaIdx);
+    const base64 = dataUrl.slice(commaIdx + 1);
+    const mimeMatch = /^data:([^;,]+)/i.exec(header);
+    const mime = mimeMatch?.[1] || "image/png";
+    const binary = atob(base64);
+    const bytes = new Uint8Array(binary.length);
+    for (let i = 0; i < binary.length; i += 1) {
+        bytes[i] = binary.charCodeAt(i);
+    }
+    return createImageBitmap(new Blob([bytes], { type: mime }));
+}
+
+function uploadBitmapTexture(
+    context: ManagedWebGLRenderingContext,
+    bitmap: ImageBitmap,
+): GLTexture {
+    const glTex = new GLTexture(context, bitmap as unknown as HTMLImageElement, false);
+    try {
+        context.removeRestorable(glTex);
+    }
+    catch {}
+    try {
+        (glTex as unknown as { _image: unknown })._image = null;
+    }
+    catch {}
+    return glTex;
 }
 
 export class Spine2DPlayer {
@@ -58,6 +82,7 @@ export class Spine2DPlayer {
     private lastFrameTime = 0;
     private contextLost = false;
     private disposed = false;
+    private loadGeneration = 0;
 
     private readonly onVisibilityChange = (): void => {
         if (this.disposed) {
@@ -95,30 +120,38 @@ export class Spine2DPlayer {
     }
 
     async loadBundle(bundle: SuperQQShow2DBundleResult): Promise<void> {
+        const gen = ++this.loadGeneration;
         this.clearScene();
         if (this.disposed || this.contextLost) {
             return;
         }
 
         const atlas = new TextureAtlas(bundle.combinedAtlasText);
+        const decodedPages = new Map<string, ImageBitmap>();
         try {
-            const pageEntries = atlas.pages.map(async page => {
-                const dataUrl = bundle.textures[page.name];
-                if (!dataUrl) {
-                    throw new Error(`缺少图集贴图: ${page.name}`);
-                }
-                const img = await loadImageFromDataUrl(dataUrl);
-                if (this.disposed || this.contextLost) {
-                    return;
-                }
-                const glTex = new GLTexture(this.context, img, false);
-                page.setTexture(glTex);
-            });
-            await Promise.all(pageEntries);
+            // 先完整异步解码所有页面为 ImageBitmap，再同步上传 GLTexture，杜绝部分失败/并发竞争时的显存泄漏
+            await Promise.all(
+                atlas.pages.map(async page => {
+                    const dataUrl = bundle.textures[page.name];
+                    if (!dataUrl) {
+                        throw new Error(`缺少图集贴图: ${page.name}`);
+                    }
+                    const bitmap = await decodeImageBitmapFromDataUrl(dataUrl);
+                    decodedPages.set(page.name, bitmap);
+                }),
+            );
 
-            if (this.disposed || this.contextLost) {
+            if (this.disposed || this.contextLost || gen !== this.loadGeneration) {
                 atlas.dispose();
                 return;
+            }
+
+            for (const page of atlas.pages) {
+                const bitmap = decodedPages.get(page.name);
+                if (!bitmap) {
+                    throw new Error(`缺少已解码贴图: ${page.name}`);
+                }
+                page.setTexture(uploadBitmapTexture(this.context, bitmap));
             }
 
             const loader = new AtlasAttachmentLoader(atlas);
@@ -162,6 +195,15 @@ export class Spine2DPlayer {
                 catch {}
             }
             throw err;
+        }
+        finally {
+            for (const bitmap of decodedPages.values()) {
+                try {
+                    bitmap.close();
+                }
+                catch {}
+            }
+            decodedPages.clear();
         }
     }
 
@@ -392,6 +434,7 @@ export class Spine2DPlayer {
             return;
         }
         this.disposed = true;
+        this.loadGeneration += 1;
         document.removeEventListener("visibilitychange", this.onVisibilityChange);
         this.canvas.removeEventListener("webglcontextlost", this.onContextLost);
         this.clearScene();
@@ -404,8 +447,14 @@ export class Spine2DPlayer {
         }
         catch {}
         try {
+            this.context.dispose();
+        }
+        catch {}
+        try {
             this.context.gl.getExtension("WEBGL_lose_context")?.loseContext();
         }
         catch {}
+        this.canvas.width = 0;
+        this.canvas.height = 0;
     }
 }

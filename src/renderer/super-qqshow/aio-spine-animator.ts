@@ -35,7 +35,7 @@ export interface AioSpineSource {
 interface AttachedCanvas {
     uin: string;
     canvas: HTMLCanvasElement;
-    ctx2d: CanvasRenderingContext2D;
+    ctx2d: CanvasRenderingContext2D | null;
     source: AioSpineSource;
     visible: boolean;
     firstFrameNotified: boolean;
@@ -64,13 +64,41 @@ function makeSourceKey(source: AioSpineSource): string {
     return `${source.actionId}|${itemSig}`;
 }
 
-function loadImageFromDataUrl(dataUrl: string): Promise<HTMLImageElement> {
-    return new Promise((resolve, reject) => {
-        const img = new Image();
-        img.onload = () => resolve(img);
-        img.onerror = () => reject(new Error("贴图解码失败"));
-        img.src = dataUrl;
-    });
+const MAX_FAILED_CACHE = 500;
+
+async function decodeImageBitmapFromDataUrl(dataUrl: string): Promise<ImageBitmap> {
+    const commaIdx = dataUrl.indexOf(",");
+    if (commaIdx < 0) {
+        throw new Error("无效贴图 data URL");
+    }
+    const header = dataUrl.slice(0, commaIdx);
+    const base64 = dataUrl.slice(commaIdx + 1);
+    const mimeMatch = /^data:([^;,]+)/i.exec(header);
+    const mime = mimeMatch?.[1] || "image/png";
+    const binary = atob(base64);
+    const bytes = new Uint8Array(binary.length);
+    for (let i = 0; i < binary.length; i += 1) {
+        bytes[i] = binary.charCodeAt(i);
+    }
+    const blob = new Blob([bytes], { type: mime });
+    return createImageBitmap(blob);
+}
+
+function uploadBitmapTexture(
+    context: ManagedWebGLRenderingContext,
+    bitmap: ImageBitmap,
+): GLTexture {
+    const glTex = new GLTexture(context, bitmap as unknown as HTMLImageElement, false);
+    // 上传 GPU 后立即从 restorable 列表移除并释放 CPU 侧引用（本调度器上下文丢失时直接重建，不依赖 CPU 副本）
+    try {
+        context.removeRestorable(glTex);
+    }
+    catch {}
+    try {
+        (glTex as unknown as { _image: unknown })._image = null;
+    }
+    catch {}
+    return glTex;
 }
 
 function computeUnionCamera(
@@ -176,6 +204,38 @@ export class AioSpineAnimator {
     private paused = false;
     private disposed = false;
 
+    private readonly onGlContextLost = (ev: Event): void => {
+        if (ev.currentTarget !== this.glCanvas) {
+            return;
+        }
+        ev.preventDefault();
+        this.releaseAllGlResources(true);
+    };
+
+    private pruneDisconnectedAttached(): void {
+        for (const [canvas, rec] of [...this.attached.entries()]) {
+            if (!rec.canvas.isConnected) {
+                this.attached.delete(canvas);
+                rec.ctx2d = null;
+                canvas.width = 0;
+                canvas.height = 0;
+            }
+        }
+    }
+
+    private recordFailedUin(uin: string): void {
+        const now = Date.now();
+        this.failedUntil.delete(uin);
+        this.failedUntil.set(uin, now + FAILED_RETRY_COOLDOWN_MS);
+        if (this.failedUntil.size > MAX_FAILED_CACHE) {
+            for (const [k, until] of [...this.failedUntil.entries()]) {
+                if (now >= until || this.failedUntil.size > MAX_FAILED_CACHE) {
+                    this.failedUntil.delete(k);
+                }
+            }
+        }
+    }
+
     private readonly onVisibilityChange = (): void => {
         if (this.disposed) {
             return;
@@ -188,6 +248,7 @@ export class AioSpineAnimator {
         }
         else {
             this.clearIdleTimer();
+            this.pruneDisconnectedAttached();
             if (!this.paused) {
                 for (const rec of this.attached.values()) {
                     if (rec.visible && rec.canvas.isConnected && !this.slots.has(rec.uin)) {
@@ -214,15 +275,14 @@ export class AioSpineAnimator {
         if (this.disposed) {
             return () => {};
         }
-        const ctx2d = canvas.getContext("2d");
-        if (!ctx2d) {
-            return () => {};
+        if (this.attached.size > 48) {
+            this.pruneDisconnectedAttached();
         }
 
         const record: AttachedCanvas = {
             uin: source.uin,
             canvas,
-            ctx2d,
+            ctx2d: null,
             source,
             visible: false,
             firstFrameNotified: false,
@@ -237,9 +297,14 @@ export class AioSpineAnimator {
     }
 
     detachCanvas(canvas: HTMLCanvasElement): void {
-        if (!this.attached.delete(canvas)) {
+        const rec = this.attached.get(canvas);
+        if (!rec) {
             return;
         }
+        this.attached.delete(canvas);
+        rec.ctx2d = null;
+        canvas.width = 0;
+        canvas.height = 0;
         this.syncLoopState();
     }
 
@@ -300,6 +365,11 @@ export class AioSpineAnimator {
         this.stopLoop();
         this.clearIdleTimer();
         this.failedUntil.clear();
+        for (const [canvas, rec] of this.attached) {
+            rec.ctx2d = null;
+            canvas.width = 0;
+            canvas.height = 0;
+        }
         this.attached.clear();
         this.releaseAllGlResources(false);
     }
@@ -314,8 +384,15 @@ export class AioSpineAnimator {
     }
 
     private hasVisibleCanvasesForUin(uin: string): boolean {
-        for (const rec of this.attached.values()) {
-            if (rec.uin === uin && rec.visible && rec.canvas.isConnected) {
+        for (const [canvas, rec] of [...this.attached.entries()]) {
+            if (!rec.canvas.isConnected) {
+                this.attached.delete(canvas);
+                rec.ctx2d = null;
+                canvas.width = 0;
+                canvas.height = 0;
+                continue;
+            }
+            if (rec.uin === uin && rec.visible) {
                 return true;
             }
         }
@@ -326,8 +403,15 @@ export class AioSpineAnimator {
         if (this.paused || this.disposed || document.hidden) {
             return false;
         }
-        for (const rec of this.attached.values()) {
-            if (rec.visible && rec.canvas.isConnected && this.slots.has(rec.uin)) {
+        for (const [canvas, rec] of [...this.attached.entries()]) {
+            if (!rec.canvas.isConnected) {
+                this.attached.delete(canvas);
+                rec.ctx2d = null;
+                canvas.width = 0;
+                canvas.height = 0;
+                continue;
+            }
+            if (rec.visible && this.slots.has(rec.uin)) {
                 return true;
             }
         }
@@ -335,8 +419,15 @@ export class AioSpineAnimator {
     }
 
     private hasAnyVisibleAttached(): boolean {
-        for (const rec of this.attached.values()) {
-            if (rec.visible && rec.canvas.isConnected) {
+        for (const [canvas, rec] of [...this.attached.entries()]) {
+            if (!rec.canvas.isConnected) {
+                this.attached.delete(canvas);
+                rec.ctx2d = null;
+                canvas.width = 0;
+                canvas.height = 0;
+                continue;
+            }
+            if (rec.visible) {
                 return true;
             }
         }
@@ -358,10 +449,7 @@ export class AioSpineAnimator {
             const canvas = document.createElement("canvas");
             canvas.width = SHARED_GL_WIDTH;
             canvas.height = SHARED_GL_HEIGHT;
-            canvas.addEventListener("webglcontextlost", ev => {
-                ev.preventDefault();
-                this.releaseAllGlResources(true);
-            });
+            canvas.addEventListener("webglcontextlost", this.onGlContextLost);
 
             const context = new ManagedWebGLRenderingContext(canvas, {
                 alpha: true,
@@ -443,8 +531,11 @@ export class AioSpineAnimator {
             return;
         }
         const retryAfter = this.failedUntil.get(uin) ?? 0;
-        if (Date.now() < retryAfter) {
-            return;
+        if (retryAfter > 0) {
+            if (Date.now() < retryAfter) {
+                return;
+            }
+            this.failedUntil.delete(uin);
         }
         if (!this.evictSlotIfNeeded(uin)) {
             return;
@@ -462,23 +553,23 @@ export class AioSpineAnimator {
                 return;
             }
             if (!bundle.ok || !bundle.mergedSkeletonJson || !bundle.combinedAtlasText) {
-                this.failedUntil.set(uin, Date.now() + FAILED_RETRY_COOLDOWN_MS);
+                this.recordFailedUin(uin);
                 return;
             }
 
-            // 预解码所有 PNG（在触碰 GL 上下文前完成异步解码）
+            // 预解码所有 PNG 为 ImageBitmap（绕过 HTMLImageElement 与 Blink MemoryCache，上传后即刻 close）
             const atlas = new TextureAtlas(bundle.combinedAtlasText);
             let atlasOwned = false;
+            const decodedPages = new Map<string, ImageBitmap>();
             try {
-                const decodedPages = new Map<string, HTMLImageElement>();
                 await Promise.all(
                     atlas.pages.map(async page => {
                         const dataUrl = bundle.textures[page.name];
                         if (!dataUrl) {
                             throw new Error(`missing texture: ${page.name}`);
                         }
-                        const img = await loadImageFromDataUrl(dataUrl);
-                        decodedPages.set(page.name, img);
+                        const bitmap = await decodeImageBitmapFromDataUrl(dataUrl);
+                        decodedPages.set(page.name, bitmap);
                     }),
                 );
 
@@ -491,11 +582,11 @@ export class AioSpineAnimator {
 
                 const epochAtUpload = this.glEpoch;
                 for (const page of atlas.pages) {
-                    const img = decodedPages.get(page.name);
-                    if (!img) {
+                    const bitmap = decodedPages.get(page.name);
+                    if (!bitmap) {
                         throw new Error(`missing decoded page: ${page.name}`);
                     }
-                    const glTex = new GLTexture(this.context, img, false);
+                    const glTex = uploadBitmapTexture(this.context, bitmap);
                     page.setTexture(glTex);
                 }
 
@@ -536,11 +627,19 @@ export class AioSpineAnimator {
                 };
                 atlasOwned = true;
                 this.refineCameraByVisiblePixels(compiled);
+                this.failedUntil.delete(uin);
                 this.slots.set(uin, compiled);
                 this.renderSlotToCanvases(compiled, 0);
                 this.syncLoopState();
             }
             finally {
+                for (const bitmap of decodedPages.values()) {
+                    try {
+                        bitmap.close();
+                    }
+                    catch {}
+                }
+                decodedPages.clear();
                 if (!atlasOwned) {
                     try {
                         atlas.dispose();
@@ -550,7 +649,7 @@ export class AioSpineAnimator {
             }
         }
         catch {
-            this.failedUntil.set(uin, Date.now() + FAILED_RETRY_COOLDOWN_MS);
+            this.recordFailedUin(uin);
         }
         finally {
             this.loadingUins.delete(uin);
@@ -680,8 +779,15 @@ export class AioSpineAnimator {
         }
 
         const targets: AttachedCanvas[] = [];
-        for (const rec of this.attached.values()) {
-            if (rec.uin === slot.uin && rec.visible && rec.canvas.isConnected) {
+        for (const [canvas, rec] of [...this.attached.entries()]) {
+            if (!rec.canvas.isConnected) {
+                this.attached.delete(canvas);
+                rec.ctx2d = null;
+                canvas.width = 0;
+                canvas.height = 0;
+                continue;
+            }
+            if (rec.uin === slot.uin && rec.visible) {
                 targets.push(rec);
             }
         }
@@ -700,10 +806,15 @@ export class AioSpineAnimator {
         this.drawSlotToGl(slot);
 
         for (const target of targets) {
+            const ctx2d = target.ctx2d ?? target.canvas.getContext("2d");
+            if (!ctx2d) {
+                continue;
+            }
+            target.ctx2d = ctx2d;
             const cw = target.canvas.width;
             const ch = target.canvas.height;
-            target.ctx2d.clearRect(0, 0, cw, ch);
-            target.ctx2d.drawImage(this.glCanvas, 0, 0, cw, ch);
+            ctx2d.clearRect(0, 0, cw, ch);
+            ctx2d.drawImage(this.glCanvas, 0, 0, cw, ch);
             if (!target.firstFrameNotified) {
                 target.firstFrameNotified = true;
                 target.onFirstFrame();
@@ -814,14 +925,28 @@ export class AioSpineAnimator {
             this.shader = null;
         }
         this.renderer = null;
-        if (this.context) {
+        const oldCanvas = this.glCanvas;
+        const oldContext = this.context;
+        this.glCanvas = null;
+        this.context = null;
+        if (oldCanvas) {
+            oldCanvas.removeEventListener("webglcontextlost", this.onGlContextLost);
+        }
+        if (oldContext) {
+            // 先调用 ManagedWebGLRenderingContext.dispose() 解除其 webglcontextlost 监听器，避免主动 loseContext 触发 restore 保留
             try {
-                this.context.gl.getExtension("WEBGL_lose_context")?.loseContext();
+                oldContext.dispose();
             }
             catch {}
-            this.context = null;
+            try {
+                oldContext.gl.getExtension("WEBGL_lose_context")?.loseContext();
+            }
+            catch {}
         }
-        this.glCanvas = null;
+        if (oldCanvas) {
+            oldCanvas.width = 0;
+            oldCanvas.height = 0;
+        }
 
         if (notifyFallback) {
             for (const rec of this.attached.values()) {

@@ -2246,10 +2246,28 @@ function unloadMediaSrcKeepDataset(root: ParentNode | null): void {
         }
         catch {}
     }
-    for (const img of root.querySelectorAll<HTMLImageElement>("img[data-qz-src]")) {
-        if (img.getAttribute("src")) {
-            img.removeAttribute("src");
+    for (const img of root.querySelectorAll<HTMLImageElement>("img")) {
+        const curSrc = img.getAttribute("src");
+        if (!curSrc) {
+            continue;
         }
+        if (!img.dataset.qzSrc && !img.dataset.qzSavedSrc) {
+            img.dataset.qzSavedSrc = curSrc;
+        }
+        img.removeAttribute("src");
+    }
+}
+
+function restoreSavedDirectImgSrcs(root: ParentNode | null): void {
+    if (!root) {
+        return;
+    }
+    for (const img of root.querySelectorAll<HTMLImageElement>("img[data-qz-saved-src]")) {
+        const saved = img.dataset.qzSavedSrc;
+        if (saved && !img.getAttribute("src")) {
+            img.src = saved;
+        }
+        delete img.dataset.qzSavedSrc;
     }
 }
 
@@ -2893,13 +2911,23 @@ export class QzoneRecomDialog {
         this.followItems = [];
         this.viewHistory = [];
         this.memoryMoments = [];
+        this.memoryLoadedOnce = false;
+        this.memoryAttachInfo = "";
         this.intimateSpaces = [];
+        this.intimateSpacesLoadedOnce = false;
+        this.activeIntimateSpace = null;
+        this.intimateHead = null;
+        this.activeIntimateAlbum = null;
         this.intimateFeeds = [];
         this.intimateAlbums = [];
         this.intimateAlbumMedias = [];
         this.guestbookMessages = [];
         this.taptapItems = [];
         this.tagFeeds = [];
+        this.hotTags = [];
+        this.hotTagsLoaded = false;
+        this.tagSearchResults = [];
+        this.tagHead = null;
         this.dockHandle?.destroy();
         this.dockHandle = null;
         if (this.dialogEl) {
@@ -3084,12 +3112,24 @@ export class QzoneRecomDialog {
             this.authorFeedIds.clear();
             this.contributeFeeds = [];
             this.followItems = [];
+            this.memoryMoments = [];
+            this.memoryLoadedOnce = false;
+            this.memoryAttachInfo = "";
+            this.intimateSpaces = [];
+            this.intimateSpacesLoadedOnce = false;
+            this.activeIntimateSpace = null;
+            this.intimateHead = null;
+            this.activeIntimateAlbum = null;
             this.intimateFeeds = [];
             this.intimateAlbums = [];
             this.intimateAlbumMedias = [];
             this.guestbookMessages = [];
             this.taptapItems = [];
             this.tagFeeds = [];
+            this.hotTags = [];
+            this.hotTagsLoaded = false;
+            this.tagSearchResults = [];
+            this.tagHead = null;
             for (const s of [this.streams.public, this.streams.friend]) {
                 s.savedScrollTop = 0;
                 if (s.feeds.length > MAX_CLOSED_CACHE_FEEDS) {
@@ -3130,6 +3170,7 @@ export class QzoneRecomDialog {
                     this.emitStateChange("minimized");
                 }
                 else {
+                    restoreSavedDirectImgSrcs(this.shellEl);
                     this.disconnectMediaObserver();
                     if (this.scrollEl) {
                         this.observeLazyMediaIn(this.scrollEl);
@@ -4929,6 +4970,10 @@ export class QzoneRecomDialog {
                     this.authorFeeds.push(item);
                 }
             }
+            if (this.authorFeeds.length > 80) {
+                this.authorFeeds = this.authorFeeds.slice(-80);
+                this.authorFeedIds = new Set(this.authorFeeds.map(f => f.feedId));
+            }
         }
         catch (err) {
             if (this.sessionGen !== mySession || this.authorSeq !== mySeq)
@@ -4989,6 +5034,9 @@ export class QzoneRecomDialog {
                         seen.add(item.feedId);
                         this.contributeFeeds.push(item);
                     }
+                }
+                if (this.contributeFeeds.length > 80) {
+                    this.contributeFeeds = this.contributeFeeds.slice(-80);
                 }
             }
         }
@@ -5091,6 +5139,9 @@ export class QzoneRecomDialog {
                             seen.add(m.id);
                         this.memoryMoments.push(m);
                     }
+                }
+                if (this.memoryMoments.length > 80) {
+                    this.memoryMoments = this.memoryMoments.slice(-80);
                 }
             }
         }
@@ -5216,6 +5267,9 @@ export class QzoneRecomDialog {
                         this.intimateFeeds.push(f);
                     }
                 }
+                if (this.intimateFeeds.length > 80) {
+                    this.intimateFeeds = this.intimateFeeds.slice(-80);
+                }
             }
         }
         catch (err) {
@@ -5277,6 +5331,9 @@ export class QzoneRecomDialog {
                         seen.add(a.albumId);
                         this.intimateAlbums.push(a);
                     }
+                }
+                if (this.intimateAlbums.length > 100) {
+                    this.intimateAlbums = this.intimateAlbums.slice(-100);
                 }
             }
         }
@@ -5353,6 +5410,9 @@ export class QzoneRecomDialog {
                         seen.add(key);
                         this.intimateAlbumMedias.push(m);
                     }
+                }
+                if (this.intimateAlbumMedias.length > 120) {
+                    this.intimateAlbumMedias = this.intimateAlbumMedias.slice(-120);
                 }
             }
         }
@@ -5626,6 +5686,9 @@ export class QzoneRecomDialog {
                         this.guestbookMessages.push(m);
                     }
                 }
+                if (this.guestbookMessages.length > 120) {
+                    this.guestbookMessages = this.guestbookMessages.slice(-120);
+                }
             }
         }
         catch (err) {
@@ -5732,6 +5795,9 @@ export class QzoneRecomDialog {
                         seen.add(item.uin);
                         this.taptapItems.push(item);
                     }
+                }
+                if (this.taptapItems.length > 120) {
+                    this.taptapItems = this.taptapItems.slice(-120);
                 }
             }
         }
@@ -5942,6 +6008,9 @@ export class QzoneRecomDialog {
                         this.tagFeeds.push(f);
                     }
                 }
+                if (this.tagFeeds.length > 80) {
+                    this.tagFeeds = this.tagFeeds.slice(-80);
+                }
             }
         }
         catch (err) {
@@ -6001,6 +6070,9 @@ export class QzoneRecomDialog {
                         seen.add(u.uin);
                         this.followItems.push(u);
                     }
+                }
+                if (this.followItems.length > 150) {
+                    this.followItems = this.followItems.slice(-150);
                 }
             }
         }
@@ -6097,6 +6169,9 @@ export class QzoneRecomDialog {
                         seen.add(key);
                         this.detailComments.push(c);
                     }
+                }
+                if (this.detailComments.length > 150) {
+                    this.detailComments = this.detailComments.slice(-150);
                 }
             }
 

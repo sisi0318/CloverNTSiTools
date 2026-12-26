@@ -30,6 +30,10 @@ import {
     parseGroupPollArkBytes,
     subscribePollDetail,
 } from "../ui/group-poll-store";
+import {
+    normalizeMessageContainer,
+    observeChatMessages,
+} from "../utils/message-observer";
 
 const STYLE_ID = "clovernt-sitools-template-cards-styles";
 const LIGHTBOX_STYLE_ID = "clovernt-sitools-template-lightbox-styles";
@@ -433,7 +437,8 @@ export class TemplateCardsRendererFeature implements RendererFeature {
     private styleHandle: CloverStyleHandle | null = null;
     private lightboxStyleHandle: CloverStyleHandle | null = null;
     private stopMessages: Cleanup | null = null;
-    private stopDomObserve: Cleanup | null = null;
+    private visibilityObserver: IntersectionObserver | null = null;
+    private readonly visibleCallbacks = new Map<Element, () => void>();
     private kernelTemplatesRequested = false;
     private readonly mountedByMsg = new Map<HTMLElement, MountedTemplateEntry>();
     private readonly onOpenPollDetail: (detail: GroupPollDetail) => void;
@@ -483,6 +488,32 @@ export class TemplateCardsRendererFeature implements RendererFeature {
         this.stop();
         closeImageLightbox();
         document.querySelector(".sitools-rui-lightbox")?.remove();
+        this.styleHandle?.();
+        this.styleHandle = null;
+        this.lightboxStyleHandle?.();
+        this.lightboxStyleHandle = null;
+        templateRegistry.clearDynamicTemplates();
+    }
+
+    private ensureVisibilityObserver(): IntersectionObserver | null {
+        if (this.visibilityObserver || typeof IntersectionObserver === "undefined") {
+            return this.visibilityObserver;
+        }
+        this.visibilityObserver = new IntersectionObserver(
+            entries => {
+                for (const entry of entries) {
+                    if (!entry.isIntersecting) {
+                        continue;
+                    }
+                    const cb = this.visibleCallbacks.get(entry.target);
+                    this.visibleCallbacks.delete(entry.target);
+                    this.visibilityObserver?.unobserve(entry.target);
+                    cb?.();
+                }
+            },
+            { threshold: 0.05 },
+        );
+        return this.visibilityObserver;
     }
 
     private start(): void {
@@ -526,29 +557,20 @@ export class TemplateCardsRendererFeature implements RendererFeature {
         }
 
         if (!this.stopMessages) {
-            this.stopMessages = chat.onMessage(context => {
-                if (!this.config.enabled || this.disposed) {
-                    return;
-                }
-                return this.tryMountForMessage(context.el, context.contentEl, context.message);
-            });
-        }
-
-        if (!this.stopDomObserve) {
-            this.stopDomObserve = dom.observe(
-                ".ark-msg-content-container, .ark-view-message, .unsupported-message, .message-content__wrapper",
-                node => {
+            this.stopMessages = observeChatMessages({
+                onEnter: context => {
                     if (!this.config.enabled || this.disposed) {
                         return;
                     }
-                    const msgEl = node.closest<HTMLElement>(".message-container")
-                        ?? node.closest<HTMLElement>(".message");
-                    if (!msgEl || this.mountedByMsg.has(msgEl)) {
+                    return this.tryMountForMessage(context.el, context.contentEl, context.message);
+                },
+                onArkNodeAdded: msgEl => {
+                    if (!this.config.enabled || this.disposed || this.mountedByMsg.has(msgEl)) {
                         return;
                     }
-                    return this.tryMountForMessage(msgEl, null, null);
+                    this.tryMountForMessage(msgEl, null, null);
                 },
-            );
+            });
         }
     }
 
@@ -556,22 +578,22 @@ export class TemplateCardsRendererFeature implements RendererFeature {
         closeImageLightbox();
         this.stopMessages?.();
         this.stopMessages = null;
-        this.stopDomObserve?.();
-        this.stopDomObserve = null;
+        this.visibilityObserver?.disconnect();
+        this.visibilityObserver = null;
+        this.visibleCallbacks.clear();
         for (const entry of [...this.mountedByMsg.values()]) {
             entry.dispose();
         }
         this.mountedByMsg.clear();
         for (const stray of document.querySelectorAll(".sitools-rui-host")) {
+            for (const img of stray.querySelectorAll("img")) {
+                img.removeAttribute("src");
+            }
             stray.remove();
         }
         for (const hidden of document.querySelectorAll<HTMLElement>("[data-sitools-template-hidden=\"1\"]")) {
             delete hidden.dataset.sitoolsTemplateHidden;
         }
-        this.styleHandle?.();
-        this.styleHandle = null;
-        this.lightboxStyleHandle?.();
-        this.lightboxStyleHandle = null;
     }
 
     private decideTemplateForSeed(
@@ -628,7 +650,7 @@ export class TemplateCardsRendererFeature implements RendererFeature {
                 trackedEntry.dispose();
             }
         }
-        const el = rawEl.closest<HTMLElement>(".message-container") ?? rawEl;
+        const el = normalizeMessageContainer(rawEl);
         const seed = resolveArkSeedForElement(el, message)
             ?? (el !== rawEl ? resolveArkSeedForElement(rawEl, message) : null);
         if (!seed) {
@@ -651,6 +673,13 @@ export class TemplateCardsRendererFeature implements RendererFeature {
         const target = findBubbleMountContainer(el, contentEl);
         if (!target) {
             return undefined;
+        }
+        // 清理同容器内残留的重复宿主节点
+        for (const strayHost of target.mountParent.querySelectorAll(":scope > .sitools-rui-host")) {
+            for (const img of strayHost.querySelectorAll("img")) {
+                img.removeAttribute("src");
+            }
+            strayHost.remove();
         }
 
         const isDark = isNtqqDarkTheme();
@@ -757,6 +786,9 @@ export class TemplateCardsRendererFeature implements RendererFeature {
             if (!rendered) {
                 return;
             }
+            for (const oldImg of cardSlot.querySelectorAll("img")) {
+                oldImg.removeAttribute("src");
+            }
             cardSlot.replaceChildren(rendered);
         };
 
@@ -834,6 +866,7 @@ export class TemplateCardsRendererFeature implements RendererFeature {
         if (isVoteOrPk && seed.reqId) {
             unsubPoll = subscribePollDetail(seed.reqId, detail => {
                 if (!isEntryAlive()) {
+                    disposeEntry();
                     return;
                 }
                 liveMetaData = mergePollDetailIntoMeta(liveMetaData, detail);
@@ -849,27 +882,16 @@ export class TemplateCardsRendererFeature implements RendererFeature {
             target.mountParent.append(host);
         }
 
-        // 可见时懒触发动态刷新（避免历史消息滚动一次性轰炸 SSO）
-        let stopObserveVisible: (() => void) | null = null;
+        // 可见时懒触发动态刷新（复用单共享 IntersectionObserver，避免每卡单独分配 observer）
         if (supportsLiveUpdate) {
-            if (typeof IntersectionObserver !== "undefined") {
-                let triggered = false;
-                const io = new IntersectionObserver(
-                    entries => {
-                        if (triggered) {
-                            return;
-                        }
-                        if (entries.some(e => e.isIntersecting)) {
-                            triggered = true;
-                            io.disconnect();
-                            stopObserveVisible = null;
-                            void triggerLiveRefresh(false);
-                        }
-                    },
-                    { threshold: 0.05 },
-                );
+            const io = this.ensureVisibilityObserver();
+            if (io) {
+                this.visibleCallbacks.set(host, () => {
+                    if (isEntryAlive()) {
+                        void triggerLiveRefresh(false);
+                    }
+                });
                 io.observe(host);
-                stopObserveVisible = () => io.disconnect();
             }
             else {
                 void triggerLiveRefresh(false);
@@ -884,10 +906,13 @@ export class TemplateCardsRendererFeature implements RendererFeature {
             if (this.mountedByMsg.get(el) === entry) {
                 this.mountedByMsg.delete(el);
             }
-            stopObserveVisible?.();
-            stopObserveVisible = null;
+            this.visibleCallbacks.delete(host);
+            this.visibilityObserver?.unobserve(host);
             unsubPoll?.();
             unsubPoll = null;
+            for (const img of host.querySelectorAll("img")) {
+                img.removeAttribute("src");
+            }
             host.remove();
             for (const hidden of hiddenEls) {
                 delete hidden.dataset.sitoolsTemplateHidden;

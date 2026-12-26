@@ -457,9 +457,35 @@ export class ToolbarLocalEmojiPopoverController {
 
     setPacks(nextPacks: LocalMarketEmojiPack[]): void {
         this.packs = nextPacks;
-        for (const slot of this.slots) {
-            this.renderSlot(slot);
+        for (const slot of [...this.slots]) {
+            if (!slot.wrapper.isConnected) {
+                slot.cleanup();
+                this.slots.delete(slot);
+                continue;
+            }
+            if (this.isSlotPopoverOpen(slot)) {
+                this.renderSlot(slot);
+            }
         }
+    }
+
+    private isSlotPopoverOpen(slot: MountedToolbarSlot): boolean {
+        try {
+            if (slot.popover.matches(":popover-open")) {
+                return true;
+            }
+        }
+        catch {}
+        return slot.popover.classList.contains(":popover-open");
+    }
+
+    private unloadSlotContent(slot: MountedToolbarSlot): void {
+        for (const img of slot.popover.querySelectorAll("img")) {
+            img.removeAttribute("src");
+        }
+        slot.bodyEl.replaceChildren();
+        slot.tabsEl.replaceChildren();
+        slot.tabsEl.hidden = true;
     }
 
     dispose(): void {
@@ -494,7 +520,7 @@ export class ToolbarLocalEmojiPopoverController {
             }
             const slot = this.mountSlot(host);
             this.slots.add(slot);
-            this.renderSlot(slot);
+            // 仅在弹窗打开时懒渲染表情贴图，避免隐藏的 [popover] 在所有聊天窗口预解码数十张动图
             return () => {
                 slot.cleanup();
                 this.slots.delete(slot);
@@ -563,6 +589,7 @@ export class ToolbarLocalEmojiPopoverController {
             tabsEl,
             selectedPackId: this.packs[0]?.id ?? 0,
             cleanup: () => {
+                this.unloadSlotContent(slot);
                 wrapper.remove();
             },
         };
@@ -577,6 +604,7 @@ export class ToolbarLocalEmojiPopoverController {
             else {
                 popover.classList.remove(":popover-open");
                 clearPopoverFallbackStyles(popover);
+                this.unloadSlotContent(slot);
             }
         };
 
@@ -589,6 +617,7 @@ export class ToolbarLocalEmojiPopoverController {
                 }
                 else {
                     clearPopoverFallbackStyles(popover);
+                    this.unloadSlotContent(slot);
                 }
             });
         }
@@ -602,6 +631,7 @@ export class ToolbarLocalEmojiPopoverController {
                 }
                 else {
                     clearPopoverFallbackStyles(popover);
+                    this.unloadSlotContent(slot);
                 }
             });
             const onDocClick = (ev: MouseEvent): void => {
@@ -616,6 +646,7 @@ export class ToolbarLocalEmojiPopoverController {
             document.addEventListener("click", onDocClick, true);
             slot.cleanup = () => {
                 document.removeEventListener("click", onDocClick, true);
+                this.unloadSlotContent(slot);
                 wrapper.remove();
             };
         }
@@ -626,6 +657,9 @@ export class ToolbarLocalEmojiPopoverController {
     }
 
     private renderSlot(slot: MountedToolbarSlot): void {
+        for (const oldImg of slot.popover.querySelectorAll("img")) {
+            oldImg.removeAttribute("src");
+        }
         const packs = this.packs;
         if (packs.length === 0) {
             slot.selectedPackId = 0;

@@ -1299,6 +1299,11 @@ export class ToolbarGroupToolsPopoverController {
             void loadAll();
         });
 
+        const clearClosedPopover = (): void => {
+            clearPopoverFallbackStyles(popover);
+            bodyEl.replaceChildren();
+        };
+
         let fallbackDocCleanup: (() => void) | null = null;
         if (hasNativePopover) {
             popover.addEventListener("toggle", ev => {
@@ -1308,7 +1313,7 @@ export class ToolbarGroupToolsPopoverController {
                     void loadAll();
                 }
                 else {
-                    clearPopoverFallbackStyles(popover);
+                    clearClosedPopover();
                 }
             });
         }
@@ -1321,7 +1326,7 @@ export class ToolbarGroupToolsPopoverController {
                     void loadAll();
                 }
                 else {
-                    clearPopoverFallbackStyles(popover);
+                    clearClosedPopover();
                 }
             });
             const onDocClick = (ev: MouseEvent): void => {
@@ -1331,6 +1336,7 @@ export class ToolbarGroupToolsPopoverController {
                     && !wrapper.contains(ev.target)
                 ) {
                     closePopover();
+                    clearClosedPopover();
                 }
             };
             document.addEventListener("click", onDocClick, true);

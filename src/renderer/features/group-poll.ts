@@ -10,6 +10,10 @@ import {
     clearPollDetailStore,
     parseGroupPollArkFromMessage,
 } from "../ui/group-poll-store";
+import {
+    normalizeMessageContainer,
+    observeChatMessages,
+} from "../utils/message-observer";
 
 const STYLE_ID = "clovernt-sitools-group-poll-card-styles";
 
@@ -21,7 +25,6 @@ interface MountedPollEntry {
     card: GroupPollCardHandle;
     host: HTMLElement;
     hiddenEls: HTMLElement[];
-    stopObserveVisible: (() => void) | null;
     dispose: () => void;
 }
 
@@ -196,7 +199,8 @@ export class GroupPollRendererFeature implements RendererFeature {
     private disposed = false;
     private styleHandle: CloverStyleHandle | null = null;
     private stopMessages: Cleanup | null = null;
-    private stopDomObserve: Cleanup | null = null;
+    private visibilityObserver: IntersectionObserver | null = null;
+    private readonly visibleCallbacks = new Map<Element, () => void>();
     private readonly mountedByMsg = new Map<HTMLElement, MountedPollEntry>();
     private readonly onOpenDetail: (detail: GroupPollDetail) => void;
 
@@ -238,7 +242,30 @@ export class GroupPollRendererFeature implements RendererFeature {
         this.disposed = true;
         this.enabled = false;
         this.stop();
+        this.styleHandle?.();
+        this.styleHandle = null;
         clearPollDetailStore();
+    }
+
+    private ensureVisibilityObserver(): IntersectionObserver | null {
+        if (this.visibilityObserver || typeof IntersectionObserver === "undefined") {
+            return this.visibilityObserver;
+        }
+        this.visibilityObserver = new IntersectionObserver(
+            entries => {
+                for (const entry of entries) {
+                    if (!entry.isIntersecting) {
+                        continue;
+                    }
+                    const cb = this.visibleCallbacks.get(entry.target);
+                    this.visibleCallbacks.delete(entry.target);
+                    this.visibilityObserver?.unobserve(entry.target);
+                    cb?.();
+                }
+            },
+            { threshold: 0.05 },
+        );
+        return this.visibilityObserver;
     }
 
     private start(): void {
@@ -250,51 +277,48 @@ export class GroupPollRendererFeature implements RendererFeature {
         }
 
         if (!this.stopMessages) {
-            this.stopMessages = chat.onMessage(context => {
-                if (!this.enabled || this.disposed) {
-                    return;
-                }
-                return this.tryMountForMessage(context.el, context.contentEl, context.message);
-            });
-        }
-
-        if (!this.stopDomObserve) {
-            this.stopDomObserve = dom.observe(
-                ".ark-msg-content-container, .ark-view-message, .message-content__wrapper",
-                node => {
+            this.stopMessages = observeChatMessages({
+                onEnter: context => {
                     if (!this.enabled || this.disposed) {
                         return;
                     }
-                    const msgEl = node.closest<HTMLElement>(".message-container")
-                        ?? node.closest<HTMLElement>(".message");
-                    if (!msgEl || this.mountedByMsg.has(msgEl)) {
+                    return this.tryMountForMessage(context.el, context.contentEl, context.message);
+                },
+                onArkNodeAdded: msgEl => {
+                    if (!this.enabled || this.disposed || this.mountedByMsg.has(msgEl)) {
                         return;
                     }
-                    return this.tryMountForMessage(msgEl, null, null);
+                    this.tryMountForMessage(msgEl, null, null);
                 },
-            );
+            });
         }
     }
 
     private stop(): void {
         this.stopMessages?.();
         this.stopMessages = null;
-        this.stopDomObserve?.();
-        this.stopDomObserve = null;
+        this.visibilityObserver?.disconnect();
+        this.visibilityObserver = null;
+        this.visibleCallbacks.clear();
         for (const entry of [...this.mountedByMsg.values()]) {
             entry.dispose();
         }
         this.mountedByMsg.clear();
-        this.styleHandle?.();
-        this.styleHandle = null;
     }
 
     private tryMountForMessage(
-        el: HTMLElement,
+        rawEl: HTMLElement,
         contentEl: HTMLElement | null,
         message: Record<string, unknown> | null,
     ): (() => void) | undefined {
-        const seed = resolvePollSeedForElement(el, message);
+        for (const [trackedEl, trackedEntry] of [...this.mountedByMsg.entries()]) {
+            if (!trackedEl.isConnected || !trackedEntry.host.isConnected) {
+                trackedEntry.dispose();
+            }
+        }
+        const el = normalizeMessageContainer(rawEl);
+        const seed = resolvePollSeedForElement(el, message)
+            ?? (el !== rawEl ? resolvePollSeedForElement(rawEl, message) : null);
         if (!seed) {
             this.mountedByMsg.get(el)?.dispose();
             return undefined;
@@ -330,27 +354,14 @@ export class GroupPollRendererFeature implements RendererFeature {
         host.append(card.element);
         target.mountParent.append(host);
 
-        let stopObserveVisible: (() => void) | null = null;
-        if (typeof IntersectionObserver !== "undefined") {
-            let triggered = false;
-            const io = new IntersectionObserver(
-                entries => {
-                    if (triggered) {
-                        return;
-                    }
-                    if (entries.some(entry => entry.isIntersecting)) {
-                        triggered = true;
-                        io.disconnect();
-                        stopObserveVisible = null;
-                        card.refreshLive(false);
-                    }
-                },
-                { threshold: 0.05 },
-            );
+        const io = this.ensureVisibilityObserver();
+        if (io) {
+            this.visibleCallbacks.set(host, () => {
+                if (!disposedEntry && host.isConnected) {
+                    card.refreshLive(false);
+                }
+            });
             io.observe(host);
-            stopObserveVisible = () => {
-                io.disconnect();
-            };
         }
         else {
             card.refreshLive(false);
@@ -365,8 +376,11 @@ export class GroupPollRendererFeature implements RendererFeature {
             if (this.mountedByMsg.get(el) === entry) {
                 this.mountedByMsg.delete(el);
             }
-            stopObserveVisible?.();
-            stopObserveVisible = null;
+            this.visibleCallbacks.delete(host);
+            this.visibilityObserver?.unobserve(host);
+            for (const img of host.querySelectorAll("img")) {
+                img.removeAttribute("src");
+            }
             card.dispose();
             host.remove();
             for (const hidden of hiddenEls) {
@@ -379,7 +393,6 @@ export class GroupPollRendererFeature implements RendererFeature {
             card,
             host,
             hiddenEls,
-            stopObserveVisible,
             dispose: disposeEntry,
         };
         this.mountedByMsg.set(el, entry);

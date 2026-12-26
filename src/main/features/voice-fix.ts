@@ -143,14 +143,17 @@ function buildChromiumDecodeScript(base64Audio: string, timeoutMs: number): stri
         const targetRate = 44100;
         const ctx = new Ctor(1, 1, targetRate);
         const decodePromise = ctx.decodeAudioData(src.buffer.slice(0));
-        const timeoutPromise = new Promise((_, reject) =>
-            setTimeout(() => reject(new Error("decode-timeout")), timeoutMs)
-        );
+        let timerId = 0;
+        const timeoutPromise = new Promise((_, reject) => {
+            timerId = setTimeout(() => reject(new Error("decode-timeout")), timeoutMs);
+        });
         let decoded;
         try {
             decoded = await Promise.race([decodePromise, timeoutPromise]);
         } catch (err) {
             return { ok: false, reason: err instanceof Error ? err.message : String(err) };
+        } finally {
+            clearTimeout(timerId);
         }
         if (!decoded || decoded.length <= 0 || decoded.numberOfChannels <= 0) {
             return { ok: false, reason: "empty-audio-buffer" };
@@ -277,9 +280,11 @@ export class VoiceFixFeature implements MainFeature {
     private readonly inFlight = new Map<string, Promise<ResolvedVoiceEntry>>();
     private ffmpegAvailable: boolean | null = null;
     private pruning = false;
+    private disposed = false;
 
     init(env: MainFeatureEnv): void {
         this.env = env;
+        this.disposed = false;
         const { ctx } = env;
         this.cacheDir = path.join(ctx.dataDir, "ptt-audio-cache");
         void this.pruneDiskCache();
@@ -306,6 +311,7 @@ export class VoiceFixFeature implements MainFeature {
     }
 
     dispose(): void {
+        this.disposed = true;
         this.stopSupportIpc?.();
         this.stopSupportIpc = null;
         this.stopInitIpc?.();
@@ -315,7 +321,7 @@ export class VoiceFixFeature implements MainFeature {
     }
 
     private isEnabled(): boolean {
-        const mt = this.env.config.get().mediaTools;
+        const mt = this.env.config.peek().mediaTools;
         return mt.enabled && mt.fixNonStandardVoice;
     }
 
@@ -359,6 +365,9 @@ export class VoiceFixFeature implements MainFeature {
     }
 
     private setMemoryCache(key: string, entry: ResolvedVoiceEntry): void {
+        if (this.disposed) {
+            return;
+        }
         this.resolvedCache.delete(key);
         this.resolvedCache.set(key, entry);
         while (this.resolvedCache.size > MAX_MEMORY_ENTRIES) {

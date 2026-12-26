@@ -185,6 +185,7 @@ export function initMain(ctx: CloverContext): void {
                 );
             }
         }
+        config.dispose();
         log.info(`${ctx.name} unloaded`);
     });
 

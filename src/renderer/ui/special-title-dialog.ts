@@ -381,7 +381,13 @@ function installLightDismissFallback(dialog: HTMLDialogElement): void {
     });
 }
 
-export function disposeSpecialTitleDialogHost(): void {
+let activeDockHandle: DockableWindowHandle | null = null;
+
+function releaseActiveDialog(): void {
+    if (activeDockHandle) {
+        activeDockHandle.destroy();
+        activeDockHandle = null;
+    }
     if (activeDialog) {
         if (activeDialog.open) {
             activeDialog.close();
@@ -389,20 +395,17 @@ export function disposeSpecialTitleDialogHost(): void {
         activeDialog.remove();
         activeDialog = null;
     }
+}
+
+export function disposeSpecialTitleDialogHost(): void {
+    releaseActiveDialog();
     styleHandle?.();
     styleHandle = null;
 }
 
 export function openSpecialTitleDialog(target: SpecialTitleDialogTarget): void {
     ensureStyles();
-
-    if (activeDialog) {
-        if (activeDialog.open) {
-            activeDialog.close();
-        }
-        activeDialog.remove();
-        activeDialog = null;
-    }
+    releaseActiveDialog();
 
     let closed = false;
     let loadingInitial = true;
@@ -675,6 +678,9 @@ export function openSpecialTitleDialog(target: SpecialTitleDialogTarget): void {
 
     dialog.addEventListener("close", () => {
         closed = true;
+        if (activeDockHandle === dockHandle) {
+            activeDockHandle = null;
+        }
         dockHandle.destroy();
         dialog.returnValue = "";
         dialog.remove();
@@ -685,6 +691,7 @@ export function openSpecialTitleDialog(target: SpecialTitleDialogTarget): void {
 
     document.body.append(dialog);
     activeDialog = dialog;
+    activeDockHandle = dockHandle;
     dockHandle.open();
     syncInputValidation();
 

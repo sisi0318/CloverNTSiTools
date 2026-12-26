@@ -343,9 +343,22 @@ export class LinkPreviewHttpClient {
         }
     }
 
+    private readonly activeAborts = new Set<() => void>();
+    private disposed = false;
+
     dispose(): void {
+        this.disposed = true;
+        for (const abortFn of [...this.activeAborts]) {
+            try {
+                abortFn();
+            }
+            catch {}
+        }
+        this.activeAborts.clear();
         for (const state of this.sessions.values()) {
             void state.session.closeAllConnections().catch(() => undefined);
+            void state.session.clearCache().catch(() => undefined);
+            void state.session.clearStorageData().catch(() => undefined);
         }
         this.sessions.clear();
     }
@@ -362,6 +375,14 @@ export class LinkPreviewHttpClient {
             truncateOnMaxBytes?: boolean;
         },
     ): Promise<RawHopResponse> {
+        if (this.disposed) {
+            return Promise.resolve({
+                status: 0,
+                headers: new Headers(),
+                redirectUrl: null,
+                bodyBuffer: null,
+            });
+        }
         return new Promise(resolve => {
             let settled = false;
             const done = (result: RawHopResponse): void => {
@@ -370,6 +391,7 @@ export class LinkPreviewHttpClient {
                 }
                 settled = true;
                 clearTimeout(timer);
+                this.activeAborts.delete(abortNow);
                 resolve(result);
             };
 
@@ -381,14 +403,7 @@ export class LinkPreviewHttpClient {
                 ...(opts.session ? { session: opts.session } : {}),
             });
 
-            for (const [key, value] of Object.entries(opts.headers)) {
-                try {
-                    req.setHeader(key, value);
-                }
-                catch {}
-            }
-
-            const timer = setTimeout(() => {
+            const abortNow = (): void => {
                 try {
                     req.abort();
                 }
@@ -399,7 +414,17 @@ export class LinkPreviewHttpClient {
                     redirectUrl: null,
                     bodyBuffer: null,
                 });
-            }, opts.timeoutMs);
+            };
+            this.activeAborts.add(abortNow);
+
+            for (const [key, value] of Object.entries(opts.headers)) {
+                try {
+                    req.setHeader(key, value);
+                }
+                catch {}
+            }
+
+            const timer = setTimeout(abortNow, opts.timeoutMs);
 
             req.on("redirect", (statusCode, _method, redirectUrl, responseHeaders) => {
                 const headers = toHeaders(responseHeaders);
@@ -475,7 +500,7 @@ export class LinkPreviewHttpClient {
                     if (opts.truncateOnMaxBytes && totalSize + chunk.byteLength >= opts.maxBytes) {
                         const remaining = opts.maxBytes - totalSize;
                         if (remaining > 0) {
-                            chunks.push(Buffer.from(chunk.subarray(0, remaining)));
+                            chunks.push(chunk.subarray(0, remaining));
                             totalSize += remaining;
                         }
                         try {
@@ -504,7 +529,7 @@ export class LinkPreviewHttpClient {
                         });
                         return;
                     }
-                    chunks.push(Buffer.from(chunk));
+                    chunks.push(chunk);
                 });
 
                 response.on("end", () => {
@@ -513,6 +538,15 @@ export class LinkPreviewHttpClient {
                         headers,
                         redirectUrl: null,
                         bodyBuffer: Buffer.concat(chunks, totalSize),
+                    });
+                });
+
+                response.on("aborted", () => {
+                    done({
+                        status: 0,
+                        headers,
+                        redirectUrl: null,
+                        bodyBuffer: null,
                     });
                 });
 
@@ -558,9 +592,26 @@ export class LinkPreviewHttpClient {
         };
 
         for (let attempt = 0; attempt <= retries; attempt += 1) {
+            if (this.disposed || options.shouldAbort?.()) {
+                return {
+                    status: 0,
+                    ok: false,
+                    headers: null,
+                    data: null,
+                    finalUrl: url,
+                };
+            }
             if (attempt > 0) {
-                await new Promise(resolve => setTimeout(resolve, retryDelayMs));
-                if (options.shouldAbort?.()) {
+                await new Promise<void>(resolve => {
+                    const cancelSleep = (): void => {
+                        clearTimeout(sleepTimer);
+                        this.activeAborts.delete(cancelSleep);
+                        resolve();
+                    };
+                    const sleepTimer = setTimeout(cancelSleep, retryDelayMs);
+                    this.activeAborts.add(cancelSleep);
+                });
+                if (this.disposed || options.shouldAbort?.()) {
                     return {
                         status: 0,
                         ok: false,

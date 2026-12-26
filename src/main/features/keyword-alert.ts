@@ -100,6 +100,12 @@ export class KeywordAlertFeature implements MainFeature {
             this.monitorId = null;
         }
         this.lastAlertByGroup.clear();
+        this.cachedRulesKey = "";
+        this.cachedRules = [];
+        try {
+            this.env.ctx.bridge.closeStream(BRIDGE_STREAM.KEYWORD_ALERT);
+        }
+        catch {}
     }
 
     private async handleGroupMessage(ev: {
@@ -110,7 +116,7 @@ export class KeywordAlertFeature implements MainFeature {
         senderCard: string;
         rawText: string;
     }): Promise<void> {
-        const cfg = this.env.config.get().keywordAlert;
+        const cfg = this.env.config.peek().keywordAlert;
         if (!cfg.enabled) {
             return;
         }
@@ -161,7 +167,15 @@ export class KeywordAlertFeature implements MainFeature {
         if (cooldownMs > 0 && now - last < cooldownMs) {
             return;
         }
+        this.lastAlertByGroup.delete(groupId);
         this.lastAlertByGroup.set(groupId, now);
+        if (this.lastAlertByGroup.size > 256) {
+            for (const [k, ts] of [...this.lastAlertByGroup.entries()]) {
+                if ((cooldownMs > 0 && now - ts >= cooldownMs) || this.lastAlertByGroup.size > 256) {
+                    this.lastAlertByGroup.delete(k);
+                }
+            }
+        }
 
         const senderName = (ev.senderCard || ev.senderName || senderUin).trim();
         const groupName = (ev.groupName || groupId).trim();

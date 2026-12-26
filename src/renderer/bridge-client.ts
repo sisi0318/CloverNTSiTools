@@ -166,6 +166,72 @@ export const rendererLog = log(PLUGIN_NAME);
 
 const pluginBridge = bridge.plugin(PLUGIN_NAME);
 
+// 复用单条配置变更流，避免设置页每次开关都调用 pluginBridge.subscribe 导致 CloverCore 清理数组累积
+const configStreamListeners = new Set<(cfg: SiToolsConfig) => void>();
+let configStreamUnsub: (() => void) | null = null;
+let configStreamPending: Promise<void> | null = null;
+let configStreamGen = 0;
+
+function ensureConfigStreamConnected(): Promise<void> {
+    if (configStreamUnsub) {
+        return Promise.resolve();
+    }
+    if (configStreamPending) {
+        return configStreamPending;
+    }
+    const gen = ++configStreamGen;
+    configStreamPending = pluginBridge.subscribe<SiToolsConfig>(
+        BRIDGE_STREAM.CONFIG_CHANGED,
+        batch => {
+            const latest = batch[batch.length - 1];
+            if (!latest) {
+                return;
+            }
+            for (const listener of [...configStreamListeners]) {
+                try {
+                    listener(latest);
+                }
+                catch {}
+            }
+        },
+    ).then(unsub => {
+        configStreamPending = null;
+        if (gen !== configStreamGen || configStreamListeners.size === 0) {
+            try {
+                unsub();
+            }
+            catch {}
+            return;
+        }
+        configStreamUnsub = unsub;
+    }).catch(err => {
+        configStreamPending = null;
+        throw err;
+    });
+    return configStreamPending;
+}
+
+function releaseConfigStreamIfUnused(): void {
+    if (configStreamListeners.size > 0) {
+        return;
+    }
+    configStreamGen += 1;
+    configStreamPending = null;
+    if (configStreamUnsub) {
+        const unsub = configStreamUnsub;
+        configStreamUnsub = null;
+        try {
+            unsub();
+        }
+        catch {}
+    }
+}
+
+export function disposeRendererBridge(): void {
+    configStreamListeners.clear();
+    releaseConfigStreamIfUnused();
+}
+
 export const siToolsApi = {
     getStatus(): Promise<PluginStatus> {
         return pluginBridge.call<PluginStatus>(BRIDGE_RPC.GET_STATUS);
@@ -1041,18 +1107,27 @@ export const siToolsApi = {
         );
     },
 
-    subscribeConfig(
+    async subscribeConfig(
         onChange: (cfg: SiToolsConfig) => void,
     ): Promise<() => void> {
-        return pluginBridge.subscribe<SiToolsConfig>(
-            BRIDGE_STREAM.CONFIG_CHANGED,
-            batch => {
-                const latest = batch[batch.length - 1];
-                if (latest) {
-                    onChange(latest);
-                }
-            },
-        );
+        configStreamListeners.add(onChange);
+        try {
+            await ensureConfigStreamConnected();
+        }
+        catch (err) {
+            configStreamListeners.delete(onChange);
+            releaseConfigStreamIfUnused();
+            throw err;
+        }
+        let active = true;
+        return () => {
+            if (!active) {
+                return;
+            }
+            active = false;
+            configStreamListeners.delete(onChange);
+            releaseConfigStreamIfUnused();
+        };
     },
 
     subscribeOwnedGroups(

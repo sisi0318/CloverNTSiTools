@@ -182,6 +182,8 @@ function requestViaHttp2(
         let status = 0;
         let respHeaders: Record<string, string | string[] | undefined> = {};
         const chunks: Buffer[] = [];
+        let totalBytes = 0;
+        const MAX_HTTP_BYTES = 8 * 1024 * 1024;
 
         stream.on("response", hdrs => {
             status = Number(hdrs[":status"] ?? 0);
@@ -189,6 +191,15 @@ function requestViaHttp2(
         });
 
         stream.on("data", (chunk: Buffer) => {
+            if (settled) {
+                return;
+            }
+            totalBytes += chunk.byteLength;
+            if (totalBytes > MAX_HTTP_BYTES) {
+                clearTimeout(timer);
+                finishErr(new Error("HTTP/2 响应体积超出上限"));
+                return;
+            }
             chunks.push(chunk);
         });
 
@@ -200,13 +211,28 @@ function requestViaHttp2(
             settled = true;
             try {
                 client.close();
+                const closeGuard = setTimeout(() => {
+                    if (!client.destroyed) {
+                        try {
+                            client.destroy();
+                        }
+                        catch {}
+                    }
+                }, 2_000);
+                closeGuard.unref?.();
+                client.once("close", () => clearTimeout(closeGuard));
             }
             catch {}
             resolve({
                 status,
                 headers: respHeaders,
-                body: Buffer.concat(chunks),
+                body: Buffer.concat(chunks, totalBytes),
             });
+        });
+
+        stream.on("aborted", () => {
+            clearTimeout(timer);
+            finishErr(new Error("HTTP/2 请求中断"));
         });
 
         stream.on("close", () => {
@@ -230,6 +256,20 @@ function requestViaHttps(
     headers: Record<string, string>,
 ): Promise<RawHttpResponse> {
     return new Promise((resolve, reject) => {
+        const MAX_HTTP_BYTES = 8 * 1024 * 1024;
+        let settled = false;
+        const doneOk = (val: RawHttpResponse): void => {
+            if (!settled) {
+                settled = true;
+                resolve(val);
+            }
+        };
+        const doneErr = (err: unknown): void => {
+            if (!settled) {
+                settled = true;
+                reject(err instanceof Error ? err : new Error(String(err)));
+            }
+        };
         const req = https.request(
             url,
             {
@@ -239,23 +279,34 @@ function requestViaHttps(
             },
             res => {
                 const chunks: Buffer[] = [];
+                let totalBytes = 0;
                 res.on("data", (chunk: Buffer) => {
+                    if (settled) {
+                        return;
+                    }
+                    totalBytes += chunk.byteLength;
+                    if (totalBytes > MAX_HTTP_BYTES) {
+                        req.destroy();
+                        doneErr(new Error("HTTPS 响应体积超出上限"));
+                        return;
+                    }
                     chunks.push(chunk);
                 });
                 res.on("end", () => {
-                    resolve({
+                    doneOk({
                         status: res.statusCode ?? 0,
                         headers: res.headers as Record<string, string | string[] | undefined>,
-                        body: Buffer.concat(chunks),
+                        body: Buffer.concat(chunks, totalBytes),
                     });
                 });
-                res.on("error", reject);
+                res.on("aborted", () => doneErr(new Error("HTTPS 响应中断")));
+                res.on("error", doneErr);
             },
         );
         req.on("timeout", () => {
             req.destroy(new Error("HTTPS 请求超时"));
         });
-        req.on("error", reject);
+        req.on("error", doneErr);
         req.end();
     });
 }
@@ -729,6 +780,10 @@ export class MarketEmojiFeature implements MainFeature {
         this.localPacks.clear();
         this.resetOwnedCache();
         this.inFlightList = null;
+        try {
+            this.env.ctx.bridge.closeStream(BRIDGE_STREAM.LOCAL_MARKET_EMOJIS_CHANGED);
+        }
+        catch {}
     }
 
     private putKeyCache(id: string, key: string): void {

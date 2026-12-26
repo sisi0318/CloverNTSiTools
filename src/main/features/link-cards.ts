@@ -25,9 +25,10 @@ import { assertPublicDnsHost, parseSafeExternalUrl } from "../utils/net-safety";
 const DEFAULT_OK_TTL_MS = 15 * 60_000;
 const DEFAULT_NOT_FOUND_TTL_MS = 30_000;
 const IMAGE_CACHE_TTL_MS = 20 * 60_000;
-const MAX_IMAGE_CACHE_ENTRIES = 120;
-const MAX_IMAGE_CACHE_BYTES = 12 * 1024 * 1024;
+const MAX_IMAGE_CACHE_ENTRIES = 96;
+const MAX_IMAGE_CACHE_BYTES = 8 * 1024 * 1024;
 const MAX_SINGLE_IMAGE_BYTES = 3 * 1024 * 1024;
+const IMAGE_SWEEP_INTERVAL_MS = 5 * 60_000;
 
 const OVERSEAS_IMAGE_HOSTS = [
     "twimg.com",
@@ -122,9 +123,12 @@ export class LinkCardsFeature implements MainFeature {
     private readonly imageCache = new Map<string, CachedImageEntry>();
     private readonly imageInFlight = new Map<string, Promise<LinkPreviewImageResult>>();
     private imageCacheBytes = 0;
+    private imageSweepTimer: ReturnType<typeof setInterval> | null = null;
+    private disposed = false;
 
     init(env: MainFeatureEnv): void {
         this.env = env;
+        this.disposed = false;
         const { ctx } = env;
 
         this.http = new LinkPreviewHttpClient(ctx);
@@ -139,8 +143,11 @@ export class LinkCardsFeature implements MainFeature {
             invalidateProviderCache: providerId => this.cache.invalidateProvider(providerId),
             getProviderGeneration: providerId => this.cache.getGeneration(providerId),
             getSharedProxyAddress: () =>
-                normalizeProxyAddress(this.env.config.get().linkCards.proxyAddress) ?? "",
+                normalizeProxyAddress(this.env.config.peek().linkCards.proxyAddress) ?? "",
         };
+
+        this.imageSweepTimer = setInterval(() => this.pruneExpiredImages(Date.now()), IMAGE_SWEEP_INTERVAL_MS);
+        this.imageSweepTimer.unref?.();
 
         for (const provider of this.providers.values()) {
             provider.init?.(providerCtx);
@@ -176,6 +183,11 @@ export class LinkCardsFeature implements MainFeature {
     }
 
     dispose(): void {
+        this.disposed = true;
+        if (this.imageSweepTimer) {
+            clearInterval(this.imageSweepTimer);
+            this.imageSweepTimer = null;
+        }
         for (const provider of this.providers.values()) {
             try {
                 provider.dispose?.();
@@ -188,6 +200,15 @@ export class LinkCardsFeature implements MainFeature {
         this.imageCacheBytes = 0;
         this.cache?.dispose();
         this.http?.dispose();
+    }
+
+    private pruneExpiredImages(now: number): void {
+        for (const [k, entry] of [...this.imageCache.entries()]) {
+            if (entry.expiresAt <= now) {
+                this.imageCache.delete(k);
+                this.imageCacheBytes = Math.max(0, this.imageCacheBytes - entry.bytes);
+            }
+        }
     }
 
     private getCachedImage(url: string, now: number): string | null {
@@ -207,6 +228,10 @@ export class LinkCardsFeature implements MainFeature {
     }
 
     private setCachedImage(url: string, dataUrl: string, bytes: number, now: number): void {
+        if (this.disposed) {
+            return;
+        }
+        this.pruneExpiredImages(now);
         const existing = this.imageCache.get(url);
         if (existing) {
             this.imageCache.delete(url);
@@ -258,7 +283,8 @@ export class LinkCardsFeature implements MainFeature {
             return existingTask;
         }
 
-        const task = (async (): Promise<LinkPreviewImageResult> => {
+        let task!: Promise<LinkPreviewImageResult>;
+        task = (async (): Promise<LinkPreviewImageResult> => {
             try {
                 const provider = typeof req.providerId === "string"
                     ? this.providers.get(req.providerId)
@@ -270,7 +296,7 @@ export class LinkCardsFeature implements MainFeature {
                     || hostMatches(url, OVERSEAS_IMAGE_HOSTS),
                 );
                 const sharedProxy = useProxy && !providerProxy
-                    ? (normalizeProxyAddress(this.env.config.get().linkCards.proxyAddress) ?? "")
+                    ? (normalizeProxyAddress(this.env.config.peek().linkCards.proxyAddress) ?? "")
                     : "";
                 const proxyAddress = providerProxy?.proxyAddress || sharedProxy;
                 const proxyPartition = providerProxy?.proxyPartition
@@ -321,14 +347,17 @@ export class LinkCardsFeature implements MainFeature {
                 }
 
                 const dataUrl = `data:${mime};base64,${res.data.toString("base64")}`;
-                this.setCachedImage(url, dataUrl, res.data.byteLength, Date.now());
+                // 按实际 base64 字符串长度计入内存配额（而非原始二进制字节数）
+                this.setCachedImage(url, dataUrl, dataUrl.length, Date.now());
                 return { ok: true, dataUrl };
             }
             catch {
                 return { ok: false };
             }
             finally {
-                this.imageInFlight.delete(url);
+                if (this.imageInFlight.get(url) === task) {
+                    this.imageInFlight.delete(url);
+                }
             }
         })();
 
@@ -337,7 +366,7 @@ export class LinkCardsFeature implements MainFeature {
     }
 
     private isProviderEnabled(provider: MainLinkPreviewProvider): boolean {
-        const cfg = this.env.config.get().linkCards;
+        const cfg = this.env.config.peek().linkCards;
         if (!cfg.enabled) {
             return false;
         }

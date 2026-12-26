@@ -739,7 +739,10 @@ export class GroupPollDetailDialog {
             for (const img of this.bodyEl.querySelectorAll("img")) {
                 img.removeAttribute("src");
             }
-            this.bodyEl.replaceChildren();
+            for (const img of this.bodyEl.querySelectorAll("img")) {
+            img.removeAttribute("src");
+        }
+        this.bodyEl.replaceChildren();
         }
         this.detail = null;
         this.voters = [];
@@ -760,7 +763,10 @@ export class GroupPollDetailDialog {
             for (const img of this.bodyEl.querySelectorAll("img")) {
                 img.removeAttribute("src");
             }
-            this.bodyEl.replaceChildren();
+            for (const img of this.bodyEl.querySelectorAll("img")) {
+            img.removeAttribute("src");
+        }
+        this.bodyEl.replaceChildren();
         }
         this.detail = null;
         this.voters = [];
@@ -793,9 +799,15 @@ export class GroupPollDetailDialog {
                 kinds: ["main", "chat", "guild", "record"],
             });
         }
-        if (this.dialogEl) {
+        if (this.dialogEl && this.dialogEl.isConnected) {
             return;
         }
+        if (this.dockHandle) {
+            this.dockHandle.destroy();
+            this.dockHandle = null;
+        }
+        this.dialogEl?.remove();
+        this.dialogEl = null;
 
         const dialog = document.createElement("dialog");
         dialog.className = "sitools-poll-detail-dialog";
@@ -853,6 +865,15 @@ export class GroupPollDetailDialog {
 
         shell.append(wm, topbar, bodyEl);
         dialog.append(shell);
+        dialog.addEventListener("close", () => {
+            if (this.detail || this.unsubPoll || this.bodyEl?.childElementCount) {
+                this.close();
+            }
+            else {
+                this.dockHandle?.notifyClosed();
+            }
+        });
+
         document.body.append(dialog);
         this.dialogEl = dialog;
 
@@ -1159,6 +1180,9 @@ export class GroupPollDetailDialog {
         }
         this.dockHandle?.setTitle(`投票：${d.title.slice(0, 14)}`);
 
+        for (const img of this.bodyEl.querySelectorAll("img")) {
+            img.removeAttribute("src");
+        }
         this.bodyEl.replaceChildren();
 
         // Header summary

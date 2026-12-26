@@ -2,7 +2,7 @@ import type { Cleanup, CloverMenuItem } from "clover:renderer";
 import type { SiToolsConfig, SuperQQShowConfig } from "../../shared";
 import type { RendererFeature } from "./types";
 
-import { chat } from "clover:renderer";
+import { chat, page } from "clover:renderer";
 import { DEFAULT_CONFIG } from "../../shared";
 import { SuperQQShowAioAvatarReplacer } from "../super-qqshow/aio-avatar-replacer";
 import {
@@ -26,6 +26,7 @@ export class SuperQQShowRendererFeature implements RendererFeature {
     private stopAvatarMenu: Cleanup | null = null;
     private navBtn: HTMLButtonElement | null = null;
     private observer: MutationObserver | null = null;
+    private observerTarget: Node | null = null;
     private rafId = 0;
     private disposed = false;
 
@@ -113,6 +114,7 @@ export class SuperQQShowRendererFeature implements RendererFeature {
         }
         this.observer?.disconnect();
         this.observer = null;
+        this.observerTarget = null;
         this.stopAvatarMenu?.();
         this.stopAvatarMenu = null;
         this.navBtn?.remove();
@@ -149,15 +151,24 @@ export class SuperQQShowRendererFeature implements RendererFeature {
         }
     }
 
-    private startObserver(): void {
-        if (this.observer || !document.body) {
+    private startObserver(target: Node = document.body): void {
+        if (!target) {
             return;
         }
+        if (this.observer && this.observerTarget === target) {
+            return;
+        }
+        this.observer?.disconnect();
+        this.observerTarget = target;
         this.observer = new MutationObserver(() => {
             if (this.disposed || this.rafId) {
                 return;
             }
-            const shouldMount = Boolean(this.config.enabled && this.config.sidebarButton);
+            const shouldMount = Boolean(
+                page.info().kind === "main"
+                && this.config.enabled
+                && this.config.sidebarButton,
+            );
             if (shouldMount && this.navBtn && this.navBtn.isConnected) {
                 return;
             }
@@ -171,7 +182,7 @@ export class SuperQQShowRendererFeature implements RendererFeature {
                 }
             });
         });
-        this.observer.observe(document.body, { childList: true, subtree: true });
+        this.observer.observe(target, { childList: true, subtree: true });
     }
 
     private stopObserver(): void {
@@ -181,21 +192,33 @@ export class SuperQQShowRendererFeature implements RendererFeature {
         }
         this.observer?.disconnect();
         this.observer = null;
+        this.observerTarget = null;
     }
 
     private syncSidebarButton(): void {
-        const shouldMount = Boolean(this.config.enabled && this.config.sidebarButton);
+        const shouldMount = Boolean(
+            page.info().kind === "main"
+            && this.config.enabled
+            && this.config.sidebarButton,
+        );
         if (!shouldMount) {
             this.stopObserver();
             this.navBtn?.remove();
             this.navBtn = null;
             return;
         }
-        this.startObserver();
 
+        const sidebar = document.querySelector<HTMLElement>(".sidebar");
         const nav = document.querySelector<HTMLElement>(SIDEBAR_NAV_SELECTOR);
         if (!nav) {
+            if (document.body) {
+                this.startObserver(document.body);
+            }
             return;
+        }
+        // 找到 .sidebar 后收缩观察范围，避免在 document.body 上响应每条聊天消息的 DOM 变更
+        if (sidebar) {
+            this.startObserver(sidebar);
         }
 
         if (this.navBtn && this.navBtn.isConnected && nav.contains(this.navBtn)) {

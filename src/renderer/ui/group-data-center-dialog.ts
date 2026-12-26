@@ -1453,8 +1453,11 @@ export class GroupDataCenterDialog {
             this.dockHandle?.notifyClosed();
             dialog.returnValue = "";
             this.loadSeq += 1;
+            this.stats = null;
+            this.groups = [];
             this.memberCardEl = null;
             this.messageCardEl = null;
+            scopeSelect.replaceChildren();
             bodyEl.replaceChildren();
         });
 

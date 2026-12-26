@@ -793,6 +793,7 @@ export class GroupHeaderOverlayController implements GroupToolsSharedState {
         this.styleHandle = null;
         this.clockInByGroup.clear();
         this.todoByGroup.clear();
+        this.hiddenTodoByGroup.clear();
         this.inflightTodoByGroup.clear();
         this.listeners.clear();
     }
@@ -813,20 +814,52 @@ export class GroupHeaderOverlayController implements GroupToolsSharedState {
         if (!groupId || this.disposed) {
             return;
         }
-        this.clockInByGroup.set(groupId, { result, dayKey: new Date().toDateString() });
+        const today = new Date().toDateString();
+        this.clockInByGroup.delete(groupId);
+        this.clockInByGroup.set(groupId, { result, dayKey: today });
+        if (this.clockInByGroup.size > 100) {
+            for (const [k, v] of [...this.clockInByGroup.entries()]) {
+                if (v.dayKey !== today || this.clockInByGroup.size > 100) {
+                    this.clockInByGroup.delete(k);
+                }
+            }
+        }
         this.renderHeaderButton();
         this.emitChange();
     }
 
     getTodo(groupId: string): GetGroupTodoResult | undefined {
-        return this.todoByGroup.get(groupId)?.result;
+        const entry = this.todoByGroup.get(groupId);
+        if (!entry) {
+            return undefined;
+        }
+        // Touch LRU order
+        this.todoByGroup.delete(groupId);
+        this.todoByGroup.set(groupId, entry);
+        return entry.result;
     }
 
     setTodo(groupId: string, result: GetGroupTodoResult): void {
-        if (!groupId) {
+        if (!groupId || this.disposed) {
             return;
         }
-        this.todoByGroup.set(groupId, { result, fetchedAt: Date.now() });
+        const now = Date.now();
+        this.todoByGroup.delete(groupId);
+        this.todoByGroup.set(groupId, { result, fetchedAt: now });
+        while (this.todoByGroup.size > 50) {
+            const oldest = this.todoByGroup.keys().next().value;
+            if (!oldest) {
+                break;
+            }
+            this.todoByGroup.delete(oldest);
+        }
+        while (this.hiddenTodoByGroup.size > 200) {
+            const oldest = this.hiddenTodoByGroup.keys().next().value;
+            if (!oldest) {
+                break;
+            }
+            this.hiddenTodoByGroup.delete(oldest);
+        }
         // 仅当该群切换成了全新的待办时，才清除旧待办的已完成/已收起记录
         if (result.ok && result.hasTodo) {
             const existing = this.hiddenTodoByGroup.get(groupId);
@@ -955,7 +988,7 @@ export class GroupHeaderOverlayController implements GroupToolsSharedState {
             const hasExternal = records.some(rec => {
                 const t = rec.target;
                 if (t instanceof Element) {
-                    if (t.closest(".sitools-floating-todo, .sitools-header-clockin-wrap, [data-sitools-dockable], .sitools-dock-tray, .sitools-dock-popover, .sitools-dock-snap-guide, dialog.sitools-tm-dialog, dialog.sitools-qzone-dialog, dialog.sitools-gdc-dialog, dialog.sitools-ubl-dialog, .sitools-synthid-host, .sitools-qz-menu, [data-sitools-link-cards]")) {
+                    if (t.closest(".ml-list, .ml-item, .vue-recycle-scroller, .sitools-floating-todo, .sitools-header-clockin-wrap, [data-sitools-dockable], .sitools-dock-tray, .sitools-dock-popover, .sitools-dock-snap-guide, dialog.sitools-tm-dialog, dialog.sitools-qzone-dialog, dialog.sitools-gdc-dialog, dialog.sitools-ubl-dialog, .sitools-synthid-host, .sitools-qz-menu, [data-sitools-link-cards]")) {
                         return false;
                     }
                 }
@@ -1037,7 +1070,7 @@ export class GroupHeaderOverlayController implements GroupToolsSharedState {
         }
 
         if (this.floatingTodoEnabled) {
-            this.ensureTodoBannerMounted();
+            this.ensureTodoBannerMounted(groupChanged);
             this.renderTodoBanner();
             if (nextGroupId) {
                 const cached = this.todoByGroup.get(nextGroupId);
@@ -1057,6 +1090,13 @@ export class GroupHeaderOverlayController implements GroupToolsSharedState {
             && isHorizontalIconRow(this.headerHostEl)
         ) {
             return;
+        }
+        // 若旧宿主已脱离文档，立即释放强引用避免钉住游离的 Vue/DOM 子树
+        if (
+            (this.headerBtnWrap && !this.headerBtnWrap.isConnected)
+            || (this.headerHostEl && !this.headerHostEl.isConnected)
+        ) {
+            this.unmountHeaderButton();
         }
 
         const found = findChatHeaderActionHost();
@@ -1203,7 +1243,22 @@ export class GroupHeaderOverlayController implements GroupToolsSharedState {
         }
     }
 
-    private ensureTodoBannerMounted(): void {
+    private ensureTodoBannerMounted(forceRecompute = false): void {
+        if (
+            !forceRecompute
+            && this.todoBannerWrap
+            && this.todoBannerWrap.isConnected
+            && this.todoHostEl
+            && this.todoHostEl.isConnected
+        ) {
+            return;
+        }
+        if (
+            (this.todoBannerWrap && !this.todoBannerWrap.isConnected)
+            || (this.todoHostEl && !this.todoHostEl.isConnected)
+        ) {
+            this.unmountTodoBanner();
+        }
         const found = findMessageAreaHost();
         if (!found) {
             return;

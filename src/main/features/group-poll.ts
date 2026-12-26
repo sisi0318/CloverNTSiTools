@@ -301,11 +301,17 @@ export class GroupPollFeature implements MainFeature {
     readonly id = "group-poll";
 
     private env!: MainFeatureEnv;
+    private disposed = false;
+    private sweepTimer: ReturnType<typeof setInterval> | null = null;
     private readonly memberNameCache = new Map<string, CachedGroupMemberNames>();
+    private readonly memberNameInflight = new Map<string, Promise<Map<string, string> | null>>();
 
     init(env: MainFeatureEnv): void {
         this.env = env;
+        this.disposed = false;
         const { ctx } = env;
+        this.sweepTimer = setInterval(() => this.pruneExpiredMemberNames(Date.now()), 60_000);
+        this.sweepTimer.unref?.();
 
         ctx.bridge.handle(
             BRIDGE_RPC.CREATE_GROUP_POLL,
@@ -351,7 +357,21 @@ export class GroupPollFeature implements MainFeature {
     }
 
     dispose(): void {
+        this.disposed = true;
+        if (this.sweepTimer) {
+            clearInterval(this.sweepTimer);
+            this.sweepTimer = null;
+        }
         this.memberNameCache.clear();
+        this.memberNameInflight.clear();
+    }
+
+    private pruneExpiredMemberNames(now: number): void {
+        for (const [k, v] of [...this.memberNameCache.entries()]) {
+            if (now - v.fetchedAt >= MEMBER_NAME_CACHE_TTL_MS) {
+                this.memberNameCache.delete(k);
+            }
+        }
     }
 
     private ensurePacketReady(): { ok: true } | { ok: false; packetLocked?: boolean; error: string } {
@@ -378,48 +398,64 @@ export class GroupPollFeature implements MainFeature {
         }
         const cached = this.memberNameCache.get(groupId);
         if (cached && Date.now() - cached.fetchedAt < MEMBER_NAME_CACHE_TTL_MS) {
+            this.memberNameCache.delete(groupId);
+            this.memberNameCache.set(groupId, cached);
             return cached.names.get(uin) ?? "";
         }
-        try {
-            const members = await withTimeout<GroupMemberInfo[]>(
-                this.env.ctx.nt.group.getMemberList(groupId, false),
-                MEMBER_LOOKUP_TIMEOUT_MS,
-                [],
-            );
-            if (Array.isArray(members) && members.length > 0) {
-                const map = new Map<string, string>();
-                for (const m of members) {
-                    const id = normalizeNumericId(m.uin);
-                    if (!id) {
-                        continue;
-                    }
-                    const name = (m.card || m.nickname || "").trim();
-                    if (name) {
-                        map.set(id, name);
-                    }
-                }
-                const now = Date.now();
-                for (const [k, v] of this.memberNameCache) {
-                    if (now - v.fetchedAt >= MEMBER_NAME_CACHE_TTL_MS) {
-                        this.memberNameCache.delete(k);
-                    }
-                }
-                while (this.memberNameCache.size >= 30) {
-                    const oldest = this.memberNameCache.keys().next().value;
-                    if (!oldest) {
-                        break;
-                    }
-                    this.memberNameCache.delete(oldest);
-                }
-                this.memberNameCache.set(groupId, {
-                    fetchedAt: now,
-                    names: map,
-                });
-                return map.get(uin) ?? "";
-            }
+        if (cached) {
+            this.memberNameCache.delete(groupId);
         }
-        catch {}
-        return "";
+        let inflight = this.memberNameInflight.get(groupId);
+        if (!inflight) {
+            const task = (async (): Promise<Map<string, string> | null> => {
+                try {
+                    const members = await withTimeout<GroupMemberInfo[]>(
+                        this.env.ctx.nt.group.getMemberList(groupId, false),
+                        MEMBER_LOOKUP_TIMEOUT_MS,
+                        [],
+                    );
+                    if (Array.isArray(members) && members.length > 0) {
+                        const map = new Map<string, string>();
+                        for (const m of members) {
+                            const id = normalizeNumericId(m.uin);
+                            if (!id) {
+                                continue;
+                            }
+                            const name = (m.card || m.nickname || "").trim();
+                            if (name) {
+                                map.set(id, name);
+                            }
+                        }
+                        if (!this.disposed) {
+                            const now = Date.now();
+                            this.pruneExpiredMemberNames(now);
+                            while (this.memberNameCache.size >= 20) {
+                                const oldest = this.memberNameCache.keys().next().value;
+                                if (!oldest) {
+                                    break;
+                                }
+                                this.memberNameCache.delete(oldest);
+                            }
+                            this.memberNameCache.set(groupId, {
+                                fetchedAt: now,
+                                names: map,
+                            });
+                        }
+                        return map;
+                    }
+                }
+                catch {}
+                return null;
+            })();
+            this.memberNameInflight.set(groupId, task);
+            inflight = task.finally(() => {
+                if (this.memberNameInflight.get(groupId) === task) {
+                    this.memberNameInflight.delete(groupId);
+                }
+            });
+        }
+        const map = await inflight;
+        return map?.get(uin) ?? "";
     }
 
     private async createPoll(

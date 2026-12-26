@@ -88,6 +88,10 @@ export class SpecialTitleFeature implements MainFeature {
 
     dispose(): void {
         this.ownedGroupIds.clear();
+        try {
+            this.env.ctx.bridge.closeStream(BRIDGE_STREAM.OWNED_GROUPS_CHANGED);
+        }
+        catch {}
     }
 
     private pushOwnedGroups(): void {

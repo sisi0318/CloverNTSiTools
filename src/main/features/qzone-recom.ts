@@ -229,6 +229,8 @@ function decodeHttpBody(buf: Buffer, encoding?: string | string[]): string {
     return buf.toString("utf8");
 }
 
+const MAX_QZONE_HTTP_BYTES = 8 * 1024 * 1024;
+
 function getQzoneHttp(
     urlStr: string,
     cookie: string,
@@ -236,6 +238,19 @@ function getQzoneHttp(
 ): Promise<{ status: number; text: string }> {
     return new Promise((resolve, reject) => {
         const parsed = new URL(urlStr);
+        let settled = false;
+        const doneOk = (val: { status: number; text: string }): void => {
+            if (!settled) {
+                settled = true;
+                resolve(val);
+            }
+        };
+        const doneErr = (err: unknown): void => {
+            if (!settled) {
+                settled = true;
+                reject(err instanceof Error ? err : new Error(String(err)));
+            }
+        };
         const req = https.request(
             {
                 protocol: parsed.protocol,
@@ -253,18 +268,31 @@ function getQzoneHttp(
             },
             res => {
                 const chunks: Buffer[] = [];
-                res.on("data", (chunk: Buffer) => chunks.push(chunk));
+                let totalBytes = 0;
+                res.on("data", (chunk: Buffer) => {
+                    if (settled) {
+                        return;
+                    }
+                    totalBytes += chunk.byteLength;
+                    if (totalBytes > MAX_QZONE_HTTP_BYTES) {
+                        req.destroy();
+                        doneErr(new Error("QZone 响应体积超出上限"));
+                        return;
+                    }
+                    chunks.push(chunk);
+                });
                 res.on("end", () => {
-                    resolve({
+                    doneOk({
                         status: res.statusCode ?? 0,
-                        text: decodeHttpBody(Buffer.concat(chunks), res.headers["content-encoding"]),
+                        text: decodeHttpBody(Buffer.concat(chunks, totalBytes), res.headers["content-encoding"]),
                     });
                 });
-                res.on("error", reject);
+                res.on("aborted", () => doneErr(new Error("QZone 响应中断")));
+                res.on("error", doneErr);
             },
         );
         req.on("timeout", () => req.destroy(new Error("QZone 请求超时")));
-        req.on("error", reject);
+        req.on("error", doneErr);
         req.end();
     });
 }
@@ -280,6 +308,19 @@ function postQzoneForm(
         const bodyStr = new URLSearchParams(formParams).toString();
         const bodyBuf = Buffer.from(bodyStr, "utf8");
         const origin = `${parsed.protocol}//${parsed.host}`;
+        let settled = false;
+        const doneOk = (val: { status: number; text: string }): void => {
+            if (!settled) {
+                settled = true;
+                resolve(val);
+            }
+        };
+        const doneErr = (err: unknown): void => {
+            if (!settled) {
+                settled = true;
+                reject(err instanceof Error ? err : new Error(String(err)));
+            }
+        };
         const req = https.request(
             {
                 protocol: parsed.protocol,
@@ -300,18 +341,31 @@ function postQzoneForm(
             },
             res => {
                 const chunks: Buffer[] = [];
-                res.on("data", (chunk: Buffer) => chunks.push(chunk));
+                let totalBytes = 0;
+                res.on("data", (chunk: Buffer) => {
+                    if (settled) {
+                        return;
+                    }
+                    totalBytes += chunk.byteLength;
+                    if (totalBytes > MAX_QZONE_HTTP_BYTES) {
+                        req.destroy();
+                        doneErr(new Error("QZone 响应体积超出上限"));
+                        return;
+                    }
+                    chunks.push(chunk);
+                });
                 res.on("end", () => {
-                    resolve({
+                    doneOk({
                         status: res.statusCode ?? 0,
-                        text: decodeHttpBody(Buffer.concat(chunks), res.headers["content-encoding"]),
+                        text: decodeHttpBody(Buffer.concat(chunks, totalBytes), res.headers["content-encoding"]),
                     });
                 });
-                res.on("error", reject);
+                res.on("aborted", () => doneErr(new Error("QZone 响应中断")));
+                res.on("error", doneErr);
             },
         );
         req.on("timeout", () => req.destroy(new Error("QZone 请求超时")));
-        req.on("error", reject);
+        req.on("error", doneErr);
         req.write(bodyBuf);
         req.end();
     });

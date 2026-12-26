@@ -89,6 +89,23 @@ export class GroupToolsFeature implements MainFeature {
     private readonly lastTodoSeqByGroup = new Map<string, number>();
     private readonly finishedTodoSeqByGroup = new Map<string, number>();
 
+    dispose(): void {
+        this.lastTodoSeqByGroup.clear();
+        this.finishedTodoSeqByGroup.clear();
+    }
+
+    private setBoundedMap(map: Map<string, number>, key: string, val: number): void {
+        map.delete(key);
+        map.set(key, val);
+        while (map.size > 256) {
+            const oldest = map.keys().next().value;
+            if (!oldest) {
+                break;
+            }
+            map.delete(oldest);
+        }
+    }
+
     init(env: MainFeatureEnv): void {
         this.env = env;
         const { ctx } = env;
@@ -465,7 +482,7 @@ export class GroupToolsFeature implements MainFeature {
                 };
             }
             ctx.logger.info(`Set group todo ok: group=${groupId}, seq=${sequence}`);
-            this.lastTodoSeqByGroup.set(groupId, sequence);
+            this.setBoundedMap(this.lastTodoSeqByGroup, groupId, sequence);
             this.finishedTodoSeqByGroup.delete(groupId);
             return {
                 ok: true,
@@ -531,7 +548,7 @@ export class GroupToolsFeature implements MainFeature {
             ctx.logger.info(`${actionLabel} ok: group=${groupId}`);
             const knownSeq = this.lastTodoSeqByGroup.get(groupId);
             if (knownSeq && knownSeq > 0) {
-                this.finishedTodoSeqByGroup.set(groupId, knownSeq);
+                this.setBoundedMap(this.finishedTodoSeqByGroup, groupId, knownSeq);
             }
             return {
                 ok: true,

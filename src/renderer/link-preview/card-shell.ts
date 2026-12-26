@@ -841,6 +841,120 @@ function shouldPreferMainImageFetch(rawUrl: string): boolean {
     }
 }
 
+const MAX_CARD_IMAGE_BLOBS = 48;
+const cardImageBlobCache = new Map<string, string>();
+const pendingLazyImageLoads = new Map<Element, () => void>();
+let sharedLazyImageObserver: IntersectionObserver | null = null;
+
+function dataUrlToBlobUrl(dataUrl: string): string | null {
+    const commaIdx = dataUrl.indexOf(",");
+    if (commaIdx < 0) {
+        return null;
+    }
+    const header = dataUrl.slice(0, commaIdx);
+    const base64 = dataUrl.slice(commaIdx + 1);
+    const mimeMatch = /^data:([^;,]+)/i.exec(header);
+    const mime = mimeMatch?.[1] || "image/png";
+    try {
+        const binary = atob(base64);
+        const bytes = new Uint8Array(binary.length);
+        for (let i = 0; i < binary.length; i += 1) {
+            bytes[i] = binary.charCodeAt(i);
+        }
+        return URL.createObjectURL(new Blob([bytes], { type: mime }));
+    }
+    catch {
+        return null;
+    }
+}
+
+function getOrCreateCardBlobUrl(cacheKey: string, dataUrl: string): string {
+    const existing = cardImageBlobCache.get(cacheKey);
+    if (existing) {
+        cardImageBlobCache.delete(cacheKey);
+        cardImageBlobCache.set(cacheKey, existing);
+        return existing;
+    }
+    const blobUrl = dataUrlToBlobUrl(dataUrl);
+    if (!blobUrl) {
+        return dataUrl;
+    }
+    cardImageBlobCache.set(cacheKey, blobUrl);
+    if (cardImageBlobCache.size > MAX_CARD_IMAGE_BLOBS) {
+        const activeSrcs = new Set<string>();
+        for (const el of document.querySelectorAll<HTMLImageElement>(
+            ".sitools-link-card img[src^=\"blob:\"]",
+        )) {
+            if (el.isConnected && el.src) {
+                activeSrcs.add(el.src);
+            }
+        }
+        for (const [key, url] of [...cardImageBlobCache.entries()]) {
+            if (cardImageBlobCache.size <= MAX_CARD_IMAGE_BLOBS) {
+                break;
+            }
+            if (key === cacheKey || activeSrcs.has(url)) {
+                continue;
+            }
+            cardImageBlobCache.delete(key);
+            URL.revokeObjectURL(url);
+        }
+    }
+    return blobUrl;
+}
+
+function observeLazyCardImage(img: HTMLImageElement, load: () => void): void {
+    if (typeof IntersectionObserver === "undefined") {
+        load();
+        return;
+    }
+    if (!sharedLazyImageObserver) {
+        sharedLazyImageObserver = new IntersectionObserver(
+            entries => {
+                for (const entry of entries) {
+                    if (!entry.isIntersecting) {
+                        continue;
+                    }
+                    const fn = pendingLazyImageLoads.get(entry.target);
+                    pendingLazyImageLoads.delete(entry.target);
+                    sharedLazyImageObserver?.unobserve(entry.target);
+                    fn?.();
+                }
+                // 顺便清理已脱离文档的等待项，避免强引用游离 <img>
+                if (pendingLazyImageLoads.size > 32) {
+                    for (const el of [...pendingLazyImageLoads.keys()]) {
+                        if (!el.isConnected) {
+                            pendingLazyImageLoads.delete(el);
+                            sharedLazyImageObserver?.unobserve(el);
+                        }
+                    }
+                }
+            },
+            { rootMargin: "160px 0px", threshold: 0.01 },
+        );
+    }
+    pendingLazyImageLoads.set(img, load);
+    sharedLazyImageObserver.observe(img);
+}
+
+export function clearCardImageBlobCache(): void {
+    sharedLazyImageObserver?.disconnect();
+    sharedLazyImageObserver = null;
+    pendingLazyImageLoads.clear();
+    for (const url of cardImageBlobCache.values()) {
+        URL.revokeObjectURL(url);
+    }
+    cardImageBlobCache.clear();
+}
+
+function stripImagesIn(root: ParentNode): void {
+    for (const img of root.querySelectorAll("img")) {
+        pendingLazyImageLoads.delete(img);
+        sharedLazyImageObserver?.unobserve(img);
+        img.removeAttribute("src");
+    }
+}
+
 function attachCardImageLoader(
     img: HTMLImageElement,
     url: string,
@@ -851,18 +965,27 @@ function attachCardImageLoader(
     let triedMainFallback = false;
 
     const loadViaMain = (): void => {
-        if (triedMainFallback) {
-            onFinalError();
+        if (triedMainFallback || !img.isConnected) {
+            if (!triedMainFallback) {
+                triedMainFallback = true;
+            }
             return;
         }
         triedMainFallback = true;
+        const cachedBlob = cardImageBlobCache.get(url);
+        if (cachedBlob) {
+            cardImageBlobCache.delete(url);
+            cardImageBlobCache.set(url, cachedBlob);
+            img.src = cachedBlob;
+            return;
+        }
         void siToolsApi.fetchLinkPreviewImage({ url, providerId })
             .then(res => {
                 if (!img.isConnected) {
                     return;
                 }
                 if (res.ok && res.dataUrl) {
-                    img.src = res.dataUrl;
+                    img.src = getOrCreateCardBlobUrl(url, res.dataUrl);
                     return;
                 }
                 onFinalError();
@@ -884,7 +1007,7 @@ function attachCardImageLoader(
     });
 
     if (shouldPreferMainImageFetch(url)) {
-        loadViaMain();
+        observeLazyCardImage(img, loadViaMain);
     }
     else {
         img.src = url;
@@ -1214,6 +1337,7 @@ export function createLinkPreviewCard(
     let requestGeneration = 0;
 
     const showMessage = (message: string, state: string): void => {
+        stripImagesIn(card);
         card.dataset.state = state;
         card.replaceChildren(
             refreshButton,
@@ -1222,6 +1346,7 @@ export function createLinkPreviewCard(
     };
 
     const renderReady = (data: GenericLinkPreviewCardData): void => {
+        stripImagesIn(card);
         card.dataset.state = "ready";
         card.dataset.kind = data.kind;
         card.replaceChildren(refreshButton);
@@ -1371,9 +1496,7 @@ export function appendCardsToMessage(
     contentEl.append(container);
 
     return () => {
-        for (const img of container.querySelectorAll("img")) {
-            img.removeAttribute("src");
-        }
+        stripImagesIn(container);
         container.remove();
         contentEl.style.position = previousPosition;
         contentEl.style.paddingBottom = previousPaddingBottom;
@@ -1520,9 +1643,7 @@ export function createLinkPreviewCarousel(container: HTMLElement): LinkPreviewCa
             const [removedPage] = pages.splice(idx, 1);
             const [removedDot] = dots.splice(idx, 1);
             if (removedPage) {
-                for (const img of removedPage.querySelectorAll("img")) {
-                    img.removeAttribute("src");
-                }
+                stripImagesIn(removedPage);
                 removedPage.remove();
             }
             removedDot?.remove();
@@ -1546,6 +1667,13 @@ export function createLinkPreviewCarousel(container: HTMLElement): LinkPreviewCa
                 clearTimeout(wheelTimer);
                 wheelTimer = null;
             }
+            for (const pageEl of pages) {
+                stripImagesIn(pageEl);
+            }
+            pages.length = 0;
+            dots.length = 0;
+            viewport.replaceChildren();
+            pagination.replaceChildren();
         },
     };
 }

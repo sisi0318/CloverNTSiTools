@@ -573,21 +573,29 @@ export class GitHubLinkPreviewProvider implements MainLinkPreviewProvider {
     private rateLimitedUntil: number | null = null;
     /** 冷启动阶段 safeStorage 尚未就绪时延后解密，待 app ready 或首次访问时自动完成 */
     private pendingTokenDecrypt = false;
+    private disposed = false;
     private stopAppReady: (() => void) | null = null;
+    private stopCtxReady: (() => void) | null = null;
 
     init(providerCtx: MainLinkPreviewProviderContext): void {
         this.providerCtx = providerCtx;
+        this.disposed = false;
         const { ctx } = providerCtx.env;
 
         this.loadAuthSettings();
 
         if (this.pendingTokenDecrypt) {
             this.stopAppReady = ctx.app.on("ready", () => {
-                this.tryDecryptPendingToken(true);
+                if (!this.disposed) {
+                    this.tryDecryptPendingToken(true);
+                }
             });
-            ctx.onReady(() => {
-                this.tryDecryptPendingToken(true);
-            });
+            const maybeStop = ctx.onReady(() => {
+                if (!this.disposed) {
+                    this.tryDecryptPendingToken(true);
+                }
+            }) as unknown;
+            this.stopCtxReady = typeof maybeStop === "function" ? (maybeStop as () => void) : null;
         }
 
         ctx.bridge.createStream(BRIDGE_STREAM.GITHUB_LINK_SETTINGS_CHANGED, {
@@ -655,8 +663,11 @@ export class GitHubLinkPreviewProvider implements MainLinkPreviewProvider {
     }
 
     dispose(): void {
+        this.disposed = true;
         this.stopAppReady?.();
         this.stopAppReady = null;
+        this.stopCtxReady?.();
+        this.stopCtxReady = null;
         this.pendingTokenDecrypt = false;
         try {
             this.providerCtx?.env.ctx.bridge.closeStream(

@@ -48,14 +48,52 @@ const NON_BUBBLE_SELECTOR = [
 
 const MESSAGE_ROW_SELECTOR = ".ml-item, .message-container, .message";
 
+const CTX_TARGET_TTL_MS = 2_500;
+
 let trackerRefs = 0;
-let lastContextMenuTarget: Element | null = null;
+let lastContextMenuTargetRef: WeakRef<Element> | null = null;
 let lastContextMenuAt = 0;
 let lastCtxMenuMsgRecord: Record<string, unknown> | null = null;
 let lastCtxMenuElement: Record<string, unknown> | null = null;
 let lastCtxMenuRecordAt = 0;
+let ctxClearTimer = 0;
 let removeTrackerListener: (() => void) | null = null;
 let stopCtxMenuObserver: Cleanup | null = null;
+
+function clearCapturedContextRefs(): void {
+    if (ctxClearTimer) {
+        window.clearTimeout(ctxClearTimer);
+        ctxClearTimer = 0;
+    }
+    lastContextMenuTargetRef = null;
+    lastContextMenuAt = 0;
+    lastCtxMenuMsgRecord = null;
+    lastCtxMenuElement = null;
+    lastCtxMenuRecordAt = 0;
+}
+
+function scheduleCapturedContextClear(): void {
+    if (ctxClearTimer) {
+        window.clearTimeout(ctxClearTimer);
+    }
+    ctxClearTimer = window.setTimeout(() => {
+        ctxClearTimer = 0;
+        const now = Date.now();
+        if (now - lastContextMenuAt >= CTX_TARGET_TTL_MS) {
+            lastContextMenuTargetRef = null;
+            lastContextMenuAt = 0;
+        }
+        if (now - lastCtxMenuRecordAt >= CTX_TARGET_TTL_MS) {
+            lastCtxMenuMsgRecord = null;
+            lastCtxMenuElement = null;
+            lastCtxMenuRecordAt = 0;
+        }
+    }, CTX_TARGET_TTL_MS);
+}
+
+function derefContextMenuTarget(): Element | null {
+    return lastContextMenuTargetRef?.deref() ?? null;
+}
 
 interface PassiveCtxMenuContext {
     msgRecord?: unknown;
@@ -108,11 +146,13 @@ function startPassiveCtxMenuObserver(): Cleanup {
                                 lastCtxMenuMsgRecord = rawMsg;
                                 lastCtxMenuElement = isRecord(rawEl) ? rawEl : null;
                                 lastCtxMenuRecordAt = Date.now();
+                                scheduleCapturedContextClear();
                             }
                             else if (isRecord(rawEl)) {
                                 lastCtxMenuMsgRecord = null;
                                 lastCtxMenuElement = rawEl;
                                 lastCtxMenuRecordAt = Date.now();
+                                scheduleCapturedContextClear();
                             }
                         }
                         catch {}
@@ -157,6 +197,9 @@ function retainCtxMenuObserver(): () => void {
             lastCtxMenuMsgRecord = null;
             lastCtxMenuElement = null;
             lastCtxMenuRecordAt = 0;
+            if (trackerRefs === 0) {
+                clearCapturedContextRefs();
+            }
         }
     };
 }
@@ -176,8 +219,9 @@ export function acquireMessageContextTargetTracker(): () => void {
     trackerRefs += 1;
     if (!removeTrackerListener) {
         const onContextMenu = (ev: MouseEvent): void => {
-            lastContextMenuTarget = ev.target instanceof Element ? ev.target : null;
+            lastContextMenuTargetRef = ev.target instanceof Element ? new WeakRef(ev.target) : null;
             lastContextMenuAt = Date.now();
+            scheduleCapturedContextClear();
         };
         document.addEventListener("contextmenu", onContextMenu, true);
         removeTrackerListener = () => {
@@ -198,8 +242,11 @@ export function acquireMessageContextTargetTracker(): () => void {
                 removeTrackerListener();
                 removeTrackerListener = null;
             }
-            lastContextMenuTarget = null;
+            lastContextMenuTargetRef = null;
             lastContextMenuAt = 0;
+            if (observerRefs <= 1) {
+                clearCapturedContextRefs();
+            }
         }
         releaseObserver();
     };
@@ -215,9 +262,10 @@ function belongsToSameMessageRow(target: Element, fallbackEl: HTMLElement): bool
 }
 
 export function getRawContextTarget(fallbackEl: HTMLElement | null): Element | null {
-    if (Date.now() - lastContextMenuAt < 1000 && lastContextMenuTarget?.isConnected) {
-        if (!fallbackEl || belongsToSameMessageRow(lastContextMenuTarget, fallbackEl)) {
-            return lastContextMenuTarget;
+    const lastTarget = derefContextMenuTarget();
+    if (Date.now() - lastContextMenuAt < 1000 && lastTarget?.isConnected) {
+        if (!fallbackEl || belongsToSameMessageRow(lastTarget, fallbackEl)) {
+            return lastTarget;
         }
     }
     return fallbackEl;
@@ -370,9 +418,10 @@ export function resolveFullMessageRecord(
     };
 
     // 1. 仅在右键上下文且同消息行匹配时复用 QQNT 原生 CtxMenuConfig 刚传入的完整 msgRecord
+    const lastTarget = derefContextMenuTarget();
     const ctxTargetMatchesEl = !el
-        || !lastContextMenuTarget
-        || (lastContextMenuTarget.isConnected && belongsToSameMessageRow(lastContextMenuTarget, el));
+        || !lastTarget
+        || (lastTarget.isConnected && belongsToSameMessageRow(lastTarget, el));
     if (allowContextCache && ctxTargetMatchesEl && Date.now() - lastCtxMenuRecordAt < 2_000 && lastCtxMenuMsgRecord) {
         const ctxHit = pickBestMsgRecordFromObject(lastCtxMenuMsgRecord, expectedMsgId);
         if (ctxHit) {

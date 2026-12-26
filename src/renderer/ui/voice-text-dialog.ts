@@ -238,6 +238,8 @@ function ensureMounted(): void {
     });
     dialog.addEventListener("close", () => {
         dockHandle?.notifyClosed();
+        content.replaceChildren();
+        footer.replaceChildren();
     });
 }
 

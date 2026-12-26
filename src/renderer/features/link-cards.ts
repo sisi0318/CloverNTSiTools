@@ -3,10 +3,11 @@ import type { LinkCardsConfig, SiToolsConfig } from "../../shared";
 import type { CollectedLinkCard, LinkPreviewCarousel } from "../link-preview";
 import type { RendererFeature } from "./types";
 
-import { chat, dom, page } from "clover:renderer";
+import { dom, page } from "clover:renderer";
 import { siToolsApi } from "../bridge-client";
 import {
     appendCardsToMessage,
+    clearCardImageBlobCache,
     collectExtractedLinks,
     createLinkPreviewCard,
     createLinkPreviewCarousel,
@@ -18,6 +19,10 @@ import {
     suppressNativeLinkPreviews,
 } from "../link-preview";
 import { resolveFullMessageRecord } from "../ui/message-target";
+import {
+    normalizeMessageContainer,
+    observeChatMessages,
+} from "../utils/message-observer";
 
 const STYLE_ID = "clovernt-sitools-link-cards-styles";
 const MAX_FORWARD_SCAN_DEPTH = 6;
@@ -413,7 +418,6 @@ export class LinkCardsRendererFeature implements RendererFeature {
     private disposed = false;
     private styleHandle: CloverStyleHandle | null = null;
     private stopMessages: (() => void) | null = null;
-    private stopArkObserve: (() => void) | null = null;
     private stopProviderSubs: Array<() => void> = [];
     private startGeneration = 0;
     private readonly activeMessages = new Map<HTMLElement, ActiveMessageEntry>();
@@ -455,6 +459,21 @@ export class LinkCardsRendererFeature implements RendererFeature {
     dispose(): void {
         this.disposed = true;
         this.stop();
+        this.styleHandle?.();
+        this.styleHandle = null;
+    }
+
+    private pruneDisconnected(): void {
+        for (const [el, active] of [...this.activeMessages.entries()]) {
+            if (!el.isConnected) {
+                active.dispose();
+            }
+        }
+        for (const [host, active] of [...this.activeContentHosts.entries()]) {
+            if (!host.isConnected) {
+                active.dispose();
+            }
+        }
     }
 
     private syncEnabled(nextEnabled: boolean): void {
@@ -474,8 +493,15 @@ export class LinkCardsRendererFeature implements RendererFeature {
     }
 
     private refreshAllActiveMessages(): void {
-        for (const active of this.activeMessages.values()) {
+        this.pruneDisconnected();
+        for (const active of [...this.activeMessages.values()]) {
             active.refresh();
+        }
+        // 对于此前未挂载卡片、因此未进入 activeMessages 的可见消息，配置变更时重新扫描一次
+        for (const msgEl of document.querySelectorAll<HTMLElement>(".message-container")) {
+            if (!this.activeMessages.has(msgEl)) {
+                this.attachMessage(msgEl, null, null);
+            }
         }
     }
 
@@ -505,12 +531,20 @@ export class LinkCardsRendererFeature implements RendererFeature {
         if (!this.enabled || this.disposed) {
             return undefined;
         }
-        const el = rawEl.closest<HTMLElement>(".message-container") ?? rawEl;
+        if (this.activeMessages.size > 40) {
+            this.pruneDisconnected();
+        }
+        const el = normalizeMessageContainer(rawEl);
+        if (!el.isConnected) {
+            return undefined;
+        }
         const resolvedInitial = resolveFullMessageRecord(el, initialMessage, { allowContextCache: false })
-            ?? resolveFullMessageRecord(rawEl, initialMessage, { allowContextCache: false })
+            ?? (el !== rawEl
+                ? resolveFullMessageRecord(rawEl, initialMessage, { allowContextCache: false })
+                : null)
             ?? initialMessage;
         const contentEl = this.resolveContentHost(el, initialContentEl);
-        if (!contentEl || !resolvedInitial) {
+        if (!contentEl || !contentEl.isConnected || !resolvedInitial) {
             return undefined;
         }
         const windowKind = page.info().kind;
@@ -521,14 +555,76 @@ export class LinkCardsRendererFeature implements RendererFeature {
             return undefined;
         }
 
+        const activeProvidersInit = getActiveLinkPreviewProviders(this.linkCardsConfig);
+        if (activeProvidersInit.length === 0) {
+            return undefined;
+        }
+
+        // 快速预判：普通无文本无链接无 Ark 的消息直接跳过，不创建闭包、容器或 Map 强引用
+        const initialArk = extractArkDataFromRecord(resolvedInitial);
+        const initialBody = getMessageText(resolvedInitial, contentEl, initialArk.hasArk);
+        const initialAnchors = [...contentEl.querySelectorAll<HTMLAnchorElement>("a[href]")]
+            .filter(anchor => !anchor.closest(EXCLUDED_TEXT_ANCESTOR_SELECTOR))
+            .map(anchor => anchor.href);
+        if (!initialBody && initialAnchors.length === 0 && initialArk.urls.length === 0) {
+            this.activeMessages.get(el)?.dispose();
+            return undefined;
+        }
+
         let renderGeneration = 0;
         let removeCards: (() => void) | null = null;
         let restoreNativePreview: (() => void) | null = null;
         let carousel: LinkPreviewCarousel | null = null;
+        let container: HTMLElement | null = null;
+        let registered = false;
+        let disposedEntry = false;
         let active: ActiveMessageEntry;
 
-        const refresh = (): void => {
-            if (this.disposed || !this.enabled || !contentEl.isConnected) {
+        const registerEntry = (): void => {
+            if (registered || disposedEntry || this.disposed) {
+                return;
+            }
+            registered = true;
+            const prevEl = this.activeMessages.get(el);
+            if (prevEl && prevEl !== active) {
+                prevEl.dispose();
+            }
+            const prevHost = this.activeContentHosts.get(contentEl);
+            if (prevHost && prevHost !== active) {
+                prevHost.dispose();
+            }
+            this.activeMessages.set(el, active);
+            this.activeContentHosts.set(contentEl, active);
+        };
+
+        const disposeEntry = (): void => {
+            if (disposedEntry) {
+                return;
+            }
+            disposedEntry = true;
+            registered = false;
+            if (this.activeMessages.get(el) === active) {
+                this.activeMessages.delete(el);
+            }
+            if (this.activeContentHosts.get(contentEl) === active) {
+                this.activeContentHosts.delete(contentEl);
+            }
+            renderGeneration += 1;
+            removeCards?.();
+            removeCards = null;
+            restoreNativePreview?.();
+            restoreNativePreview = null;
+            carousel?.dispose();
+            carousel = null;
+            container = null;
+        };
+
+        const runRefresh = (seedRecord?: Record<string, unknown> | null): void => {
+            if (disposedEntry || this.disposed || !this.enabled) {
+                return;
+            }
+            if (!el.isConnected || !contentEl.isConnected) {
+                disposeEntry();
                 return;
             }
             removeCards?.();
@@ -537,13 +633,18 @@ export class LinkCardsRendererFeature implements RendererFeature {
             restoreNativePreview = null;
             carousel?.dispose();
             carousel = null;
+            container = null;
 
             const activeProviders = getActiveLinkPreviewProviders(this.linkCardsConfig);
             if (activeProviders.length === 0) {
                 return;
             }
 
-            const message = resolveFullMessageRecord(el, resolvedInitial, { allowContextCache: false }) ?? resolvedInitial;
+            const message = seedRecord
+                ?? resolveFullMessageRecord(el, null, { allowContextCache: false });
+            if (!message) {
+                return;
+            }
             if (
                 (windowKind === "main" || windowKind === "chat")
                 && isForwardMessageContainer(el, message)
@@ -559,25 +660,45 @@ export class LinkCardsRendererFeature implements RendererFeature {
                 .map(anchor => anchor.href);
             const allHrefs = arkData.urls.length > 0 ? [...anchors, ...arkData.urls] : anchors;
             const explicitUrls = extractExplicitUrls(body, allHrefs);
+            if (!body && allHrefs.length === 0) {
+                return;
+            }
             const baseScanCtx = { text: body, hrefs: allHrefs, explicitUrls };
 
-            const container = document.createElement("div");
-            container.dataset.sitoolsLinkCards = "true";
-
             const isCurrent = (): boolean =>
-                !this.disposed
+                !disposedEntry
+                && !this.disposed
                 && this.enabled
                 && generation === renderGeneration
+                && el.isConnected
                 && contentEl.isConnected;
-            const isLive = (): boolean => isCurrent() && container.isConnected;
+            const isLive = (): boolean => isCurrent() && Boolean(container?.isConnected);
 
             const seenKeys = new Set<string>();
             let mountedCount = 0;
+            let pendingAsyncTasks = 0;
             const emptyOptions = new Map<string, Record<string, unknown>>();
+
+            const releaseIfIdleEmpty = (): void => {
+                if (
+                    !disposedEntry
+                    && generation === renderGeneration
+                    && mountedCount === 0
+                    && pendingAsyncTasks === 0
+                    && !removeCards
+                ) {
+                    disposeEntry();
+                }
+            };
 
             const mountContainer = (
                 optionsMap: ReadonlyMap<string, Record<string, unknown>>,
-            ): void => {
+            ): HTMLElement => {
+                registerEntry();
+                if (!container) {
+                    container = document.createElement("div");
+                    container.dataset.sitoolsLinkCards = "true";
+                }
                 if (this.linkCardsConfig.hideNativePreview && (body.length > 0 || anchors.length > 0)) {
                     restoreNativePreview?.();
                     restoreNativePreview = suppressNativeLinkPreviews(
@@ -588,16 +709,16 @@ export class LinkCardsRendererFeature implements RendererFeature {
                         optionsMap,
                     );
                 }
-                if (removeCards) {
-                    return;
+                if (!removeCards) {
+                    const alignRight = el.classList.contains("message-container--self")
+                        || el.querySelector(".message-container--self, .container--self") !== null;
+                    container.dataset.owner = alignRight ? "self" : "other";
+                    removeCards = appendCardsToMessage(contentEl, container, {
+                        alignRight,
+                        pageHeight: LINK_CARD_HEIGHT,
+                    });
                 }
-                const alignRight = el.classList.contains("message-container--self")
-                    || el.querySelector(".message-container--self, .container--self") !== null;
-                container.dataset.owner = alignRight ? "self" : "other";
-                removeCards = appendCardsToMessage(contentEl, container, {
-                    alignRight,
-                    pageHeight: LINK_CARD_HEIGHT,
-                });
+                return container;
             };
 
             const dismissCard = (cardEl: HTMLElement): void => {
@@ -611,8 +732,10 @@ export class LinkCardsRendererFeature implements RendererFeature {
                     removeCards = null;
                     carousel?.dispose();
                     carousel = null;
+                    container = null;
                     restoreNativePreview?.();
                     restoreNativePreview = null;
+                    releaseIfIdleEmpty();
                 }
             };
 
@@ -645,8 +768,8 @@ export class LinkCardsRendererFeature implements RendererFeature {
                 if (immediate.length > 0) {
                     const allowed = immediate.slice(0, Math.max(0, MAX_CARDS_PER_MESSAGE - mountedCount));
                     if (allowed.length > 0) {
-                        mountContainer(optionsMap);
-                        carousel ??= createLinkPreviewCarousel(container);
+                        const targetContainer = mountContainer(optionsMap);
+                        carousel ??= createLinkPreviewCarousel(targetContainer);
                         for (const card of allowed) {
                             carousel.add(
                                 createLinkPreviewCard(card.item, card.provider, isLive, {
@@ -663,6 +786,7 @@ export class LinkCardsRendererFeature implements RendererFeature {
                 }
 
                 // 推测性匹配（如 GitHub 裸 `owner/repo`）：先静默请求，解析成功才挂载卡片，404/失败不渲染且不抖动
+                pendingAsyncTasks += 1;
                 void Promise.all(
                     speculative.map(async card => {
                         try {
@@ -679,6 +803,7 @@ export class LinkCardsRendererFeature implements RendererFeature {
                         }
                     }),
                 ).then(resolved => {
+                    pendingAsyncTasks = Math.max(0, pendingAsyncTasks - 1);
                     if (!isCurrent()) {
                         return;
                     }
@@ -687,14 +812,16 @@ export class LinkCardsRendererFeature implements RendererFeature {
                             entry !== null,
                     );
                     if (ready.length === 0) {
+                        releaseIfIdleEmpty();
                         return;
                     }
                     const allowed = ready.slice(0, Math.max(0, MAX_CARDS_PER_MESSAGE - mountedCount));
                     if (allowed.length === 0) {
+                        releaseIfIdleEmpty();
                         return;
                     }
-                    mountContainer(optionsMap);
-                    carousel ??= createLinkPreviewCarousel(container);
+                    const targetContainer = mountContainer(optionsMap);
+                    carousel ??= createLinkPreviewCarousel(targetContainer);
                     for (const { card, data } of allowed) {
                         carousel.add(
                             createLinkPreviewCard(card.item, card.provider, isLive, {
@@ -704,7 +831,10 @@ export class LinkCardsRendererFeature implements RendererFeature {
                         );
                         mountedCount += 1;
                     }
-                }).catch(() => undefined);
+                }).catch(() => {
+                    pendingAsyncTasks = Math.max(0, pendingAsyncTasks - 1);
+                    releaseIfIdleEmpty();
+                });
             };
 
             // 第一轮：同步提取标准显式链接，零延迟渲染卡片
@@ -717,11 +847,16 @@ export class LinkCardsRendererFeature implements RendererFeature {
             appendCards(standardCards, emptyOptions);
 
             // 第二轮：异步拉取需要运行时选项的平台（例如 GitHub 增强识别）
-            const providersWithOptions = activeProviders.filter(p => Boolean(p.getRuntimeOptions));
+            // 仅当正文含 `/`（可匹配 github.com/ 或 owner/repo）时才查询运行时选项，避免无链接普通消息空跑异步链路
+            const providersWithOptions = body.includes("/")
+                ? activeProviders.filter(p => Boolean(p.getRuntimeOptions))
+                : [];
             if (providersWithOptions.length === 0) {
+                releaseIfIdleEmpty();
                 return;
             }
 
+            pendingAsyncTasks += 1;
             void Promise.all(
                 providersWithOptions.map(async provider => {
                     try {
@@ -733,6 +868,7 @@ export class LinkCardsRendererFeature implements RendererFeature {
                     }
                 }),
             ).then(entries => {
+                pendingAsyncTasks = Math.max(0, pendingAsyncTasks - 1);
                 if (!isCurrent()) {
                     return;
                 }
@@ -746,32 +882,20 @@ export class LinkCardsRendererFeature implements RendererFeature {
                 if (additionalCards.length > 0) {
                     appendCards(additionalCards, resolvedOptions);
                 }
-            }).catch(() => undefined);
+                releaseIfIdleEmpty();
+            }).catch(() => {
+                pendingAsyncTasks = Math.max(0, pendingAsyncTasks - 1);
+                releaseIfIdleEmpty();
+            });
         };
 
-        const disposeEntry = (): void => {
-            if (this.activeMessages.get(el) === active) {
-                this.activeMessages.delete(el);
-            }
-            if (this.activeContentHosts.get(contentEl) === active) {
-                this.activeContentHosts.delete(contentEl);
-            }
-            renderGeneration += 1;
-            removeCards?.();
-            removeCards = null;
-            restoreNativePreview?.();
-            restoreNativePreview = null;
-            carousel?.dispose();
-            carousel = null;
+        active = {
+            refresh: () => runRefresh(null),
+            dispose: disposeEntry,
         };
-
-        active = { refresh, dispose: disposeEntry };
-        this.activeMessages.get(el)?.dispose();
-        this.activeContentHosts.get(contentEl)?.dispose();
-        this.activeMessages.set(el, active);
-        this.activeContentHosts.set(contentEl, active);
-        refresh();
-        return disposeEntry;
+        // 首次渲染直接传入本次已解析的 resolvedInitial，不在闭包中长期持有该 msgRecord
+        runRefresh(resolvedInitial);
+        return disposedEntry ? undefined : disposeEntry;
     }
 
     private start(): void {
@@ -804,26 +928,15 @@ export class LinkCardsRendererFeature implements RendererFeature {
         }
 
         if (!this.stopMessages) {
-            this.stopMessages = chat.onMessage(context => {
-                if (!this.enabled || this.disposed) {
-                    return;
-                }
-                return this.attachMessage(context.el, context.contentEl, context.message);
-            });
-        }
-
-        // 兜底监听 Ark 分享卡片（com.tencent.tuwen.lua / com.tencent.music.lua / com.tencent.miniapp_01 等）：
-        // 避免部分卡片消息未触发 chat.onMessage 或挂载时 msgRecord 尚未就绪导致漏识别
-        if (!this.stopArkObserve) {
-            this.stopArkObserve = dom.observe(
-                ".ark-msg-content-container, .ark-view-message",
-                arkEl => {
+            this.stopMessages = observeChatMessages({
+                onEnter: context => {
                     if (!this.enabled || this.disposed) {
                         return;
                     }
-                    const msgEl = arkEl.closest<HTMLElement>(".message-container")
-                        ?? arkEl.closest<HTMLElement>(".message");
-                    if (!msgEl) {
+                    return this.attachMessage(context.el, context.contentEl, context.message);
+                },
+                onArkNodeAdded: msgEl => {
+                    if (!this.enabled || this.disposed) {
                         return;
                     }
                     const existing = this.activeMessages.get(msgEl);
@@ -833,9 +946,9 @@ export class LinkCardsRendererFeature implements RendererFeature {
                         }
                         return;
                     }
-                    return this.attachMessage(msgEl, null, null);
+                    this.attachMessage(msgEl, null, null);
                 },
-            );
+            });
         }
     }
 
@@ -850,14 +963,11 @@ export class LinkCardsRendererFeature implements RendererFeature {
         this.stopProviderSubs = [];
         this.stopMessages?.();
         this.stopMessages = null;
-        this.stopArkObserve?.();
-        this.stopArkObserve = null;
         for (const active of [...this.activeMessages.values()]) {
             active.dispose();
         }
         this.activeMessages.clear();
         this.activeContentHosts.clear();
-        this.styleHandle?.();
-        this.styleHandle = null;
+        clearCardImageBlobCache();
     }
 }

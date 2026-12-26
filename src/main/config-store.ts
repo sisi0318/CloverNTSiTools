@@ -63,6 +63,19 @@ export class ConfigStore {
         return structuredClone(this.current);
     }
 
+    /** 只读热路径访问当前配置快照（避免高频事件循环反复 structuredClone）。 */
+    peek(): Readonly<SiToolsConfig> {
+        return this.current;
+    }
+
+    dispose(): void {
+        this.listeners.clear();
+        try {
+            this.ctx.bridge.closeStream(BRIDGE_STREAM.CONFIG_CHANGED);
+        }
+        catch {}
+    }
+
     patch(partial: DeepPartial<SiToolsConfig>): SiToolsConfig {
         const prev = this.current;
         const next = normalizeConfig(partial, prev);

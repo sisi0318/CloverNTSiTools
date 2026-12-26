@@ -4,6 +4,7 @@ import type { SuperQQShow2DItem, SuperQQShowAioAvatarTarget } from "../../shared
 import { chat, dom, vue } from "clover:renderer";
 import { normalizeNumericId, normalizeUid } from "../../shared";
 import { siToolsApi } from "../bridge-client";
+import { observeChatMessages } from "../utils/message-observer";
 import { AioSpineAnimator } from "./aio-spine-animator";
 
 const STYLE_ID = "clovernt-sitools-super-qqshow-aio-avatar";
@@ -11,8 +12,9 @@ const BATCH_DEBOUNCE_MS = 80;
 const POSITIVE_CACHE_TTL_MS = 10 * 60_000;
 const NEGATIVE_CACHE_TTL_MS = 15 * 60_000;
 const PACKET_LOCKED_COOLDOWN_MS = 60_000;
-const MAX_BLOB_CACHE_SIZE = 120;
-const MAX_ENTRY_CACHE_SIZE = 2000;
+const MAX_BLOB_CACHE_SIZE = 96;
+const MAX_ENTRY_CACHE_SIZE = 1000;
+const PRUNE_COOLDOWN_MS = 3_000;
 const AIO_CANVAS_W = 132;
 const AIO_CANVAS_H = 198;
 const SINGLE_CLICK_DELAY_MS = 210;
@@ -318,7 +320,6 @@ export class SuperQQShowAioAvatarReplacer {
     private disposed = false;
     private styleHandle: CloverStyleHandle | null = null;
     private stopMessages: Cleanup | null = null;
-    private stopDomObserve: Cleanup | null = null;
     private visibilityObserver: IntersectionObserver | null = null;
     private readonly animator = new AioSpineAnimator();
     private readonly onAvatarClick?: (payload: AioAvatarClickPayload) => void;
@@ -326,6 +327,7 @@ export class SuperQQShowAioAvatarReplacer {
     private pendingClickTimer = 0;
     private captureListenersBound = false;
     private flushTimer = 0;
+    private lastPruneAt = 0;
     private packetLockedUntil = 0;
 
     private readonly entryCache = new Map<string, CachedRendererEntry>();
@@ -434,9 +436,11 @@ export class SuperQQShowAioAvatarReplacer {
         const uid = tracked?.uid || undefined;
         const displayName = tracked?.displayName || undefined;
         const groupId = tracked?.groupId || undefined;
+        const avatarRef = new WeakRef(avatarSpan);
         this.pendingClickTimer = window.setTimeout(() => {
             this.pendingClickTimer = 0;
-            if (!this.active || this.disposed || !avatarSpan.isConnected) {
+            const liveAvatar = avatarRef.deref();
+            if (!this.active || this.disposed || !liveAvatar?.isConnected) {
                 return;
             }
             this.onAvatarClick?.({
@@ -445,7 +449,8 @@ export class SuperQQShowAioAvatarReplacer {
                 displayName,
                 groupId,
                 openNativeProfile: () => {
-                    if (!this.dispatchNativeProfileClick(avatarSpan)) {
+                    const span = avatarRef.deref();
+                    if (!span || !this.dispatchNativeProfileClick(span)) {
                         this.openNativeProfileForUin(uin);
                     }
                 },
@@ -542,35 +547,19 @@ export class SuperQQShowAioAvatarReplacer {
         }
 
         if (!this.stopMessages) {
-            this.stopMessages = chat.onMessage(({ el, message }) => {
-                if (!this.active || this.disposed) {
-                    return;
-                }
-                const msgEl = el.classList.contains("message-container")
-                    ? el
-                    : el.querySelector<HTMLElement>(".message-container")
-                        ?? el.closest<HTMLElement>(".message-container");
-                if (!msgEl) {
-                    return;
-                }
-                this.processMessageEl(msgEl, message ?? null);
-                return () => {
-                    this.restoreMessageEl(msgEl);
-                };
-            });
-        }
-
-        if (!this.stopDomObserve) {
-            this.stopDomObserve = dom.observe(".message-container", node => {
-                if (!this.active || this.disposed) {
-                    return;
-                }
-                if (node instanceof HTMLElement) {
-                    this.processMessageEl(node, null);
+            this.stopMessages = observeChatMessages({
+                onEnter: ({ el, message }) => {
+                    if (!this.active || this.disposed) {
+                        return;
+                    }
+                    this.processMessageEl(el, message ?? null);
+                    if (!this.trackedNodes.has(el)) {
+                        return;
+                    }
                     return () => {
-                        this.restoreMessageEl(node);
+                        this.restoreMessageEl(el);
                     };
-                }
+                },
             });
         }
     }
@@ -596,8 +585,6 @@ export class SuperQQShowAioAvatarReplacer {
         this.pendingTargets.clear();
         this.stopMessages?.();
         this.stopMessages = null;
-        this.stopDomObserve?.();
-        this.stopDomObserve = null;
         this.visibilityObserver?.disconnect();
         this.visibilityObserver = null;
         this.figureToCanvas.clear();
@@ -612,8 +599,7 @@ export class SuperQQShowAioAvatarReplacer {
             this.restoreMessageEl(msgEl);
         }
 
-        this.styleHandle?.();
-        this.styleHandle = null;
+        this.clearCache();
     }
 
     clearCache(): void {
@@ -630,6 +616,22 @@ export class SuperQQShowAioAvatarReplacer {
         this.stop();
         this.animator.dispose();
         this.clearCache();
+        this.styleHandle?.();
+        this.styleHandle = null;
+    }
+
+    private revokeBlobUrlIfUnused(uin: string): void {
+        const blobUrl = this.blobUrlByUin.get(uin);
+        if (!blobUrl) {
+            return;
+        }
+        for (const [msgEl, tracked] of this.trackedNodes.entries()) {
+            if (msgEl.isConnected && tracked.appliedUrl === blobUrl) {
+                return;
+            }
+        }
+        this.blobUrlByUin.delete(uin);
+        URL.revokeObjectURL(blobUrl);
     }
 
     private getFreshCache(uin: string): CachedRendererEntry | null {
@@ -640,8 +642,12 @@ export class SuperQQShowAioAvatarReplacer {
         const ttl = cached.show ? POSITIVE_CACHE_TTL_MS : NEGATIVE_CACHE_TTL_MS;
         if (Date.now() - cached.fetchedAt > ttl) {
             this.entryCache.delete(uin);
+            this.revokeBlobUrlIfUnused(uin);
             return null;
         }
+        // Touch LRU order
+        this.entryCache.delete(uin);
+        this.entryCache.set(uin, cached);
         if (cached.blobUrl) {
             const currentBlob = this.blobUrlByUin.get(uin);
             if (currentBlob) {
@@ -655,12 +661,16 @@ export class SuperQQShowAioAvatarReplacer {
     private setCacheEntry(uin: string, entry: CachedRendererEntry): void {
         this.entryCache.delete(uin);
         this.entryCache.set(uin, entry);
+        if (!entry.show) {
+            this.revokeBlobUrlIfUnused(uin);
+        }
         while (this.entryCache.size > MAX_ENTRY_CACHE_SIZE) {
             const oldest = this.entryCache.keys().next().value;
             if (!oldest) {
                 break;
             }
             this.entryCache.delete(oldest);
+            this.revokeBlobUrlIfUnused(oldest);
         }
     }
 
@@ -708,8 +718,12 @@ export class SuperQQShowAioAvatarReplacer {
         }
         tracked.detachAnimator?.();
         tracked.detachAnimator = null;
-        tracked.canvasEl?.remove();
-        tracked.canvasEl = null;
+        if (tracked.canvasEl) {
+            tracked.canvasEl.width = 0;
+            tracked.canvasEl.height = 0;
+            tracked.canvasEl.remove();
+            tracked.canvasEl = null;
+        }
         tracked.appliedAnimSig = "";
     }
 
@@ -719,6 +733,11 @@ export class SuperQQShowAioAvatarReplacer {
     ): void {
         if (!this.active || this.disposed || !msgEl.isConnected) {
             return;
+        }
+        const now = Date.now();
+        if (this.trackedNodes.size > 40 && now - this.lastPruneAt >= PRUNE_COOLDOWN_MS) {
+            this.lastPruneAt = now;
+            this.pruneDisconnectedNodes();
         }
 
         const avatarSpan = msgEl.querySelector<HTMLElement>(":scope > .avatar-span")
@@ -730,6 +749,13 @@ export class SuperQQShowAioAvatarReplacer {
 
         const sender = resolveSenderForMessageEl(msgEl, initialMessage);
         if (!sender || !sender.uin) {
+            this.restoreMessageEl(msgEl);
+            return;
+        }
+
+        const cached = this.getFreshCache(sender.uin);
+        // 明确未开启 2D QQ 秀的用户不再滞留在 trackedNodes，避免滚动时强引用全部消息行
+        if (cached && !cached.show) {
             this.restoreMessageEl(msgEl);
             return;
         }
@@ -760,19 +786,9 @@ export class SuperQQShowAioAvatarReplacer {
         tracked.groupId = sender.groupId || tracked.groupId;
         this.trackedNodes.set(msgEl, tracked);
 
-        const cached = this.getFreshCache(sender.uin);
-        if (cached) {
-            if (cached.show && cached.blobUrl) {
-                this.applyAvatarDom(msgEl, avatarSpan, sender.uin, cached, tracked);
-                return;
-            }
-            if (!cached.show) {
-                this.cleanupTrackedAnimations(tracked);
-                this.restoreAvatarDomOnly(msgEl);
-                tracked.appliedUrl = "";
-                tracked.figureEl = null;
-                return;
-            }
+        if (cached && cached.show && cached.blobUrl) {
+            this.applyAvatarDom(msgEl, avatarSpan, sender.uin, cached, tracked);
+            return;
         }
 
         this.enqueueQuery(sender.uin, sender.uid);
@@ -934,10 +950,7 @@ export class SuperQQShowAioAvatarReplacer {
                 this.applyAvatarDom(msgEl, avatarSpan, tracked.uin, cached, tracked);
             }
             else {
-                this.cleanupTrackedAnimations(tracked);
-                this.restoreAvatarDomOnly(msgEl);
-                tracked.appliedUrl = "";
-                tracked.figureEl = null;
+                this.restoreMessageEl(msgEl);
             }
         }
     }
@@ -972,9 +985,21 @@ export class SuperQQShowAioAvatarReplacer {
 
         let figure = existingFigure;
         let img = figure?.querySelector<HTMLImageElement>(":scope > img.sitools-sqs-aio-img") ?? null;
+        if (figure && tracked.figureEl && tracked.figureEl !== figure) {
+            this.cleanupTrackedAnimations(tracked);
+        }
         if (!figure || !img) {
             this.cleanupTrackedAnimations(tracked);
-            existingFigure?.remove();
+            if (existingFigure) {
+                for (const oldImg of existingFigure.querySelectorAll("img")) {
+                    oldImg.removeAttribute("src");
+                }
+                for (const oldCanvas of existingFigure.querySelectorAll("canvas")) {
+                    oldCanvas.width = 0;
+                    oldCanvas.height = 0;
+                }
+                existingFigure.remove();
+            }
             figure = document.createElement("div");
             figure.className = "sitools-sqs-aio-figure";
             figure.setAttribute("aria-hidden", "true");
@@ -985,9 +1010,15 @@ export class SuperQQShowAioAvatarReplacer {
             img.decoding = "async";
             img.draggable = false;
             img.addEventListener("error", () => {
-                if (msgEl.dataset.sitoolsSqsAioUin === uin && figure?.dataset.animated !== "1") {
+                if (
+                    this.trackedNodes.get(msgEl) === tracked
+                    && msgEl.dataset.sitoolsSqsAioUin === uin
+                    && figure?.dataset.animated !== "1"
+                ) {
                     this.cleanupTrackedAnimations(tracked);
                     this.restoreAvatarDomOnly(msgEl);
+                    tracked.appliedUrl = "";
+                    tracked.figureEl = null;
                 }
             });
 
@@ -1053,13 +1084,25 @@ export class SuperQQShowAioAvatarReplacer {
     private restoreAvatarDomOnly(msgEl: HTMLElement): void {
         msgEl.classList.remove("sitools-sqs-aio-msg");
         delete msgEl.dataset.sitoolsSqsAioUin;
+        const removeFigures = (root: ParentNode): void => {
+            root.querySelectorAll(".sitools-sqs-aio-figure").forEach(n => {
+                for (const img of n.querySelectorAll("img")) {
+                    img.removeAttribute("src");
+                }
+                for (const canvas of n.querySelectorAll("canvas")) {
+                    canvas.width = 0;
+                    canvas.height = 0;
+                }
+                n.remove();
+            });
+        };
         const avatarSpan = msgEl.querySelector<HTMLElement>(".avatar-span.sitools-sqs-aio-avatar");
         if (avatarSpan) {
             avatarSpan.classList.remove("sitools-sqs-aio-avatar");
-            avatarSpan.querySelectorAll(".sitools-sqs-aio-figure").forEach(n => n.remove());
+            removeFigures(avatarSpan);
         }
         else {
-            msgEl.querySelectorAll(".sitools-sqs-aio-figure").forEach(n => n.remove());
+            removeFigures(msgEl);
         }
     }
 

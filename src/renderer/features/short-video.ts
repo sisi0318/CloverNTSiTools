@@ -76,7 +76,7 @@ export class ShortVideoRendererFeature implements RendererFeature {
     private unsubStatus: (() => void) | null = null;
     private statusSubGen = 0;
     private boundPointerDown: ((ev: PointerEvent) => void) | null = null;
-    private readonly mountedVideos = new Set<CloverVueInstance>();
+    private readonly mountedVideos = new Map<number, CloverVueInstance>();
     private readonly completedVideos = new Map<string, CompletedVideoRecord>();
     private readonly pendingSweepTimers = new Set<number>();
 
@@ -204,14 +204,21 @@ export class ShortVideoRendererFeature implements RendererFeature {
                 },
                 {
                     mounted: inst => {
-                        this.mountedVideos.add(inst);
+                        this.pruneStaleVideos();
+                        const uid = inst.uid;
+                        this.mountedVideos.set(uid, inst);
                         this.syncVideoInstance(inst);
+                        return () => {
+                            if (this.mountedVideos.get(uid) === inst) {
+                                this.mountedVideos.delete(uid);
+                            }
+                        };
                     },
                     updated: inst => {
                         this.syncVideoInstance(inst);
                     },
                     unmounted: inst => {
-                        this.mountedVideos.delete(inst);
+                        this.mountedVideos.delete(inst.uid);
                     },
                 },
             );
@@ -297,8 +304,29 @@ export class ShortVideoRendererFeature implements RendererFeature {
         }
     }
 
+    private isVideoInstanceStale(inst: CloverVueInstance): boolean {
+        const raw = inst.raw as { isUnmounted?: boolean } | null | undefined;
+        if (raw?.isUnmounted) {
+            return true;
+        }
+        const el = inst.el;
+        return Boolean(el && !el.isConnected);
+    }
+
+    private pruneStaleVideos(): void {
+        for (const [uid, inst] of [...this.mountedVideos.entries()]) {
+            if (this.isVideoInstanceStale(inst)) {
+                this.mountedVideos.delete(uid);
+            }
+        }
+    }
+
     private sweepMountedVideos(): void {
-        for (const inst of [...this.mountedVideos]) {
+        for (const [uid, inst] of [...this.mountedVideos.entries()]) {
+            if (this.isVideoInstanceStale(inst)) {
+                this.mountedVideos.delete(uid);
+                continue;
+            }
             this.syncVideoInstance(inst);
         }
     }

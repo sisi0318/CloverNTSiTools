@@ -1294,6 +1294,10 @@ export class UniversalBlacklistDialog {
             this.mutating = false;
             this.clearConfirmRemove();
             this.pendingAddTarget = null;
+            this.pickerMembers = [];
+            this.selectedUins.clear();
+            this.stateByScope.group = createEmptyScopeState();
+            this.stateByScope.universal = createEmptyScopeState();
             releaseImages(dialog);
             bodyEl.replaceChildren();
             pickerWrap.replaceChildren();

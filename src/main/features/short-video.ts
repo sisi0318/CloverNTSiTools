@@ -328,6 +328,10 @@ export class ShortVideoFeature implements MainFeature {
         this.stopPush = null;
         this.convertedVideos.clear();
         this.bypassUntil = 0;
+        try {
+            this.env.ctx.bridge.closeStream(BRIDGE_STREAM.SHORT_VIDEO_STATUS);
+        }
+        catch {}
         void this.cleanupProbeDir();
     }
 
@@ -489,12 +493,12 @@ export class ShortVideoFeature implements MainFeature {
     }
 
     private isEnabled(): boolean {
-        const mt = this.env.config.get().mediaTools;
+        const mt = this.env.config.peek().mediaTools;
         return mt.enabled && mt.preferShortVideo;
     }
 
     private getMaxSizeBytes(): number {
-        const mb = this.env.config.get().mediaTools.shortVideoMaxSizeMB;
+        const mb = this.env.config.peek().mediaTools.shortVideoMaxSizeMB;
         return Math.max(5, Math.min(500, Math.trunc(mb || 100))) * 1024 * 1024;
     }
 

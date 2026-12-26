@@ -21,6 +21,7 @@ import { zuiyouLinkPreviewProvider } from "./providers/zuiyou";
 export {
     appendCardsToMessage,
     CARD_RENDER_HELPERS,
+    clearCardImageBlobCache,
     createLinkPreviewCard,
     createLinkPreviewCarousel,
     LINK_CARD_HEIGHT,

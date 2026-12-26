@@ -1040,6 +1040,7 @@ export class ToolbarAiVoicePopoverController {
                 else {
                     this.stopPreview();
                     clearPopoverFallbackStyles(popover);
+                    listEl.replaceChildren();
                 }
             });
         }
@@ -1055,6 +1056,7 @@ export class ToolbarAiVoicePopoverController {
                 else {
                     this.stopPreview();
                     clearPopoverFallbackStyles(popover);
+                    listEl.replaceChildren();
                 }
             });
             const onDocClick = (ev: MouseEvent): void => {
@@ -1064,6 +1066,7 @@ export class ToolbarAiVoicePopoverController {
                     && !wrapper.contains(ev.target)
                 ) {
                     closePopover();
+                    listEl.replaceChildren();
                 }
             };
             document.addEventListener("click", onDocClick, true);

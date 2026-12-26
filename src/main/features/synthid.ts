@@ -197,11 +197,16 @@ export class SynthIdFeature implements MainFeature {
 
         if (this.pendingEncryptedBlob) {
             this.stopAppReady = ctx.app.on("ready", () => {
-                this.tryDecryptPendingCredentials();
+                if (!this.disposed) {
+                    this.tryDecryptPendingCredentials();
+                }
             });
-            ctx.onReady(() => {
-                this.tryDecryptPendingCredentials();
-            });
+            const maybeStop = ctx.onReady(() => {
+                if (!this.disposed) {
+                    this.tryDecryptPendingCredentials();
+                }
+            }) as unknown;
+            this.stopCtxReady = typeof maybeStop === "function" ? (maybeStop as () => void) : null;
         }
 
         ctx.bridge.handle(
@@ -256,10 +261,22 @@ export class SynthIdFeature implements MainFeature {
         );
     }
 
+    private stopCtxReady: (() => void) | null = null;
+    private readonly activeRequestAborts = new Set<() => void>();
+
     dispose(): void {
         this.disposed = true;
         this.stopAppReady?.();
         this.stopAppReady = null;
+        this.stopCtxReady?.();
+        this.stopCtxReady = null;
+        for (const abortFn of [...this.activeRequestAborts]) {
+            try {
+                abortFn();
+            }
+            catch {}
+        }
+        this.activeRequestAborts.clear();
         this.pendingEncryptedBlob = "";
         this.creds = {
             refreshToken: "",
@@ -269,8 +286,12 @@ export class SynthIdFeature implements MainFeature {
             userId: "",
         };
         this.localFileTokens.clear();
-        void this.proxySession?.closeAllConnections().catch(() => undefined);
-        this.proxySession = null;
+        if (this.proxySession) {
+            void this.proxySession.closeAllConnections().catch(() => undefined);
+            void this.proxySession.clearCache().catch(() => undefined);
+            void this.proxySession.clearStorageData().catch(() => undefined);
+            this.proxySession = null;
+        }
         this.appliedProxyAddress = null;
         this.resultCache.clear();
     }
@@ -627,6 +648,9 @@ export class SynthIdFeature implements MainFeature {
         session: Session | null;
         timeoutMs: number;
     }): Promise<RawNetResponse> {
+        if (this.disposed) {
+            return Promise.reject(new Error("插件已卸载"));
+        }
         return new Promise((resolve, reject) => {
             let settled = false;
             const finish = (fn: () => void): void => {
@@ -635,6 +659,7 @@ export class SynthIdFeature implements MainFeature {
                 }
                 settled = true;
                 clearTimeout(timer);
+                this.activeRequestAborts.delete(abortNow);
                 fn();
             };
 
@@ -645,6 +670,15 @@ export class SynthIdFeature implements MainFeature {
                 cache: "no-store",
                 ...(opts.session ? { session: opts.session } : {}),
             });
+
+            const abortNow = (): void => {
+                try {
+                    req.abort();
+                }
+                catch {}
+                finish(() => reject(new Error("请求已取消")));
+            };
+            this.activeRequestAborts.add(abortNow);
 
             for (const [k, v] of Object.entries(opts.headers)) {
                 try {
@@ -720,7 +754,7 @@ export class SynthIdFeature implements MainFeature {
                         finish(() => reject(new Error("响应体积超出 100 MB 上限")));
                         return;
                     }
-                    chunks.push(Buffer.from(chunk));
+                    chunks.push(chunk);
                 });
                 response.on("end", () => {
                     finish(() =>
@@ -730,6 +764,9 @@ export class SynthIdFeature implements MainFeature {
                             body: Buffer.concat(chunks, totalSize),
                         }),
                     );
+                });
+                response.on("aborted", () => {
+                    finish(() => reject(new Error("网络连接中断")));
                 });
                 response.on("error", err => {
                     finish(() => reject(err instanceof Error ? err : new Error(String(err))));

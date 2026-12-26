@@ -119,6 +119,8 @@ export function unzipBuffer(buf: Buffer): Map<string, Buffer> {
 export class SuperQQShowAssetCache {
     private readonly cacheDir: string;
     private readonly inflight = new Map<string, Promise<Buffer | null>>();
+    private readonly activeControllers = new Set<AbortController>();
+    private disposed = false;
 
     constructor(cacheDir: string) {
         this.cacheDir = cacheDir;
@@ -128,6 +130,18 @@ export class SuperQQShowAssetCache {
         catch {
             // Ignore directory creation failure until write
         }
+    }
+
+    dispose(): void {
+        this.disposed = true;
+        for (const controller of [...this.activeControllers]) {
+            try {
+                controller.abort();
+            }
+            catch {}
+        }
+        this.activeControllers.clear();
+        this.inflight.clear();
     }
 
     private filePathFor(cacheKey: string): string {
@@ -149,31 +163,38 @@ export class SuperQQShowAssetCache {
         cacheKey = url,
         validateUrl?: (parsed: URL) => boolean,
     ): Promise<Buffer | null> {
+        if (this.disposed) {
+            return null;
+        }
         const fp = this.filePathFor(cacheKey);
         try {
-            if (fs.existsSync(fp)) {
-                const stat = fs.statSync(fp);
-                if (stat.size > 0 && stat.size <= MAX_ASSET_BYTES) {
-                    const now = new Date();
-                    try {
-                        fs.utimesSync(fp, now, now);
-                    }
-                    catch {}
-                    return fs.readFileSync(fp);
+            const stat = await fs.promises.stat(fp);
+            if (stat.isFile() && stat.size > 0 && stat.size <= MAX_ASSET_BYTES) {
+                const nowMs = Date.now();
+                // 仅在 mtime 超过 1 小时时刷新访问时间，避免高频同步 utimes 阻塞主线程
+                if (nowMs - stat.mtimeMs > 3_600_000) {
+                    const now = new Date(nowMs);
+                    void fs.promises.utimes(fp, now, now).catch(() => undefined);
                 }
+                return await fs.promises.readFile(fp);
             }
         }
         catch {
             // Re-fetch on read failure
         }
 
+        if (this.disposed) {
+            return null;
+        }
         const existing = this.inflight.get(cacheKey);
         if (existing) {
             return existing;
         }
 
         const task = this.downloadAndStore(url, fp, validateUrl).finally(() => {
-            this.inflight.delete(cacheKey);
+            if (this.inflight.get(cacheKey) === task) {
+                this.inflight.delete(cacheKey);
+            }
         });
         this.inflight.set(cacheKey, task);
         return task;
@@ -184,11 +205,18 @@ export class SuperQQShowAssetCache {
         fp: string,
         validateUrl?: (parsed: URL) => boolean,
     ): Promise<Buffer | null> {
+        if (this.disposed) {
+            return null;
+        }
         const controller = new AbortController();
+        this.activeControllers.add(controller);
         const timer = setTimeout(() => controller.abort(), FETCH_TIMEOUT_MS);
         let currentUrl = initialUrl;
         try {
             for (let hop = 0; hop <= MAX_REDIRECT_HOPS; hop += 1) {
+                if (this.disposed) {
+                    return null;
+                }
                 const parsed = parseSafeExternalUrl(currentUrl, { httpsOnly: true });
                 if (!parsed || (validateUrl && !validateUrl(parsed))) {
                     return null;
@@ -222,6 +250,11 @@ export class SuperQQShowAssetCache {
                 }
 
                 if (!resp.ok) {
+                    // 显式取消未消费的 undici 响应流，避免 4xx/5xx 探测时滞留底层 socket 与流缓冲
+                    try {
+                        await resp.body?.cancel();
+                    }
+                    catch {}
                     return null;
                 }
 
@@ -256,28 +289,25 @@ export class SuperQQShowAssetCache {
                         catch {}
                         return null;
                     }
-                    chunks.push(Buffer.from(value));
+                    chunks.push(Buffer.from(value.buffer, value.byteOffset, value.byteLength));
                 }
-                if (totalBytes === 0) {
+                if (totalBytes === 0 || this.disposed) {
                     return null;
                 }
 
                 const buf = Buffer.concat(chunks, totalBytes);
                 let tmp = "";
                 try {
-                    fs.mkdirSync(this.cacheDir, { recursive: true });
+                    await fs.promises.mkdir(this.cacheDir, { recursive: true });
                     tmp = `${fp}.tmp.${process.pid}.${Date.now()}`;
-                    fs.writeFileSync(tmp, buf);
-                    fs.renameSync(tmp, fp);
+                    await fs.promises.writeFile(tmp, buf);
+                    await fs.promises.rename(tmp, fp);
                     tmp = "";
                     this.pruneIfNeeded();
                 }
                 catch {
                     if (tmp) {
-                        try {
-                            fs.rmSync(tmp, { force: true });
-                        }
-                        catch {}
+                        void fs.promises.rm(tmp, { force: true }).catch(() => undefined);
                     }
                 }
                 return buf;
@@ -289,6 +319,7 @@ export class SuperQQShowAssetCache {
         }
         finally {
             clearTimeout(timer);
+            this.activeControllers.delete(controller);
         }
     }
 

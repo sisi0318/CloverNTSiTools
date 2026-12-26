@@ -3,7 +3,7 @@ import type { RendererFeature } from "./features/types";
 
 import { page } from "clover:renderer";
 import { DEFAULT_CONFIG, PLUGIN_NAME } from "../shared";
-import { rendererLog, siToolsApi } from "./bridge-client";
+import { disposeRendererBridge, rendererLog, siToolsApi } from "./bridge-client";
 import { AiVoiceRendererFeature } from "./features/ai-voice";
 import {
     ForwardAvatarRendererFeature,
@@ -30,6 +30,7 @@ import { GroupPollDetailDialog } from "./ui/group-poll-detail-dialog";
 import { installMessageContextObserver } from "./ui/message-target";
 import { registerSiToolsSettingsPage } from "./ui/settings-page";
 import { disposeSynthIdDialogHost } from "./ui/synthid-dialog";
+import { disposeMessageDomHub } from "./utils/message-observer";
 
 function shouldSkipChatFeatures(kind: string, url: string): boolean {
     if (kind === "setting" || kind === "login" || kind === "profile") {
@@ -59,6 +60,8 @@ export function initRenderer(): () => void {
             unregisterSettings();
             disposeSynthIdDialogHost();
             disposeDockManager();
+            disposeMessageDomHub();
+            disposeRendererBridge();
         };
     }
 
@@ -139,6 +142,8 @@ export function initRenderer(): () => void {
             disposeSynthIdDialogHost();
             disposeDockManager();
             stopEarlyCtxObserver();
+            disposeMessageDomHub();
+            disposeRendererBridge();
             return;
         }
         for (const feature of activeFeatures.toReversed()) {
@@ -151,6 +156,8 @@ export function initRenderer(): () => void {
         disposeSynthIdDialogHost();
         disposeDockManager();
         stopEarlyCtxObserver();
+        disposeMessageDomHub();
+        disposeRendererBridge();
     };
 
     const bootstrap = async (): Promise<void> => {

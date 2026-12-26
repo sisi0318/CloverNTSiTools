@@ -119,6 +119,10 @@ class TemplateRegistry {
         return this.dynamicTemplates.has(`${app};${view}`);
     }
 
+    clearDynamicTemplates(): void {
+        this.dynamicTemplates.clear();
+    }
+
     resolve(app: string, view: string): { key: string; template: RichUiTemplate } | null {
         const exactKey = `${app};${view}`;
         const dynExact = this.dynamicTemplates.get(exactKey);

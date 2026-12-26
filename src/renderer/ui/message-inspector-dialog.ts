@@ -759,6 +759,13 @@ class MessageInspectorDialogHost {
     }
 
     dispose(): void {
+        this.loadSeq += 1;
+        if (this.bodyEl) {
+            for (const img of this.bodyEl.querySelectorAll("img")) {
+                img.removeAttribute("src");
+            }
+            this.bodyEl.replaceChildren();
+        }
         this.dockHandle?.destroy();
         this.dockHandle = null;
         this.dialogEl?.close();
@@ -784,6 +791,13 @@ class MessageInspectorDialogHost {
         if (this.dialogEl && this.dialogEl.isConnected) {
             return;
         }
+        if (this.dockHandle) {
+            this.dockHandle.destroy();
+            this.dockHandle = null;
+        }
+        this.dialogEl?.remove();
+        this.dialogEl = null;
+        this.bodyEl = null;
 
         const dialog = document.createElement("dialog");
         dialog.className = "sitools-inspector-dialog";
@@ -854,7 +868,12 @@ class MessageInspectorDialogHost {
             closeButton: closeBtn,
         });
         dialog.addEventListener("close", () => {
+            this.loadSeq += 1;
             this.dockHandle?.notifyClosed();
+            for (const img of body.querySelectorAll("img")) {
+                img.removeAttribute("src");
+            }
+            body.replaceChildren();
         });
     }
 

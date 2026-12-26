@@ -800,8 +800,20 @@ export class NativeEmojiPanelBridge {
             }
 
             let pendingRaf = 0;
+            let mo: MutationObserver | null = null;
             const scheduleScan = (): void => {
                 if (pendingRaf || !this.enabled) {
+                    return;
+                }
+                // 若内层 .sticker-panel 已被绑定，立即断开外层容器（如 .expression-panel）的冗余子树观察器
+                if (
+                    !this.boundPanels.has(candidateEl)
+                    && candidateEl.querySelector("[data-sitools-native-panel=\"1\"]")
+                ) {
+                    mo?.disconnect();
+                    if (this.watchedContainers.get(candidateEl) === mo) {
+                        this.watchedContainers.delete(candidateEl);
+                    }
                     return;
                 }
                 // 已绑定且挂载完整时不再重复重建，避免打断点击事件
@@ -822,7 +834,11 @@ export class NativeEmojiPanelBridge {
                 });
             };
 
-            const mo = new MutationObserver(scheduleScan);
+            const prevMo = this.watchedContainers.get(candidateEl);
+            if (prevMo) {
+                prevMo.disconnect();
+            }
+            mo = new MutationObserver(scheduleScan);
             mo.observe(candidateEl, {
                 attributes: true,
                 attributeFilter: ["style", "class", "hidden"],
@@ -838,8 +854,10 @@ export class NativeEmojiPanelBridge {
                     this.pendingRafs.delete(pendingRaf);
                     pendingRaf = 0;
                 }
-                mo.disconnect();
-                this.watchedContainers.delete(candidateEl);
+                mo?.disconnect();
+                if (this.watchedContainers.get(candidateEl) === mo) {
+                    this.watchedContainers.delete(candidateEl);
+                }
                 const bound = this.boundPanels.get(candidateEl);
                 if (bound) {
                     bound.cleanup();
@@ -895,6 +913,12 @@ export class NativeEmojiPanelBridge {
     private scanVisiblePanels(allowDiagnosticLog: boolean): void {
         if (!this.enabled) {
             return;
+        }
+        for (const [el, mo] of [...this.watchedContainers.entries()]) {
+            if (!el.isConnected) {
+                mo.disconnect();
+                this.watchedContainers.delete(el);
+            }
         }
         for (const [el, bound] of [...this.boundPanels.entries()]) {
             if (!el.isConnected || !bound.tabBarEl.isConnected) {
@@ -1070,6 +1094,14 @@ export class NativeEmojiPanelBridge {
             tabBarEl.classList.remove("sitools-native-tabbar-scroll");
             overlayEl.removeEventListener("mousedown", stopOverlayDown);
             overlayEl.removeEventListener("pointerdown", stopOverlayDown);
+            for (const img of tabsWrap.querySelectorAll("img")) {
+                img.removeAttribute("src");
+            }
+            for (const img of bodyEl.querySelectorAll("img")) {
+                img.removeAttribute("src");
+            }
+            tabsWrap.replaceChildren();
+            bodyEl.replaceChildren();
             tabsWrap.remove();
             overlayEl.remove();
             delete panelEl.dataset.sitoolsNativePanel;
@@ -1291,6 +1323,13 @@ export class NativeEmojiPanelBridge {
         if (!activePack) {
             restoreHiddenNativeContent(bound);
             bound.overlayEl.hidden = true;
+            if (bound.renderedOverlayPackId !== 0 || bound.bodyEl.childElementCount > 0) {
+                for (const img of bound.bodyEl.querySelectorAll("img")) {
+                    img.removeAttribute("src");
+                }
+                bound.bodyEl.replaceChildren();
+                bound.renderedOverlayPackId = 0;
+            }
             return;
         }
 
@@ -1343,6 +1382,9 @@ export class NativeEmojiPanelBridge {
             const frag = document.createDocumentFragment();
             for (const item of activePack.imgs) {
                 frag.append(createOverlayStickerTile(activePack, item, handleSent));
+            }
+            for (const img of bound.bodyEl.querySelectorAll("img")) {
+                img.removeAttribute("src");
             }
             grid.append(frag);
             bound.bodyEl.replaceChildren(grid);

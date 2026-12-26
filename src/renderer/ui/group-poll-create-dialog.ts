@@ -530,6 +530,7 @@ export class GroupPollCreateDialog {
     close(): void {
         this.sessionSeq += 1;
         this.submitting = false;
+        this.bodyEl?.replaceChildren();
         if (this.dialogEl?.open) {
             this.dialogEl.close();
         }
@@ -573,9 +574,15 @@ export class GroupPollCreateDialog {
                 kinds: ["main", "chat", "guild"],
             });
         }
-        if (this.dialogEl) {
+        if (this.dialogEl && this.dialogEl.isConnected) {
             return;
         }
+        if (this.dockHandle) {
+            this.dockHandle.destroy();
+            this.dockHandle = null;
+        }
+        this.dialogEl?.remove();
+        this.dialogEl = null;
 
         const dialog = document.createElement("dialog");
         dialog.className = "sitools-poll-create-dialog";
@@ -635,6 +642,12 @@ export class GroupPollCreateDialog {
         footer.append(cancelBtn, submitBtn);
         shell.append(topbar, bodyEl, footer);
         dialog.append(shell);
+        dialog.addEventListener("close", () => {
+            this.sessionSeq += 1;
+            this.submitting = false;
+            this.bodyEl?.replaceChildren();
+            this.dockHandle?.notifyClosed();
+        });
         document.body.append(dialog);
         this.dialogEl = dialog;
 

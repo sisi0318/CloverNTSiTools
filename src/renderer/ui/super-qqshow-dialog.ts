@@ -660,6 +660,18 @@ export class SuperQQShowDialog {
         this.loadToken += 1;
         this.profileToken += 1;
         this.destroyRenderers();
+        this.cached2dBundle = null;
+        this.cached2dBundleUin = "";
+        this.currentProfile = null;
+        this.currentOpenNativeProfile = null;
+        this.dressDrawerOpen = false;
+        if (this.avatarImg) {
+            this.avatarImg.removeAttribute("src");
+        }
+        if (this.dressDrawer) {
+            this.dressDrawer.hidden = true;
+            this.dressDrawer.replaceChildren();
+        }
         if (this.dialog?.open) {
             this.dialog.close();
         }
@@ -1024,12 +1036,24 @@ export class SuperQQShowDialog {
             this.spinePlayer = null;
         }
         this.currentStaticDataUrl = "";
+        if (this.stageContent) {
+            for (const img of this.stageContent.querySelectorAll("img")) {
+                img.removeAttribute("src");
+            }
+            for (const canvas of this.stageContent.querySelectorAll("canvas")) {
+                canvas.width = 0;
+                canvas.height = 0;
+            }
+            this.stageContent.replaceChildren();
+        }
+        if (this.railEl) {
+            this.railEl.hidden = true;
+            this.railEl.replaceChildren();
+        }
     }
 
     private showStageMessage(text: string, loading = false): void {
         this.destroyRenderers();
-        this.stageContent.replaceChildren();
-        this.railEl.hidden = true;
         this.dressDrawer.hidden = true;
         this.dressDrawerOpen = false;
         this.exportBtn.disabled = true;

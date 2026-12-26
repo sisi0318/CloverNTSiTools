@@ -140,16 +140,21 @@ export class SuperQQShowFeature implements MainFeature {
 
     private env!: MainFeatureEnv;
     private cache!: SuperQQShowAssetCache;
+    private disposed = false;
+    private sweepTimer: ReturnType<typeof setInterval> | null = null;
     private readonly profileCache = new Map<string, CachedProfileEntry>();
     private readonly aioAvatarCache = new Map<string, CachedAioAvatarMeta>();
     private readonly aioInflight = new Map<string, Promise<Omit<SuperQQShowAioAvatarEntry, "imageDataUrl">>>();
 
     init(env: MainFeatureEnv): void {
         this.env = env;
+        this.disposed = false;
         const { ctx } = env;
 
         const cacheDir = path.join(ctx.dataDir, "super-qqshow-cache");
         this.cache = new SuperQQShowAssetCache(cacheDir);
+        this.sweepTimer = setInterval(() => this.pruneExpiredCaches(Date.now()), 120_000);
+        this.sweepTimer.unref?.();
 
         ctx.bridge.handle(
             BRIDGE_RPC.GET_SUPER_QQSHOW_PROFILE,
@@ -203,9 +208,29 @@ export class SuperQQShowFeature implements MainFeature {
     }
 
     dispose(): void {
+        this.disposed = true;
+        if (this.sweepTimer) {
+            clearInterval(this.sweepTimer);
+            this.sweepTimer = null;
+        }
+        this.cache?.dispose();
         this.profileCache.clear();
         this.aioAvatarCache.clear();
         this.aioInflight.clear();
+    }
+
+    private pruneExpiredCaches(now: number): void {
+        for (const [k, v] of [...this.profileCache.entries()]) {
+            if (now - v.fetchedAt > PROFILE_CACHE_TTL_MS) {
+                this.profileCache.delete(k);
+            }
+        }
+        for (const [k, v] of [...this.aioAvatarCache.entries()]) {
+            const ttl = v.entry.show ? AIO_AVATAR_POSITIVE_TTL_MS : AIO_AVATAR_NEGATIVE_TTL_MS;
+            if (now - v.fetchedAt > ttl) {
+                this.aioAvatarCache.delete(k);
+            }
+        }
     }
 
     private async resolveTargetIdentity(
@@ -414,16 +439,20 @@ export class SuperQQShowFeature implements MainFeature {
             profile2d,
         };
 
-        if (ok) {
+        if (ok && !this.disposed) {
+            const now = Date.now();
+            this.pruneExpiredCaches(now);
+            this.profileCache.delete(uin);
             this.profileCache.set(uin, {
-                fetchedAt: Date.now(),
+                fetchedAt: now,
                 result,
             });
-            if (this.profileCache.size > 120) {
+            while (this.profileCache.size > 60) {
                 const oldestKey = this.profileCache.keys().next().value;
-                if (oldestKey) {
-                    this.profileCache.delete(oldestKey);
+                if (!oldestKey) {
+                    break;
                 }
+                this.profileCache.delete(oldestKey);
             }
         }
 
@@ -431,12 +460,19 @@ export class SuperQQShowFeature implements MainFeature {
     }
 
     private putAioAvatarCache(meta: Omit<SuperQQShowAioAvatarEntry, "imageDataUrl">): void {
+        if (this.disposed) {
+            return;
+        }
+        const now = Date.now();
         this.aioAvatarCache.delete(meta.uin);
         this.aioAvatarCache.set(meta.uin, {
-            fetchedAt: Date.now(),
+            fetchedAt: now,
             entry: meta,
         });
-        while (this.aioAvatarCache.size > AIO_AVATAR_CACHE_MAX) {
+        if (this.aioAvatarCache.size > 1000) {
+            this.pruneExpiredCaches(now);
+        }
+        while (this.aioAvatarCache.size > 1000) {
             const oldestKey = this.aioAvatarCache.keys().next().value;
             if (!oldestKey) {
                 break;
@@ -455,6 +491,9 @@ export class SuperQQShowFeature implements MainFeature {
             this.aioAvatarCache.delete(uin);
             return null;
         }
+        // Touch LRU order
+        this.aioAvatarCache.delete(uin);
+        this.aioAvatarCache.set(uin, cached);
         return cached.entry;
     }
 
@@ -616,10 +655,12 @@ export class SuperQQShowFeature implements MainFeature {
         for (let i = 0; i < toQuery.length; i += AIO_BATCH_CHUNK_SIZE) {
             const chunk = toQuery.slice(i, i + AIO_BATCH_CHUNK_SIZE);
             const resolvers = new Map<string, (meta: Omit<SuperQQShowAioAvatarEntry, "imageDataUrl">) => void>();
+            const ownPromises = new Map<string, Promise<Omit<SuperQQShowAioAvatarEntry, "imageDataUrl">>>();
             for (const t of chunk) {
                 const p = new Promise<Omit<SuperQQShowAioAvatarEntry, "imageDataUrl">>(resolve => {
                     resolvers.set(t.uin, resolve);
                 });
+                ownPromises.set(t.uin, p);
                 this.aioInflight.set(t.uin, p);
             }
 
@@ -640,7 +681,9 @@ export class SuperQQShowFeature implements MainFeature {
                 })
                 .finally(() => {
                     for (const t of chunk) {
-                        this.aioInflight.delete(t.uin);
+                        if (this.aioInflight.get(t.uin) === ownPromises.get(t.uin)) {
+                            this.aioInflight.delete(t.uin);
+                        }
                     }
                 });
 
@@ -779,11 +822,21 @@ export class SuperQQShowFeature implements MainFeature {
         const failedItems: string[] = [];
         const itemPkgs: SpinePackageFiles[] = [];
 
-        await Promise.all(
-            items.map(async item => {
+        // 限制单次 2D 装扮下载与解压并发度（最多 4 路），避免多件 ZIP 同时解压产生瞬时大内存峰值
+        const ITEM_CONCURRENCY = 4;
+        let nextItemIdx = 0;
+        const worker = async (): Promise<void> => {
+            while (nextItemIdx < items.length) {
+                if (this.disposed) {
+                    return;
+                }
+                const item = items[nextItemIdx++];
+                if (!item) {
+                    continue;
+                }
                 const itemId = (item.itemId ?? "").trim();
                 if (!itemId || !SAFE_SEGMENT_ID_RE.test(itemId)) {
-                    return;
+                    continue;
                 }
                 const cleanAigcId = typeof item.aigcId === "string" ? item.aigcId.trim() : "";
                 const validAigcId = isSafeAigcId(cleanAigcId) ? cleanAigcId : "";
@@ -799,7 +852,7 @@ export class SuperQQShowFeature implements MainFeature {
 
                 if (!itemBuf) {
                     failedItems.push(itemId);
-                    return;
+                    continue;
                 }
 
                 const files = unzipBuffer(itemBuf);
@@ -809,7 +862,7 @@ export class SuperQQShowFeature implements MainFeature {
                     ?? [...files.entries()].find(([k]) => k.endsWith(".atlas"))?.[1];
                 if (!dressJsonBuf || !dressAtlasBuf) {
                     failedItems.push(itemId);
-                    return;
+                    continue;
                 }
 
                 const pngs = new Map<string, Buffer>();
@@ -855,7 +908,14 @@ export class SuperQQShowFeature implements MainFeature {
                     atlasText: dressAtlasBuf.toString("utf8"),
                     pngs,
                 });
-            }),
+            }
+        };
+
+        await Promise.all(
+            Array.from(
+                { length: Math.min(ITEM_CONCURRENCY, Math.max(1, items.length)) },
+                () => worker(),
+            ),
         );
 
         try {
