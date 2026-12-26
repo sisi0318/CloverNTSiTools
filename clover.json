@@ -3,7 +3,7 @@
   "type": "js",
   "version": "0.1.0",
   "author": "sisi0318",
-  "description": "基于 CloverNT 的 QQNT 实用工具集插件（群头衔、商城表情下载、群 AI 语音、群打卡与待办、消息查验、文件直链等）",
+  "description": "QQNT 综合增强工具集：内嵌 QQ 空间与空友爱看、手机卡片与群投票、16 平台链接预览、SynthID 检测、非标语音修复与小视频优先、商城表情、群管理及可定制浮窗菜单",
   "format": "esm",
   "entry": "main.js",
   "rendererEntry": "renderer.js"

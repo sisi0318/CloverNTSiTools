@@ -180,7 +180,7 @@ export function registerSiToolsSettingsPage(): () => void {
         id: `${PLUGIN_NAME}:settings`,
         plugin: PLUGIN_NAME,
         title: PLUGIN_NAME,
-        description: "QQNT 实用工具集",
+        description: "QQ 空间、手机卡片、多平台预览、SynthID、语音/视频增强与群管理工具集",
         icon: PLUGIN_LOGO_SVG,
         placement: "panel",
         order: 20,
@@ -729,7 +729,7 @@ export function registerSiToolsSettingsPage(): () => void {
                 const mediaToolsGroup = group("文件直链、语音与视频工具", [
                     row({
                         title: "修复非标准语音消息播放",
-                        tip: "自动兼容 WAV（含 JUNK 头）、MP3、OGG、M4A、FLAC、WebM、裸 SILK 等非标透传语音，原生气泡直接点击播放",
+                        tip: "自动兼容 WAV、MP3、OGG、M4A、AAC、FLAC、WebM、AMR 及裸 SILK 等非标语音，原生气泡直接点击播放",
                         wrapTip: true,
                         tail: toggle({
                             checked: mt.enabled && mt.fixNonStandardVoice,
@@ -749,7 +749,7 @@ export function registerSiToolsSettingsPage(): () => void {
                     }),
                     row({
                         title: "发视频优先转为小视频",
-                        tip: "兼容 MP4 视频自动以小视频发送，超大或不兼容格式自动回退文件；按住 Shift 点击发送可临时走文件",
+                        tip: "兼容 MP4 视频自动以小视频发送，超大或不兼容格式自动回退文件；按住 Shift 点击发送可临时走原文件",
                         wrapTip: true,
                         tail: toggle({
                             checked: mt.enabled && mt.preferShortVideo,
@@ -806,6 +806,7 @@ export function registerSiToolsSettingsPage(): () => void {
                     }),
                     row({
                         title: "右键语音「转文字 / 保存音频」",
+                        tip: "支持语音转文字，保存音频时自动识别真实格式后缀",
                         tail: toggle({
                             checked: mt.enabled && mt.contextMenuVoiceTools,
                             onChange: contextMenuVoiceTools => {
@@ -827,6 +828,7 @@ export function registerSiToolsSettingsPage(): () => void {
                 const forwardBuilderGroup = group("合并转发增强", [
                     row({
                         title: "工具栏「构造合并转发」按钮",
+                        tip: "自定义发言人、昵称与消息内容构造合并转发卡片",
                         tail: toggle({
                             checked: fb.enabled,
                             onChange: enabled => {
@@ -853,6 +855,7 @@ export function registerSiToolsSettingsPage(): () => void {
                 const messageInspectorGroup = group("消息原始信息", [
                     row({
                         title: "右键消息「查看原始信息」",
+                        tip: "解析消息结构、媒体链接、MD5 与原始 JSON 数据",
                         tail: toggle({
                             checked: mi.enabled,
                             onChange: enabled => {
@@ -986,7 +989,7 @@ export function registerSiToolsSettingsPage(): () => void {
                 const qzoneRecomGroup = group("QQ 空间 & 空友爱看", [
                     row({
                         title: "启用 QQ 空间 / 空友爱看",
-                        tip: "空友爱看与好友动态浏览及互动（快捷键 Alt+Q）",
+                        tip: "内嵌空友爱看、好友动态、空间回忆、亲密空间、话题广场与留言板（快捷键 Alt+Q）",
                         tail: toggle({
                             checked: qr.enabled,
                             onChange: enabled => {
@@ -1325,7 +1328,7 @@ export function registerSiToolsSettingsPage(): () => void {
                 const linkCardsBody: HTMLElement[] = [
                     row({
                         title: "启用链接预览卡片",
-                        tip: "支持普通链接、Markdown 与小程序分享卡片",
+                        tip: "自动解析 16 个主流平台的普通链接、Markdown 及图文/音乐/小程序分享卡片",
                         tail: toggle({
                             checked: lc.enabled,
                             onChange: enabled => {
@@ -1907,8 +1910,8 @@ export function registerSiToolsSettingsPage(): () => void {
 
                 const templateCardsGroup = group("手机 QQ 卡片渲染引擎", [
                     row({
-                        title: "启用 RichUI 卡片渲染",
-                        tip: "还原投票、PK、群活动、图片卡等新版卡片",
+                        title: "启用手机 QQ 卡片渲染",
+                        tip: "还原新版群投票、PK、群活动、图片卡等手机端卡片",
                         tail: toggle({
                             checked: tc.enabled,
                             onChange: enabled => {
@@ -1918,7 +1921,7 @@ export function registerSiToolsSettingsPage(): () => void {
                     }),
                     row({
                         title: "接管普通分享卡片",
-                        tip: "用轻量 DOM 渲染图文、小程序、名片、视频卡",
+                        tip: "以轻量原生样式渲染图文、小程序、名片与视频分享卡片",
                         disabled: !tc.enabled,
                         tail: toggle({
                             checked: tc.takeoverCommonCards,
@@ -1930,7 +1933,7 @@ export function registerSiToolsSettingsPage(): () => void {
                     }),
                     row({
                         title: "未知 / 失败卡片自动兜底",
-                        tip: "PC 无法显示的 Ark 自动提取为图文卡片",
+                        tip: "PC 无法直接显示的卡片自动提取为可读图文卡片",
                         disabled: !tc.enabled,
                         tail: toggle({
                             checked: tc.fallbackUnsupportedArk,
@@ -1984,10 +1987,10 @@ export function registerSiToolsSettingsPage(): () => void {
                     },
                 });
 
-                const superQQShowGroup = group("新版 2D QQ 秀 (Spine 4.2)", [
+                const superQQShowGroup = group("新版 2D QQ 秀", [
                     row({
                         title: "启用 2D QQ 秀",
-                        tip: "默认关闭；开启后支持 2D Spine 4.2 实时动效查看、官方高清图导出与聊天形象替换",
+                        tip: "默认关闭；开启后支持聊天形象替换、动效名片查看与高清形象导出",
                         tail: toggle({
                             checked: sqs.enabled,
                             onChange: enabled => {
@@ -2009,7 +2012,7 @@ export function registerSiToolsSettingsPage(): () => void {
                     }),
                     row({
                         title: "聊天头像播放 2D 动效",
-                        tip: "仅对可视区消息通过共享单 WebGL 播放 Spine 4.2 动效，滚出或隐藏时自动暂停",
+                        tip: "仅对当前可见消息播放动效，滚出屏幕或隐藏窗口时自动暂停以节省内存",
                         disabled: !sqs.enabled || !sqs.replaceChatAvatar,
                         tail: toggle({
                             checked: sqs.animateChatAvatar,
@@ -2057,7 +2060,7 @@ export function registerSiToolsSettingsPage(): () => void {
                     }),
                     row({
                         title: "打开时自动播放动画",
-                        tip: "收折或关闭弹窗会自动暂停并释放 WebGL 显存",
+                        tip: "收折或关闭弹窗时自动暂停动画并释放显存",
                         disabled: !sqs.enabled,
                         tail: toggle({
                             checked: sqs.autoPlayAnimation,
@@ -2069,7 +2072,7 @@ export function registerSiToolsSettingsPage(): () => void {
                     }),
                     row({
                         title: "本地资产缓存",
-                        tip: "已下载的 2D .sasset 与形象首帧图缓存在本地磁盘（上限 300 MB）",
+                        tip: "缓存已下载的 2D 形象素材与首帧图（磁盘上限 300 MB）",
                         disabled: !sqs.enabled,
                         tail: sqsCacheBtn,
                     }),
