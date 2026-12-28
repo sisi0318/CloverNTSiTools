@@ -136,7 +136,7 @@ export const BRIDGE_RPC = {
     GET_GROUP_ALBUM_MEDIAS: "getGroupAlbumMedias",
     CREATE_GROUP_ALBUM: "createGroupAlbum",
     DELETE_GROUP_ALBUM: "deleteGroupAlbum",
-    // 群聊徽章增强（群荣誉火花 / 会员铭牌 / 炫彩头衔）
+    // 群聊徽章增强（群荣誉火花 / 会员铭牌）
     BATCH_GET_GROUP_MEMBER_BADGES: "batchGetGroupMemberBadges",
     // 第三方图片查看器替换
     BYPASS_IMAGE_VIEWER_ONCE: "bypassImageViewerOnce",

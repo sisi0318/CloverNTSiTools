@@ -839,18 +839,6 @@ export function registerSiToolsSettingsPage(): () => void {
                         }),
                     }),
                     row({
-                        title: "炫彩群头衔底图",
-                        tip: "叠加 SVIP / 大会员头衔动效底图",
-                        disabled: !gb.enabled,
-                        tail: toggle({
-                            checked: gb.richTitleBg,
-                            disabled: !gb.enabled,
-                            onChange: richTitleBg => {
-                                void applyPatch({ groupBadges: { richTitleBg } });
-                            },
-                        }),
-                    }),
-                    row({
                         title: "会员铭牌与挂饰",
                         tip: "VIP / SVIP / 大会员铭牌及扩展挂饰",
                         disabled: !gb.enabled,

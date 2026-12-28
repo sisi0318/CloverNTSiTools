@@ -92,97 +92,6 @@ html.${PAUSED_ROOT_CLASS} .${BADGE_HOST_CLASS},
 .${BADGE_HOST_CLASS}.${OFFSCREEN_CLASS} {
     visibility: hidden;
 }
-html.${PAUSED_ROOT_CLASS} .user-name .group-member-label[data-sitools-rich-title] {
-    background-image: none !important;
-}
-
-/* 手机 QQ 9.3.95 官方 SVIP (1) / 大会员 (2) 炫彩群等级头衔底图 */
-.user-name .group-member-label[data-sitools-rich-title] {
-    color: #ffffff !important;
-    background-size: 100% 100% !important;
-    background-repeat: no-repeat !important;
-    background-position: center !important;
-    text-shadow: 0 0.5px 1px rgba(0, 0, 0, 0.22);
-}
-.user-name .group-member-label[data-sitools-rich-title] * {
-    color: inherit !important;
-}
-
-/* SVIP (richTitleLevel = 1) 浅色 */
-.user-name .group-member-label[data-sitools-rich-title="1"].q-tag--orange {
-    background-image: url("https://tianquan.gtimg.cn/shoal/vaclient/groupinteract-aio-250915-1-0-1.png") !important;
-}
-.user-name .group-member-label[data-sitools-rich-title="1"].q-tag--blue,
-.user-name .group-member-label[data-sitools-rich-title="1"].q-tag--green,
-.user-name .group-member-label[data-sitools-rich-title="1"].q-tag--cyan {
-    background-image: url("https://tianquan.gtimg.cn/shoal/vaclient/groupinteract-aio-250915-1-0-2.png") !important;
-}
-.user-name .group-member-label[data-sitools-rich-title="1"].q-tag--purple {
-    background-image: url("https://tianquan.gtimg.cn/shoal/vaclient/groupinteract-aio-250915-1-0-3.png") !important;
-}
-.user-name .group-member-label[data-sitools-rich-title="1"].q-tag--grey {
-    background-image: url("https://tianquan.gtimg.cn/shoal/vaclient/groupinteract-aio-250915-1-0-4.png") !important;
-}
-
-/* SVIP (richTitleLevel = 1) 深色 */
-body[q-theme="dark"] .user-name .group-member-label[data-sitools-rich-title="1"].q-tag--orange,
-body.q-theme-tokens-dark .user-name .group-member-label[data-sitools-rich-title="1"].q-tag--orange {
-    background-image: url("https://tianquan.gtimg.cn/shoal/vaclient/groupinteract-aio-250915-1-1-1.png") !important;
-}
-body[q-theme="dark"] .user-name .group-member-label[data-sitools-rich-title="1"].q-tag--blue,
-body.q-theme-tokens-dark .user-name .group-member-label[data-sitools-rich-title="1"].q-tag--blue,
-body[q-theme="dark"] .user-name .group-member-label[data-sitools-rich-title="1"].q-tag--green,
-body.q-theme-tokens-dark .user-name .group-member-label[data-sitools-rich-title="1"].q-tag--green,
-body[q-theme="dark"] .user-name .group-member-label[data-sitools-rich-title="1"].q-tag--cyan,
-body.q-theme-tokens-dark .user-name .group-member-label[data-sitools-rich-title="1"].q-tag--cyan {
-    background-image: url("https://tianquan.gtimg.cn/shoal/vaclient/groupinteract-aio-250915-1-1-2.png") !important;
-}
-body[q-theme="dark"] .user-name .group-member-label[data-sitools-rich-title="1"].q-tag--purple,
-body.q-theme-tokens-dark .user-name .group-member-label[data-sitools-rich-title="1"].q-tag--purple {
-    background-image: url("https://tianquan.gtimg.cn/shoal/vaclient/groupinteract-aio-250915-1-1-3.png") !important;
-}
-body[q-theme="dark"] .user-name .group-member-label[data-sitools-rich-title="1"].q-tag--grey,
-body.q-theme-tokens-dark .user-name .group-member-label[data-sitools-rich-title="1"].q-tag--grey {
-    background-image: url("https://tianquan.gtimg.cn/shoal/vaclient/groupinteract-aio-250915-1-1-4.png") !important;
-}
-
-/* 大会员 (richTitleLevel = 2) 浅色 */
-.user-name .group-member-label[data-sitools-rich-title="2"].q-tag--orange {
-    background-image: url("https://tianquan.gtimg.cn/shoal/vaclient/groupinteract-aio-250915-2-0-1.png") !important;
-}
-.user-name .group-member-label[data-sitools-rich-title="2"].q-tag--blue,
-.user-name .group-member-label[data-sitools-rich-title="2"].q-tag--green,
-.user-name .group-member-label[data-sitools-rich-title="2"].q-tag--cyan {
-    background-image: url("https://tianquan.gtimg.cn/shoal/vaclient/groupinteract-aio-250915-2-0-2.png") !important;
-}
-.user-name .group-member-label[data-sitools-rich-title="2"].q-tag--purple {
-    background-image: url("https://tianquan.gtimg.cn/shoal/vaclient/groupinteract-aio-250915-2-0-3.png") !important;
-}
-.user-name .group-member-label[data-sitools-rich-title="2"].q-tag--grey {
-    background-image: url("https://tianquan.gtimg.cn/shoal/vaclient/groupinteract-aio-250915-2-0-4.png") !important;
-}
-
-/* 大会员 (richTitleLevel = 2) 深色 */
-body[q-theme="dark"] .user-name .group-member-label[data-sitools-rich-title="2"].q-tag--orange,
-body.q-theme-tokens-dark .user-name .group-member-label[data-sitools-rich-title="2"].q-tag--orange {
-    background-image: url("https://tianquan.gtimg.cn/shoal/vaclient/groupinteract-aio-250915-2-1-1.png") !important;
-}
-body[q-theme="dark"] .user-name .group-member-label[data-sitools-rich-title="2"].q-tag--blue,
-body.q-theme-tokens-dark .user-name .group-member-label[data-sitools-rich-title="2"].q-tag--blue,
-body[q-theme="dark"] .user-name .group-member-label[data-sitools-rich-title="2"].q-tag--green,
-body.q-theme-tokens-dark .user-name .group-member-label[data-sitools-rich-title="2"].q-tag--green,
-body[q-theme="dark"] .user-name .group-member-label[data-sitools-rich-title="2"].q-tag--cyan,
-body.q-theme-tokens-dark .user-name .group-member-label[data-sitools-rich-title="2"].q-tag--cyan {
-    background-image: url("https://tianquan.gtimg.cn/shoal/vaclient/groupinteract-aio-250915-2-1-2.png") !important;
-}
-body[q-theme="dark"] .user-name .group-member-label[data-sitools-rich-title="2"].q-tag--purple,
-body.q-theme-tokens-dark .user-name .group-member-label[data-sitools-rich-title="2"].q-tag--purple {
-    background-image: url("https://tianquan.gtimg.cn/shoal/vaclient/groupinteract-aio-250915-2-1-3.png") !important;
-}
-body[q-theme="dark"] .user-name .group-member-label[data-sitools-rich-title="2"].q-tag--grey,
-body.q-theme-tokens-dark .user-name .group-member-label[data-sitools-rich-title="2"].q-tag--grey {
-    background-image: url("https://tianquan.gtimg.cn/shoal/vaclient/groupinteract-aio-250915-2-1-4.png") !important;
-}
 `;
 
 interface CachedMemberEntry {
@@ -205,8 +114,6 @@ interface TrackedRow {
     inView: boolean;
     badgeHost: HTMLSpanElement | null;
     redNickEl: HTMLElement | null;
-    richTitleEl: HTMLElement | null;
-    richTitleLevel: number;
     badgeSig: string;
     disposed: boolean;
 }
@@ -268,7 +175,6 @@ function hasAnyDisplayFeature(cfg: GroupBadgesConfig): boolean {
         cfg.enabled
         && (
             cfg.groupHonor
-            || cfg.richTitleBg
             || cfg.vipNameplate
             || cfg.privilegeIcons
             || cfg.svipRedName
@@ -311,7 +217,6 @@ export class GroupBadgesRendererFeature implements RendererFeature {
             prevCfg.enabled !== nextCfg.enabled
             || prevCfg.groupHonor !== nextCfg.groupHonor
             || prevCfg.preferRichHonorIcon !== nextCfg.preferRichHonorIcon
-            || prevCfg.richTitleBg !== nextCfg.richTitleBg
             || prevCfg.vipNameplate !== nextCfg.vipNameplate
             || prevCfg.onlyWornVipBadges !== nextCfg.onlyWornVipBadges
             || prevCfg.privilegeIcons !== nextCfg.privilegeIcons
@@ -369,25 +274,6 @@ export class GroupBadgesRendererFeature implements RendererFeature {
         root.classList.toggle(PAUSED_ROOT_CLASS, Boolean(document.hidden));
     }
 
-    private syncRowRichTitleAttr(row: TrackedRow): void {
-        if (!row.richTitleEl) {
-            return;
-        }
-        if (!row.richTitleEl.isConnected) {
-            row.richTitleEl = null;
-            return;
-        }
-        if (row.inView && (row.richTitleLevel === 1 || row.richTitleLevel === 2)) {
-            const nextVal = String(row.richTitleLevel);
-            if (row.richTitleEl.dataset.sitoolsRichTitle !== nextVal) {
-                row.richTitleEl.dataset.sitoolsRichTitle = nextVal;
-            }
-        }
-        else if (row.richTitleEl.dataset.sitoolsRichTitle !== undefined) {
-            delete row.richTitleEl.dataset.sitoolsRichTitle;
-        }
-    }
-
     private syncRowVisibilityState(row: TrackedRow, inView: boolean): void {
         if (row.disposed || row.inView === inView) {
             return;
@@ -396,7 +282,6 @@ export class GroupBadgesRendererFeature implements RendererFeature {
         if (row.badgeHost && row.badgeHost.isConnected) {
             row.badgeHost.classList.toggle(OFFSCREEN_CLASS, !inView);
         }
-        this.syncRowRichTitleAttr(row);
     }
 
     private startObserving(): void {
@@ -523,8 +408,6 @@ export class GroupBadgesRendererFeature implements RendererFeature {
                 inView: true,
                 badgeHost: null,
                 redNickEl: null,
-                richTitleEl: null,
-                richTitleLevel: 0,
                 badgeSig: "",
                 disposed: false,
             };
@@ -603,13 +486,6 @@ export class GroupBadgesRendererFeature implements RendererFeature {
             }
             row.redNickEl = null;
         }
-        if (row.richTitleEl) {
-            if (row.richTitleEl.isConnected) {
-                delete row.richTitleEl.dataset.sitoolsRichTitle;
-            }
-            row.richTitleEl = null;
-        }
-        row.richTitleLevel = 0;
         row.badgeSig = "";
     }
 
@@ -669,9 +545,6 @@ export class GroupBadgesRendererFeature implements RendererFeature {
             vipLabel: flags.wantVip
                 ? incoming.vipLabel
                 : (prevValid?.profile.vipLabel ?? incoming.vipLabel),
-            richTitleLevel: flags.wantHonor
-                ? (incoming.richTitleLevel ?? 0)
-                : (prevValid?.profile.richTitleLevel ?? 0),
             honors: flags.wantHonor
                 ? incoming.honors
                 : (prevValid?.profile.honors ?? []),
@@ -713,7 +586,7 @@ export class GroupBadgesRendererFeature implements RendererFeature {
             return true;
         }
         const cfg = this.config;
-        if ((cfg.groupHonor || cfg.richTitleBg) && entry.honorRichMode !== cfg.preferRichHonorIcon) {
+        if (cfg.groupHonor && entry.honorRichMode !== cfg.preferRichHonorIcon) {
             return true;
         }
         if ((cfg.vipNameplate || cfg.svipRedName) && entry.vipWornMode !== cfg.onlyWornVipBadges) {
@@ -843,7 +716,7 @@ export class GroupBadgesRendererFeature implements RendererFeature {
         this.pendingByGroup.clear();
 
         const flags = {
-            wantHonor: this.config.groupHonor || this.config.richTitleBg,
+            wantHonor: this.config.groupHonor,
             preferRichHonorIcon: this.config.preferRichHonorIcon,
             wantVip: this.config.vipNameplate || this.config.svipRedName,
             onlyWornVipBadges: this.config.onlyWornVipBadges,
@@ -1025,26 +898,6 @@ export class GroupBadgesRendererFeature implements RendererFeature {
         else if (row.redNickEl) {
             row.redNickEl.classList.remove(SVIP_RED_CLASS);
             row.redNickEl = null;
-        }
-
-        // 超级会员 / 大会员炫彩群等级头衔底图（滑出视口时移除属性以暂停 APNG 解码）
-        if (row.richTitleEl && !row.richTitleEl.isConnected) {
-            row.richTitleEl = null;
-        }
-        const titleLabelEl = userNameEl.querySelector<HTMLElement>(":scope > .group-member-label");
-        const richTitleLevel = this.config.richTitleBg ? (profile.richTitleLevel ?? 0) : 0;
-        if (titleLabelEl && (richTitleLevel === 1 || richTitleLevel === 2)) {
-            if (row.richTitleEl && row.richTitleEl !== titleLabelEl) {
-                delete row.richTitleEl.dataset.sitoolsRichTitle;
-            }
-            row.richTitleEl = titleLabelEl;
-            row.richTitleLevel = richTitleLevel;
-            this.syncRowRichTitleAttr(row);
-        }
-        else if (row.richTitleEl) {
-            delete row.richTitleEl.dataset.sitoolsRichTitle;
-            row.richTitleEl = null;
-            row.richTitleLevel = 0;
         }
 
         const items = this.collectVisibleItems(profile);

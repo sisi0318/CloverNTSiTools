@@ -57,8 +57,6 @@ export interface GroupBadgesConfig {
     groupHonor: boolean;
     /** 龙王/小火/大火按成员自身 richFlag 区分普通样式与会员炫彩动效样式 */
     preferRichHonorIcon: boolean;
-    /** 超级会员 / 大会员炫彩群等级头衔底图（按 richFlag bits 4..5 区分普通 / SVIP / 大会员） */
-    richTitleBg: boolean;
     /** 会员主铭牌与扩展铭牌（VIP / 年VIP / SVIP / 年SVIP / 大会员官方原图） */
     vipNameplate: boolean;
     /** 仅显示对方已佩戴/开启群聊展示的会员铭牌与徽章（对齐手机 QQ 规则，默认开启） */
@@ -245,7 +243,6 @@ export const DEFAULT_CONFIG: SiToolsConfig = {
         enabled: true,
         groupHonor: true,
         preferRichHonorIcon: true,
-        richTitleBg: true,
         vipNameplate: true,
         onlyWornVipBadges: true,
         privilegeIcons: false,
@@ -568,7 +565,6 @@ export function normalizeConfig(
                 gb.preferRichHonorIcon,
                 base.groupBadges.preferRichHonorIcon,
             ),
-            richTitleBg: asBool(gb.richTitleBg, base.groupBadges.richTitleBg),
             vipNameplate: asBool(gb.vipNameplate, base.groupBadges.vipNameplate),
             onlyWornVipBadges: asBool(
                 gb.onlyWornVipBadges,

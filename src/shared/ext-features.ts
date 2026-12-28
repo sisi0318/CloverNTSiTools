@@ -277,8 +277,6 @@ export interface GroupMemberBadgeProfile {
     isSvipOrBigClub: boolean;
     /** 会员类型标签（如 "年费超级会员 Lv.10" / "大会员 Lv.8"） */
     vipLabel?: string;
-    /** 群等级头衔炫彩样式等级（来自 richFlag bits 4..5：0 = 普通，1 = SVIP 炫彩，2 = 大会员炫彩） */
-    richTitleLevel?: 0 | 1 | 2;
     /** 群荣誉与群聊互动标识（龙王 / 群聊之火 / 群聊炽焰 / 快乐源泉 / 冒尖小春笋等） */
     honors: GroupBadgeIconItem[];
     /** 会员主铭牌 & 扩展铭牌 */

@@ -1391,9 +1391,6 @@ export class GroupBadgesFeature implements MainFeature {
                     }
 
                     const honorRec = honorMap.get(uin);
-                    const rawTitleRich = honorRec ? getHonorRichLevel(4, honorRec.richFlag) : 0;
-                    const richTitleLevel: 0 | 1 | 2 = rawTitleRich === 2 ? 2 : (rawTitleRich === 1 ? 1 : 0);
-
                     const honors = wantHonor && groupHonorOpen
                         ? this.buildHonorBadges(honorRec, Boolean(req.preferRichHonorIcon))
                         : [];
@@ -1403,7 +1400,6 @@ export class GroupBadgesFeature implements MainFeature {
                         uid: uid || undefined,
                         isSvipOrBigClub,
                         vipLabel: label || undefined,
-                        richTitleLevel,
                         honors,
                         vipBadges,
                         privileges,
