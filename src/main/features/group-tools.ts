@@ -1,15 +1,19 @@
 import type { GroupHonorMember, GroupInfo, GroupMemberInfo, MessageRecord } from "@clovernt/sdk";
 import type {
+    GetGroupInactiveMembersRequest,
+    GetGroupInactiveMembersResult,
     GetGroupOverviewRequest,
     GetGroupOverviewResult,
     GetGroupTodoRequest,
     GetGroupTodoResult,
     GroupAdminActionResult,
+    GroupAdminKickRequest,
     GroupAdminMuteRequest,
     GroupClockInRequest,
     GroupClockInResult,
     GroupHonorMemberItem,
     GroupHonorSnapshot,
+    GroupInactiveMemberItem,
     GroupShutUpMemberItem,
     GroupTodoMutationRequest,
     GroupTodoMutationResult,
@@ -156,6 +160,20 @@ export class GroupToolsFeature implements MainFeature {
             BRIDGE_RPC.GROUP_ADMIN_MUTE,
             async (req: GroupAdminMuteRequest): Promise<GroupAdminActionResult> =>
                 this.muteMember(req),
+            { exposure: "renderer" },
+        );
+
+        ctx.bridge.handle(
+            BRIDGE_RPC.GET_GROUP_INACTIVE_MEMBERS,
+            async (req: GetGroupInactiveMembersRequest): Promise<GetGroupInactiveMembersResult> =>
+                this.getInactiveMembers(req),
+            { exposure: "renderer" },
+        );
+
+        ctx.bridge.handle(
+            BRIDGE_RPC.GROUP_ADMIN_KICK,
+            async (req: GroupAdminKickRequest): Promise<GroupAdminActionResult> =>
+                this.kickMember(req),
             { exposure: "renderer" },
         );
     }
@@ -666,6 +684,115 @@ export class GroupToolsFeature implements MainFeature {
         catch (err) {
             const msg = formatGroupToolError(err, duration === 0 ? "解除禁言失败" : "设置禁言失败");
             ctx.logger.warn(`muteMember(${groupId}, ${targetUin}, ${duration}) failed: ${msg}`);
+            return { ok: false, error: msg };
+        }
+    }
+
+    private async getInactiveMembers(
+        req: GetGroupInactiveMembersRequest,
+    ): Promise<GetGroupInactiveMembersResult> {
+        const { ctx, refreshSelf } = this.env;
+        const groupId = normalizeNumericId(req?.groupId);
+        if (!groupId) {
+            return {
+                ok: false,
+                groupId: "",
+                groupName: "",
+                selfUin: "",
+                selfRole: "member",
+                totalCount: 0,
+                members: [],
+                error: "无效的群号",
+            };
+        }
+
+        try {
+            const [self, groupInfo, rawMembers] = await Promise.all([
+                refreshSelf(),
+                withTimeout<GroupInfo | null>(
+                    ctx.nt.group.getInfo(groupId, false),
+                    OVERVIEW_SUBCALL_TIMEOUT_MS,
+                    null,
+                ),
+                withTimeout<GroupMemberInfo[]>(
+                    ctx.nt.group.getMemberList(groupId, Boolean(req?.forceRefresh)),
+                    12_000,
+                    [],
+                ),
+            ]);
+
+            const selfRole: "owner" | "admin" | "member" = groupInfo?.isOwner
+                ? "owner"
+                : groupInfo?.isAdmin
+                    ? "admin"
+                    : "member";
+
+            const members: GroupInactiveMemberItem[] = [];
+            for (const m of rawMembers || []) {
+                const uin = normalizeNumericId(m.uin);
+                if (!uin) {
+                    continue;
+                }
+                const joinTime = Math.max(0, Number(m.joinTime) || 0);
+                const lastSpeakTime = Math.max(0, Number(m.lastSpeakTime) || 0);
+                // 若 lastSpeakTime 为 0 或小于等于入群时间（未发过言，部分内核会填 0 或 joinTime）
+                const neverSpoke = lastSpeakTime <= 0 || (joinTime > 0 && lastSpeakTime <= joinTime);
+                members.push({
+                    uin,
+                    uid: m.uid || "",
+                    nickname: (m.nickname || "").trim() || uin,
+                    card: (m.card || "").trim(),
+                    role: (m.role || "member").toLowerCase(),
+                    joinTime,
+                    lastSpeakTime,
+                    level: Math.max(0, Number(m.level) || 0),
+                    shutUpTimestamp: Math.max(0, Number(m.shutUpTimestamp) || 0),
+                    avatarUrl: m.avatarUrl || `https://q1.qlogo.cn/g?b=qq&nk=${uin}&s=100`,
+                    neverSpoke,
+                });
+            }
+
+            return {
+                ok: true,
+                groupId,
+                groupName: (groupInfo?.groupName || groupId).trim(),
+                selfUin: self.uin,
+                selfRole,
+                totalCount: members.length,
+                members,
+            };
+        }
+        catch (err) {
+            const msg = formatGroupToolError(err, "拉取群成员列表失败");
+            return {
+                ok: false,
+                groupId,
+                groupName: groupId,
+                selfUin: "",
+                selfRole: "member",
+                totalCount: 0,
+                members: [],
+                error: msg,
+            };
+        }
+    }
+
+    private async kickMember(
+        req: GroupAdminKickRequest,
+    ): Promise<GroupAdminActionResult> {
+        const { ctx } = this.env;
+        const groupId = normalizeNumericId(req?.groupId);
+        const targetUin = normalizeNumericId(req?.targetUin);
+        if (!groupId || !targetUin) {
+            return { ok: false, error: "无效的群号或目标 QQ 号" };
+        }
+        try {
+            await ctx.nt.group.kickMember(groupId, targetUin, Boolean(req?.rejectAddAgain), "");
+            return { ok: true, message: `已移出成员 ${targetUin}` };
+        }
+        catch (err) {
+            const msg = formatGroupToolError(err, "移出群成员失败");
+            ctx.logger.warn(`kickMember(${groupId}, ${targetUin}) failed: ${msg}`);
             return { ok: false, error: msg };
         }
     }

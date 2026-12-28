@@ -1,5 +1,7 @@
 import type {
     DeepPartial,
+    DetectedImageViewerItem,
+    ExternalImageViewerMode,
     FloatingDockEdge,
     FloatingWindowPlacement,
     GitHubLinkSettings,
@@ -22,6 +24,8 @@ import {
 import { rendererLog, siToolsApi } from "../bridge-client";
 import { isLinkPreviewProviderEnabled, LINK_PREVIEW_PROVIDERS } from "../link-preview";
 import { disposeDockManager } from "./dockable-dialog";
+import { KeywordAlertInboxDialog } from "./keyword-alert-inbox-dialog";
+import { PokeSettingsDialog } from "./poke-settings-dialog";
 import {
     closeSynthIdDialog,
     disposeSynthIdDialogHost,
@@ -169,6 +173,47 @@ body.q-theme-tokens-dark .sitools-ctx-cfg__seg-btn.is-active:not([data-mode="fla
     background: rgba(255, 255, 255, 0.16);
     color: #ffffff;
 }
+.sitools-iv-chips {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 6px;
+    padding: 4px 14px 10px;
+}
+.sitools-iv-chips__label {
+    font-size: 11.5px;
+    color: var(--text_secondary, #6b7280);
+    margin-right: 2px;
+}
+.sitools-iv-chip {
+    display: inline-flex;
+    align-items: center;
+    padding: 3px 9px;
+    border-radius: 999px;
+    border: 1px solid var(--border_secondary, rgba(0, 0, 0, 0.1));
+    background: var(--fill_light_primary, rgba(0, 0, 0, 0.03));
+    color: var(--text_primary, #1f2937);
+    font-size: 11.5px;
+    line-height: 16px;
+    cursor: pointer;
+    transition: background-color 0.14s ease, border-color 0.14s ease, color 0.14s ease;
+}
+.sitools-iv-chip:hover {
+    background: var(--overlay_hover, rgba(0, 0, 0, 0.06));
+    border-color: var(--brand_standard, #0099ff);
+    color: var(--brand_standard, #0099ff);
+}
+.sitools-iv-chip.is-active {
+    background: var(--brand_standard, #0099ff);
+    border-color: var(--brand_standard, #0099ff);
+    color: #ffffff;
+}
+body[q-theme="dark"] .sitools-iv-chip:not(.is-active),
+body.q-theme-tokens-dark .sitools-iv-chip:not(.is-active) {
+    background: rgba(255, 255, 255, 0.06);
+    border-color: rgba(255, 255, 255, 0.12);
+    color: #e5e7eb;
+}
 `;
 
 export function registerSiToolsSettingsPage(): () => void {
@@ -180,7 +225,7 @@ export function registerSiToolsSettingsPage(): () => void {
         id: `${PLUGIN_NAME}:settings`,
         plugin: PLUGIN_NAME,
         title: PLUGIN_NAME,
-        description: "QQ 空间、手机卡片、多平台预览、SynthID、语音/视频增强与群管理工具集",
+        description: "QQ 空间、手机卡片、群聊徽章、第三方看图、多平台预览与群工具",
         icon: PLUGIN_LOGO_SVG,
         placement: "panel",
         order: 20,
@@ -201,6 +246,8 @@ export function registerSiToolsSettingsPage(): () => void {
             }
             let status: PluginStatus | null = null;
             let unsubConfig: (() => void) | null = null;
+            const pokeSettingsDialog = new PokeSettingsDialog();
+            const alertInboxDialog = new KeywordAlertInboxDialog();
             let localDetectBusy = false;
             let localDetectSeq = 0;
             let sqsCacheStats: { loaded: boolean; fileCount: number; totalBytes: number } = {
@@ -237,6 +284,12 @@ export function registerSiToolsSettingsPage(): () => void {
             let synthIdProxyDraft = cfg.synthId.proxyAddress;
             let synthIdBusy = false;
             let synthIdNotice: { text: string; tone: "info" | "error" } | null = null;
+            let ivDetectedViewers: DetectedImageViewerItem[] = [];
+            let ivDetectedLoaded = false;
+            let ivBusy = false;
+            let ivExeDraft = cfg.imageViewer.executablePath;
+            let ivArgsDraft = cfg.imageViewer.arguments;
+            let ivNotice: { text: string; tone: "info" | "error" } | null = null;
 
             const loadStatus = async (): Promise<void> => {
                 try {
@@ -333,8 +386,11 @@ export function registerSiToolsSettingsPage(): () => void {
                 const me = cfg.marketEmoji;
                 const av = cfg.aiVoice;
                 const pl = cfg.profileLike;
+                const pt = cfg.pokeTools;
+                const gb = cfg.groupBadges;
                 const gt = cfg.groupTools;
                 const mi = cfg.messageInspector;
+                const iv = cfg.imageViewer;
                 const mt = cfg.mediaTools;
                 const fb = cfg.forwardBuilder;
                 const ka = cfg.keywordAlert;
@@ -348,7 +404,7 @@ export function registerSiToolsSettingsPage(): () => void {
                         alert({
                             tone: "warn",
                             block: true,
-                            text: "Packet 未解锁，部分群管理与文件直链功能需在开发者选项中解锁。",
+                            text: "Packet 接口当前已锁定，部分群管理与文件直链能力需在开发者选项中解锁。",
                         }),
                     );
                 }
@@ -406,7 +462,7 @@ export function registerSiToolsSettingsPage(): () => void {
                         ],
                     }),
                     row({
-                        title: "我担任群主的群数",
+                        title: "担任群主的群数",
                         tail: createValueSpan(
                             status ? `${status.ownedGroupCount} 个` : "—",
                         ),
@@ -417,7 +473,8 @@ export function registerSiToolsSettingsPage(): () => void {
 
                 const specialTitleGroup = group("群专属头衔", [
                     row({
-                        title: "右键头像显示「修改群头衔」",
+                        title: "头像右键「修改群头衔」",
+                        tip: "校验 18 字节上限，支持一键清空",
                         tail: toggle({
                             checked: st.enabled,
                             onChange: enabled => {
@@ -428,7 +485,7 @@ export function registerSiToolsSettingsPage(): () => void {
                         }),
                     }),
                     row({
-                        title: "仅在我是群主的群聊显示",
+                        title: "仅群主群聊显示",
                         disabled: !st.enabled,
                         tail: toggle({
                             checked: st.onlyShowWhenOwner,
@@ -441,7 +498,7 @@ export function registerSiToolsSettingsPage(): () => void {
                         }),
                     }),
                     row({
-                        title: "支持群成员列表右键头像",
+                        title: "群成员列表头像右键",
                         disabled: !st.enabled,
                         tail: toggle({
                             checked: st.enableMemberListAvatar,
@@ -459,11 +516,12 @@ export function registerSiToolsSettingsPage(): () => void {
 
                 const marketEmojiGroup = group("商城表情", [
                     row({
-                        title: "点击商城表情打开详情",
+                        title: "点击表情看详情",
+                        tip: "查看整套动图，支持云端增删与离线保存",
                         tail: select<MarketEmojiClickMode>({
                             value: me.enabled ? me.clickMode : "off",
                             options: [
-                                { value: "ctrl-click", label: "Ctrl + 点击" },
+                                { value: "ctrl-click", label: "Ctrl + 单击" },
                                 { value: "click", label: "直接单击" },
                                 { value: "off", label: "关闭" },
                             ],
@@ -478,7 +536,7 @@ export function registerSiToolsSettingsPage(): () => void {
                         }),
                     }),
                     row({
-                        title: "右键商城表情显示「表情详情」",
+                        title: "右键「表情详情」",
                         tail: toggle({
                             checked: me.enabled && me.contextMenuDetail,
                             onChange: contextMenuDetail => {
@@ -492,15 +550,15 @@ export function registerSiToolsSettingsPage(): () => void {
                         }),
                     }),
                     row({
-                        title: "添加目标平台",
+                        title: "云端同步平台",
                         disabled: !marketEmojiActive,
                         tail: select<MarketEmojiPlatformMode>({
                             value: me.platform,
                             disabled: !marketEmojiActive,
                             options: [
-                                { value: "both", label: "双端 (Win/Android + iOS/Mac)" },
-                                { value: "2", label: "Win / Android (2)" },
-                                { value: "3", label: "iOS / Mac (3)" },
+                                { value: "both", label: "全平台" },
+                                { value: "2", label: "Win / Android" },
+                                { value: "3", label: "iOS / Mac" },
                             ],
                             onChange: platform => {
                                 void applyPatch({
@@ -510,7 +568,8 @@ export function registerSiToolsSettingsPage(): () => void {
                         }),
                     }),
                     row({
-                        title: "嵌入 QQ 原生表情面板底部标签栏",
+                        title: "嵌入原版表情面板",
+                        tip: "在原生表情栏直接浏览发送本地套图",
                         tail: toggle({
                             checked: me.embedNativeEmojiPanel,
                             onChange: embedNativeEmojiPanel => {
@@ -521,7 +580,7 @@ export function registerSiToolsSettingsPage(): () => void {
                         }),
                     }),
                     row({
-                        title: "聊天工具栏显示独立「本地表情」按钮",
+                        title: "工具栏「本地表情」",
                         tail: toggle({
                             checked: me.toolbarLocalButton,
                             onChange: toolbarLocalButton => {
@@ -532,7 +591,7 @@ export function registerSiToolsSettingsPage(): () => void {
                         }),
                     }),
                     row({
-                        title: "在「表情详情」中点击单张直接发送",
+                        title: "详情页单击即发",
                         tail: toggle({
                             checked: me.clickDetailStickerToSend,
                             onChange: clickDetailStickerToSend => {
@@ -546,7 +605,8 @@ export function registerSiToolsSettingsPage(): () => void {
 
                 const aiVoiceGroup = group("群 AI 语音", [
                     row({
-                        title: "聊天工具栏显示「群 AI 语音」按钮",
+                        title: "工具栏「群 AI 语音」",
+                        tip: "支持语音 / 唱歌双模式试听与合成发送",
                         tail: toggle({
                             checked: av.enabled,
                             onChange: enabled => {
@@ -558,9 +618,9 @@ export function registerSiToolsSettingsPage(): () => void {
                     }),
                 ]);
 
-                const profileLikeGroup = group("右键头像点赞", [
+                const profileLikeGroup = group("快捷点赞", [
                     row({
-                        title: "右键头像显示「给 TA 点赞」",
+                        title: "头像右键「给 TA 点赞」",
                         tail: toggle({
                             checked: pl.enabled,
                             onChange: enabled => {
@@ -571,14 +631,14 @@ export function registerSiToolsSettingsPage(): () => void {
                         }),
                     }),
                     row({
-                        title: "单次点赞次数",
+                        title: "单次点赞数",
                         disabled: !pl.enabled,
                         tail: select<"10" | "20">({
                             value: String(pl.defaultCount) as "10" | "20",
                             disabled: !pl.enabled,
                             options: [
-                                { value: "10", label: "10 次（普通用户）" },
-                                { value: "20", label: "20 次（超级会员）" },
+                                { value: "10", label: "10 次（普通）" },
+                                { value: "20", label: "20 次（SVIP）" },
                             ],
                             onChange: val => {
                                 void applyPatch({
@@ -590,7 +650,7 @@ export function registerSiToolsSettingsPage(): () => void {
                         }),
                     }),
                     row({
-                        title: "支持群成员列表右键头像",
+                        title: "群成员列表头像右键",
                         disabled: !pl.enabled,
                         tail: toggle({
                             checked: pl.enableMemberListAvatar,
@@ -599,6 +659,161 @@ export function registerSiToolsSettingsPage(): () => void {
                                 void applyPatch({
                                     profileLike: { enableMemberListAvatar },
                                 });
+                            },
+                        }),
+                    }),
+                ]);
+
+                const pokeToolsGroup = group("拍一拍", [
+                    row({
+                        title: "启用拍一拍",
+                        tip: "快捷拍一拍与自定义后缀文案",
+                        tail: toggle({
+                            checked: pt.enabled,
+                            onChange: enabled => {
+                                void applyPatch({ pokeTools: { enabled } });
+                            },
+                        }),
+                    }),
+                    row({
+                        title: "头像右键「拍一拍 TA」",
+                        disabled: !pt.enabled,
+                        tail: toggle({
+                            checked: pt.avatarContextMenu,
+                            disabled: !pt.enabled,
+                            onChange: avatarContextMenu => {
+                                void applyPatch({ pokeTools: { avatarContextMenu } });
+                            },
+                        }),
+                    }),
+                    row({
+                        title: "群成员列表头像右键",
+                        disabled: !pt.enabled || !pt.avatarContextMenu,
+                        tail: toggle({
+                            checked: pt.enableMemberListAvatar,
+                            disabled: !pt.enabled || !pt.avatarContextMenu,
+                            onChange: enableMemberListAvatar => {
+                                void applyPatch({ pokeTools: { enableMemberListAvatar } });
+                            },
+                        }),
+                    }),
+                    row({
+                        title: "自定义文案",
+                        tip: "读取并同步账号拍一拍后缀与开关",
+                        disabled: !pt.enabled,
+                        tail: button("编辑文案", {
+                            variant: "secondary",
+                            disabled: !pt.enabled,
+                            onClick: () => {
+                                pokeSettingsDialog.open();
+                            },
+                        }),
+                    }),
+                ]);
+
+                const groupBadgesGroup = group("群聊徽章", [
+                    row({
+                        title: "启用群聊徽章",
+                        tip: "在群聊昵称旁显示群荣誉、铭牌与头衔",
+                        tail: toggle({
+                            checked: gb.enabled,
+                            onChange: enabled => {
+                                void applyPatch({ groupBadges: { enabled } });
+                            },
+                        }),
+                    }),
+                    row({
+                        title: "群荣誉与火花",
+                        tip: "龙王、炽焰 / 之火等，遵循群关闭开关",
+                        disabled: !gb.enabled,
+                        tail: toggle({
+                            checked: gb.groupHonor,
+                            disabled: !gb.enabled,
+                            onChange: groupHonor => {
+                                void applyPatch({ groupBadges: { groupHonor } });
+                            },
+                        }),
+                    }),
+                    row({
+                        title: "会员炫彩动态图标",
+                        tip: "按成员特权区分经典与炫彩样式",
+                        disabled: !gb.enabled || !gb.groupHonor,
+                        tail: toggle({
+                            checked: gb.preferRichHonorIcon,
+                            disabled: !gb.enabled || !gb.groupHonor,
+                            onChange: preferRichHonorIcon => {
+                                void applyPatch({ groupBadges: { preferRichHonorIcon } });
+                            },
+                        }),
+                    }),
+                    row({
+                        title: "炫彩群头衔底图",
+                        tip: "叠加 SVIP / 大会员头衔动效底图",
+                        disabled: !gb.enabled,
+                        tail: toggle({
+                            checked: gb.richTitleBg,
+                            disabled: !gb.enabled,
+                            onChange: richTitleBg => {
+                                void applyPatch({ groupBadges: { richTitleBg } });
+                            },
+                        }),
+                    }),
+                    row({
+                        title: "会员铭牌与挂饰",
+                        tip: "VIP / SVIP / 大会员铭牌及扩展挂饰",
+                        disabled: !gb.enabled,
+                        tail: toggle({
+                            checked: gb.vipNameplate,
+                            disabled: !gb.enabled,
+                            onChange: vipNameplate => {
+                                void applyPatch({ groupBadges: { vipNameplate } });
+                            },
+                        }),
+                    }),
+                    row({
+                        title: "仅显示已佩戴",
+                        tip: "遵循手机 QQ 佩戴与隐藏开关",
+                        disabled: !gb.enabled || !gb.vipNameplate,
+                        tail: toggle({
+                            checked: gb.onlyWornVipBadges,
+                            disabled: !gb.enabled || !gb.vipNameplate,
+                            onChange: onlyWornVipBadges => {
+                                void applyPatch({ groupBadges: { onlyWornVipBadges } });
+                            },
+                        }),
+                    }),
+                    row({
+                        title: "额外特权徽章",
+                        tip: "黄钻、绿钻等图标（默认关闭）",
+                        disabled: !gb.enabled,
+                        tail: toggle({
+                            checked: gb.privilegeIcons,
+                            disabled: !gb.enabled,
+                            onChange: privilegeIcons => {
+                                void applyPatch({ groupBadges: { privilegeIcons } });
+                            },
+                        }),
+                    }),
+                    row({
+                        title: "SVIP / 大会员红名",
+                        tip: "群聊昵称红色高亮（默认关闭）",
+                        disabled: !gb.enabled,
+                        tail: toggle({
+                            checked: gb.svipRedName,
+                            disabled: !gb.enabled,
+                            onChange: svipRedName => {
+                                void applyPatch({ groupBadges: { svipRedName } });
+                            },
+                        }),
+                    }),
+                    row({
+                        title: "自己消息也显示",
+                        disabled: !gb.enabled,
+                        tail: toggle({
+                            checked: gb.showOnSelfMessages,
+                            disabled: !gb.enabled,
+                            onChange: showOnSelfMessages => {
+                                void applyPatch({ groupBadges: { showOnSelfMessages } });
                             },
                         }),
                     }),
@@ -617,8 +832,8 @@ export function registerSiToolsSettingsPage(): () => void {
                         }),
                     }),
                     row({
-                        title: "群投票卡片与发起",
-                        tip: "解析新版群投票卡片，支持聊天内投票、撤销、结束、查看结果及发起投票",
+                        title: "群投票",
+                        tip: "聊天内投票、查结果与发起投票",
                         disabled: !gt.enabled,
                         tail: toggle({
                             checked: gt.groupPoll,
@@ -631,8 +846,63 @@ export function registerSiToolsSettingsPage(): () => void {
                         }),
                     }),
                     row({
+                        title: "群精华窗口增强",
+                        tip: "搜索、筛选、加载全部与导出 Markdown",
+                        disabled: !gt.enabled,
+                        tail: toggle({
+                            checked: gt.essencePanel,
+                            disabled: !gt.enabled,
+                            onChange: essencePanel => {
+                                void applyPatch({
+                                    groupTools: { essencePanel },
+                                });
+                            },
+                        }),
+                    }),
+                    row({
+                        title: "右键「设为群精华」",
+                        disabled: !gt.enabled,
+                        tail: toggle({
+                            checked: gt.contextMenuEssence,
+                            disabled: !gt.enabled,
+                            onChange: contextMenuEssence => {
+                                void applyPatch({
+                                    groupTools: { contextMenuEssence },
+                                });
+                            },
+                        }),
+                    }),
+                    row({
+                        title: "群相册窗口增强",
+                        tip: "原图复制保存与批量提取原图链接",
+                        disabled: !gt.enabled,
+                        tail: toggle({
+                            checked: gt.groupAlbum,
+                            disabled: !gt.enabled,
+                            onChange: groupAlbum => {
+                                void applyPatch({
+                                    groupTools: { groupAlbum },
+                                });
+                            },
+                        }),
+                    }),
+                    row({
+                        title: "潜水成员排查",
+                        tip: "按未发言天数筛选、白名单与导出",
+                        disabled: !gt.enabled,
+                        tail: toggle({
+                            checked: gt.inactiveAudit,
+                            disabled: !gt.enabled,
+                            onChange: inactiveAudit => {
+                                void applyPatch({
+                                    groupTools: { inactiveAudit },
+                                });
+                            },
+                        }),
+                    }),
+                    row({
                         title: "群数据中心",
-                        tip: "成员趋势、活跃分层与群画像",
+                        tip: "活跃趋势、分层与群画像",
                         disabled: !gt.enabled,
                         tail: toggle({
                             checked: gt.dataCenter,
@@ -646,7 +916,7 @@ export function registerSiToolsSettingsPage(): () => void {
                     }),
                     row({
                         title: "黑名单管理",
-                        tip: "管理本群与通用黑名单",
+                        tip: "管理本群与跨群通用黑名单",
                         disabled: !gt.enabled,
                         tail: toggle({
                             checked: gt.universalBlacklist,
@@ -659,8 +929,8 @@ export function registerSiToolsSettingsPage(): () => void {
                         }),
                     }),
                     row({
-                        title: "右键头像加入黑名单",
-                        tip: "二次确认后加入本群或通用黑名单",
+                        title: "头像右键拉黑",
+                        tip: "二次确认后加入黑名单",
                         disabled: !gt.enabled || !gt.universalBlacklist,
                         tail: toggle({
                             checked: gt.contextMenuBlacklist,
@@ -673,7 +943,7 @@ export function registerSiToolsSettingsPage(): () => void {
                         }),
                     }),
                     row({
-                        title: "右上角「群打卡」按钮",
+                        title: "顶栏「群打卡」",
                         disabled: !gt.enabled,
                         tail: toggle({
                             checked: gt.headerClockInButton,
@@ -686,7 +956,7 @@ export function registerSiToolsSettingsPage(): () => void {
                         }),
                     }),
                     row({
-                        title: "顶部悬浮「群待办」横幅",
+                        title: "顶部「群待办」",
                         disabled: !gt.enabled,
                         tail: toggle({
                             checked: gt.floatingTodoBanner,
@@ -699,7 +969,7 @@ export function registerSiToolsSettingsPage(): () => void {
                         }),
                     }),
                     row({
-                        title: "工具栏「群工具箱」按钮",
+                        title: "工具栏「群工具箱」",
                         disabled: !gt.enabled,
                         tail: toggle({
                             checked: gt.toolbarButton,
@@ -712,7 +982,7 @@ export function registerSiToolsSettingsPage(): () => void {
                         }),
                     }),
                     row({
-                        title: "右键消息「设为群待办」",
+                        title: "右键「设为群待办」",
                         disabled: !gt.enabled,
                         tail: toggle({
                             checked: gt.contextMenuSetTodo,
@@ -726,11 +996,290 @@ export function registerSiToolsSettingsPage(): () => void {
                     }),
                 ]);
 
-                const mediaToolsGroup = group("文件直链、语音与视频工具", [
+                /* ==================== 第三方图片查看器替换 ==================== */
+                const runIvBusy = async (action: () => Promise<void>): Promise<void> => {
+                    if (disposed || ivBusy) {
+                        return;
+                    }
+                    ivBusy = true;
+                    renderContent();
+                    try {
+                        await action();
+                    }
+                    catch (err) {
+                        rendererLog.warn(`ImageViewer settings action failed: ${String(err)}`);
+                        if (!disposed) {
+                            ivNotice = { text: "操作失败，请检查程序路径后重试", tone: "error" };
+                        }
+                    }
+                    finally {
+                        if (!disposed) {
+                            ivBusy = false;
+                            renderContent();
+                        }
+                    }
+                };
+
+                const ivCustomMode = iv.mode === "custom";
+                const ivExeInput = input({
+                    value: ivExeDraft,
+                    placeholder: "例如 C:\\Program Files\\BandiView\\BandiView.exe",
+                    disabled: !iv.enabled || !ivCustomMode || ivBusy,
+                    width: "260px",
+                    onChange: val => {
+                        ivExeDraft = val;
+                        void applyPatch({ imageViewer: { executablePath: val.trim() } });
+                    },
+                });
+                ivExeInput.autocomplete = "off";
+                ivExeInput.spellcheck = false;
+                ivExeInput.addEventListener("input", () => {
+                    ivExeDraft = ivExeInput.value;
+                });
+
+                const ivArgsInput = input({
+                    value: ivArgsDraft,
+                    placeholder: "\"{path}\"",
+                    disabled: !iv.enabled || !ivCustomMode || ivBusy,
+                    width: "220px",
+                    onChange: val => {
+                        ivArgsDraft = val;
+                        void applyPatch({ imageViewer: { arguments: val } });
+                    },
+                });
+                ivArgsInput.autocomplete = "off";
+                ivArgsInput.spellcheck = false;
+                ivArgsInput.addEventListener("input", () => {
+                    ivArgsDraft = ivArgsInput.value;
+                });
+
+                const ivActionsRow = document.createElement("div");
+                ivActionsRow.style.cssText = "display:flex;align-items:center;gap:8px;flex-wrap:wrap;padding:6px 14px 10px";
+                ivActionsRow.append(
+                    button("选择程序", {
+                        variant: "secondary",
+                        disabled: !iv.enabled || !ivCustomMode || ivBusy,
+                        onClick: () => {
+                            void runIvBusy(async () => {
+                                const res = await siToolsApi.pickImageViewerExecutable();
+                                if (disposed || res.cancelled) {
+                                    return;
+                                }
+                                if (!res.ok || !res.executablePath) {
+                                    ivNotice = { text: res.error || "选择程序失败", tone: "error" };
+                                    return;
+                                }
+                                ivExeDraft = res.executablePath;
+                                ivNotice = { text: `已选择：${res.executablePath}`, tone: "info" };
+                                await applyPatch({
+                                    imageViewer: {
+                                        mode: "custom",
+                                        executablePath: res.executablePath,
+                                    },
+                                });
+                            });
+                        },
+                    }),
+                    button("自动检测", {
+                        variant: "secondary",
+                        disabled: !iv.enabled || !ivCustomMode || ivBusy,
+                        onClick: () => {
+                            void runIvBusy(async () => {
+                                const res = await siToolsApi.detectExternalImageViewers();
+                                if (disposed) {
+                                    return;
+                                }
+                                ivDetectedViewers = res.viewers ?? [];
+                                ivDetectedLoaded = true;
+                                ivNotice = ivDetectedViewers.length > 0
+                                    ? { text: `检测到 ${ivDetectedViewers.length} 个看图软件，点击下方选用`, tone: "info" }
+                                    : { text: "未检测到常见看图软件，请手动选择程序", tone: "info" };
+                            });
+                        },
+                    }),
+                    button("测试打开", {
+                        variant: "primary",
+                        disabled: !iv.enabled || ivBusy || (ivCustomMode && !ivExeDraft.trim()),
+                        onClick: () => {
+                            void runIvBusy(async () => {
+                                if (ivCustomMode && ivExeDraft.trim() !== iv.executablePath) {
+                                    await applyPatch({
+                                        imageViewer: {
+                                            executablePath: ivExeDraft.trim(),
+                                            arguments: ivArgsDraft,
+                                        },
+                                    });
+                                }
+                                const res = await siToolsApi.testExternalImageViewer();
+                                if (disposed) {
+                                    return;
+                                }
+                                ivNotice = {
+                                    text: res.ok ? (res.message || "已启动外部查看器") : (res.error || "启动失败"),
+                                    tone: res.ok ? "info" : "error",
+                                };
+                            });
+                        },
+                    }),
+                );
+
+                const ivBody: HTMLElement[] = [
                     row({
-                        title: "修复非标准语音消息播放",
-                        tip: "自动兼容 WAV、MP3、OGG、M4A、AAC、FLAC、WebM、AMR 及裸 SILK 等非标语音，原生气泡直接点击播放",
-                        wrapTip: true,
+                        title: "启用第三方查看器",
+                        tip: "点击 QQ 图片改用外部软件打开",
+                        tail: toggle({
+                            checked: iv.enabled,
+                            onChange: enabled => {
+                                void applyPatch({ imageViewer: { enabled } });
+                            },
+                        }),
+                    }),
+                    row({
+                        title: "打开方式",
+                        disabled: !iv.enabled,
+                        tail: select<ExternalImageViewerMode>({
+                            value: iv.mode,
+                            disabled: !iv.enabled,
+                            options: [
+                                { value: "custom", label: "指定第三方程序" },
+                                { value: "system", label: "系统默认应用" },
+                            ],
+                            onChange: mode => {
+                                void applyPatch({ imageViewer: { mode } });
+                            },
+                        }),
+                    }),
+                ];
+
+                if (ivNotice) {
+                    ivBody.push(
+                        alert({
+                            text: ivNotice.text,
+                            tone: ivNotice.tone === "error" ? "error" : undefined,
+                            block: true,
+                        }),
+                    );
+                }
+
+                if (ivCustomMode) {
+                    ivBody.push(
+                        row({
+                            title: "程序路径",
+                            tip: "如 BandiView、Honeyview、ImageGlass",
+                            disabled: !iv.enabled,
+                            tail: ivExeInput,
+                        }),
+                        ivActionsRow,
+                    );
+                    if (ivDetectedLoaded && ivDetectedViewers.length > 0) {
+                        const chipBar = document.createElement("div");
+                        chipBar.className = "sitools-iv-chips";
+                        const lbl = document.createElement("span");
+                        lbl.className = "sitools-iv-chips__label";
+                        lbl.textContent = "已检测到：";
+                        chipBar.append(lbl);
+                        for (const item of ivDetectedViewers) {
+                            const chip = document.createElement("button");
+                            chip.type = "button";
+                            const isSelected = iv.executablePath.toLowerCase() === item.executablePath.toLowerCase();
+                            chip.className = isSelected ? "sitools-iv-chip is-active" : "sitools-iv-chip";
+                            chip.textContent = item.name;
+                            chip.title = item.executablePath;
+                            chip.disabled = !iv.enabled || ivBusy;
+                            chip.addEventListener("click", () => {
+                                ivExeDraft = item.executablePath;
+                                ivArgsDraft = item.defaultArgs;
+                                ivNotice = { text: `已选用 ${item.name}`, tone: "info" };
+                                void applyPatch({
+                                    imageViewer: {
+                                        mode: "custom",
+                                        executablePath: item.executablePath,
+                                        arguments: item.defaultArgs,
+                                    },
+                                });
+                            });
+                            chipBar.append(chip);
+                        }
+                        ivBody.push(chipBar);
+                    }
+                    ivBody.push(
+                        row({
+                            title: "启动参数",
+                            tip: "{path} 为图片路径，留空直传",
+                            disabled: !iv.enabled,
+                            tail: ivArgsInput,
+                        }),
+                    );
+                }
+                else {
+                    ivBody.push(ivActionsRow);
+                }
+
+                ivBody.push(
+                    row({
+                        title: "仅替换图片",
+                        tip: "视频仍用 QQ 内置播放器",
+                        disabled: !iv.enabled,
+                        tail: toggle({
+                            checked: iv.onlyImages,
+                            disabled: !iv.enabled,
+                            onChange: onlyImages => {
+                                void applyPatch({ imageViewer: { onlyImages } });
+                            },
+                        }),
+                    }),
+                    row({
+                        title: "优先打开原图",
+                        tip: "未落盘自动下载，失败回退缩略图",
+                        disabled: !iv.enabled,
+                        tail: toggle({
+                            checked: iv.preferOriginal,
+                            disabled: !iv.enabled,
+                            onChange: preferOriginal => {
+                                void applyPatch({ imageViewer: { preferOriginal } });
+                            },
+                        }),
+                    }),
+                    row({
+                        title: "Shift 临时用原版",
+                        tip: "按住 Shift 点击打开 QQ 原版查看器",
+                        disabled: !iv.enabled,
+                        tail: toggle({
+                            checked: iv.shiftBypass,
+                            disabled: !iv.enabled,
+                            onChange: shiftBypass => {
+                                void applyPatch({ imageViewer: { shiftBypass } });
+                            },
+                        }),
+                    }),
+                );
+
+                const imageViewerGroup = group("图片查看器替换", ivBody);
+
+                const mediaToolsGroup = group("语音、视频与文件", [
+                    row({
+                        title: "自定义音频发语音",
+                        tip: "导入本地音频裁剪试听，直发原生语音条",
+                        tail: toggle({
+                            checked: mt.enabled && mt.customVoiceSend,
+                            onChange: customVoiceSend => {
+                                void applyPatch({
+                                    mediaTools: {
+                                        enabled:
+                                            mt.contextMenuFileUrl
+                                            || mt.contextMenuVoiceTools
+                                            || mt.preferShortVideo
+                                            || mt.fixNonStandardVoice
+                                            || customVoiceSend,
+                                        customVoiceSend,
+                                    },
+                                });
+                            },
+                        }),
+                    }),
+                    row({
+                        title: "非标语音播放修复",
+                        tip: "兼容 WAV / MP3 / OGG / M4A / FLAC / AMR",
                         tail: toggle({
                             checked: mt.enabled && mt.fixNonStandardVoice,
                             onChange: fixNonStandardVoice => {
@@ -740,6 +1289,7 @@ export function registerSiToolsSettingsPage(): () => void {
                                             mt.contextMenuFileUrl
                                             || mt.contextMenuVoiceTools
                                             || mt.preferShortVideo
+                                            || mt.customVoiceSend
                                             || fixNonStandardVoice,
                                         fixNonStandardVoice,
                                     },
@@ -748,9 +1298,8 @@ export function registerSiToolsSettingsPage(): () => void {
                         }),
                     }),
                     row({
-                        title: "发视频优先转为小视频",
-                        tip: "兼容 MP4 视频自动以小视频发送，超大或不兼容格式自动回退文件；按住 Shift 点击发送可临时走原文件",
-                        wrapTip: true,
+                        title: "视频优先转小视频",
+                        tip: "兼容 MP4 自动发小视频，Shift 点击发原文件",
                         tail: toggle({
                             checked: mt.enabled && mt.preferShortVideo,
                             onChange: preferShortVideo => {
@@ -760,6 +1309,7 @@ export function registerSiToolsSettingsPage(): () => void {
                                             mt.contextMenuFileUrl
                                             || mt.contextMenuVoiceTools
                                             || mt.fixNonStandardVoice
+                                            || mt.customVoiceSend
                                             || preferShortVideo,
                                         preferShortVideo,
                                     },
@@ -768,8 +1318,8 @@ export function registerSiToolsSettingsPage(): () => void {
                         }),
                     }),
                     row({
-                        title: "小视频体积上限 (MB)",
-                        tip: "超过该体积的视频保持以文件发送（默认 100 MB）",
+                        title: "小视频上限 (MB)",
+                        tip: "超出体积保持以文件发送",
                         disabled: !(mt.enabled && mt.preferShortVideo),
                         tail: numberInput({
                             value: mt.shortVideoMaxSizeMB,
@@ -786,7 +1336,7 @@ export function registerSiToolsSettingsPage(): () => void {
                         }),
                     }),
                     row({
-                        title: "右键文件「复制文件直链」",
+                        title: "右键复制文件直链",
                         tip: "支持群文件与私聊文件",
                         tail: toggle({
                             checked: mt.enabled && mt.contextMenuFileUrl,
@@ -797,7 +1347,8 @@ export function registerSiToolsSettingsPage(): () => void {
                                             contextMenuFileUrl
                                             || mt.contextMenuVoiceTools
                                             || mt.preferShortVideo
-                                            || mt.fixNonStandardVoice,
+                                            || mt.fixNonStandardVoice
+                                            || mt.customVoiceSend,
                                         contextMenuFileUrl,
                                     },
                                 });
@@ -805,8 +1356,8 @@ export function registerSiToolsSettingsPage(): () => void {
                         }),
                     }),
                     row({
-                        title: "右键语音「转文字 / 保存音频」",
-                        tip: "支持语音转文字，保存音频时自动识别真实格式后缀",
+                        title: "右键语音工具",
+                        tip: "语音转文字与按原格式保存音频",
                         tail: toggle({
                             checked: mt.enabled && mt.contextMenuVoiceTools,
                             onChange: contextMenuVoiceTools => {
@@ -816,7 +1367,8 @@ export function registerSiToolsSettingsPage(): () => void {
                                             mt.contextMenuFileUrl
                                             || contextMenuVoiceTools
                                             || mt.preferShortVideo
-                                            || mt.fixNonStandardVoice,
+                                            || mt.fixNonStandardVoice
+                                            || mt.customVoiceSend,
                                         contextMenuVoiceTools,
                                     },
                                 });
@@ -825,10 +1377,10 @@ export function registerSiToolsSettingsPage(): () => void {
                     }),
                 ]);
 
-                const forwardBuilderGroup = group("合并转发增强", [
+                const forwardBuilderGroup = group("合并转发", [
                     row({
-                        title: "工具栏「构造合并转发」按钮",
-                        tip: "自定义发言人、昵称与消息内容构造合并转发卡片",
+                        title: "工具栏「构造合并转发」",
+                        tip: "自定义发言人与内容构造转发卡片",
                         tail: toggle({
                             checked: fb.enabled,
                             onChange: enabled => {
@@ -839,7 +1391,7 @@ export function registerSiToolsSettingsPage(): () => void {
                         }),
                     }),
                     row({
-                        title: "修复合并转发默认企鹅头像",
+                        title: "修复转发默认头像",
                         tip: "加载转发消息中的真实头像",
                         tail: toggle({
                             checked: fb.fixForwardAvatar,
@@ -852,10 +1404,10 @@ export function registerSiToolsSettingsPage(): () => void {
                     }),
                 ]);
 
-                const messageInspectorGroup = group("消息原始信息", [
+                const messageInspectorGroup = group("消息详情查看", [
                     row({
-                        title: "右键消息「查看原始信息」",
-                        tip: "解析消息结构、媒体链接、MD5 与原始 JSON 数据",
+                        title: "右键「查看原始信息」",
+                        tip: "查看消息结构、链接、MD5 与 JSON",
                         tail: toggle({
                             checked: mi.enabled,
                             onChange: enabled => {
@@ -867,9 +1419,10 @@ export function registerSiToolsSettingsPage(): () => void {
                     }),
                 ]);
 
-                const keywordAlertGroup = group("关键词 & 特别关注提醒", [
+                const keywordAlertGroup = group("关键词与关注提醒", [
                     row({
-                        title: "启用关键词 / 特别关注提醒",
+                        title: "启用消息提醒",
+                        tip: "监控免打扰群关键词与特别关注成员",
                         tail: toggle({
                             checked: ka.enabled,
                             onChange: enabled => {
@@ -880,7 +1433,7 @@ export function registerSiToolsSettingsPage(): () => void {
                         }),
                     }),
                     row({
-                        title: "命中关键词",
+                        title: "监听关键词",
                         tip: "逗号分隔，支持 /正则/i",
                         disabled: !ka.enabled,
                         tail: input({
@@ -897,7 +1450,7 @@ export function registerSiToolsSettingsPage(): () => void {
                     }),
                     row({
                         title: "特别关注 QQ 号",
-                        tip: "逗号分隔，群内发言即提醒",
+                        tip: "逗号分隔，发言即提醒",
                         disabled: !ka.enabled,
                         tail: input({
                             value: ka.watchUins.join(", "),
@@ -917,7 +1470,7 @@ export function registerSiToolsSettingsPage(): () => void {
                         disabled: !ka.enabled,
                         tail: input({
                             value: ka.groupIds.join(", "),
-                            placeholder: "留空=全部群，逗号分隔",
+                            placeholder: "留空监听全部群",
                             disabled: !ka.enabled,
                             width: "220px",
                             onChange: val => {
@@ -928,7 +1481,7 @@ export function registerSiToolsSettingsPage(): () => void {
                         }),
                     }),
                     row({
-                        title: "同群提醒冷却（秒）",
+                        title: "提醒冷却（秒）",
                         disabled: !ka.enabled,
                         tail: numberInput({
                             value: ka.cooldownSeconds,
@@ -945,7 +1498,7 @@ export function registerSiToolsSettingsPage(): () => void {
                         }),
                     }),
                     row({
-                        title: "发送系统桌面通知",
+                        title: "系统桌面通知",
                         disabled: !ka.enabled,
                         tail: toggle({
                             checked: ka.systemNotification,
@@ -958,7 +1511,7 @@ export function registerSiToolsSettingsPage(): () => void {
                         }),
                     }),
                     row({
-                        title: "窗口内弹出提醒 Toast",
+                        title: "窗口内提醒横幅",
                         disabled: !ka.enabled,
                         tail: toggle({
                             checked: ka.inAppToast,
@@ -971,25 +1524,47 @@ export function registerSiToolsSettingsPage(): () => void {
                         }),
                     }),
                     row({
-                        title: "验证提醒通道",
+                        title: "提醒收件箱胶囊",
+                        tip: "记录最近 100 条，未读时浮现胶囊",
                         disabled: !ka.enabled,
-                        tail: button("发送测试通知", {
-                            variant: "secondary",
+                        tail: toggle({
+                            checked: ka.inboxEnabled,
                             disabled: !ka.enabled,
-                            onClick: () => {
-                                void siToolsApi.testKeywordAlert().catch(err => {
-                                    rendererLog.error(`testKeywordAlert failed: ${String(err)}`);
-                                    ui.toast("发送测试通知失败", "error");
+                            onChange: inboxEnabled => {
+                                void applyPatch({
+                                    keywordAlert: { inboxEnabled },
                                 });
                             },
                         }),
                     }),
+                    row({
+                        title: "收件箱与测试",
+                        disabled: !ka.enabled,
+                        tail: [
+                            button("打开收件箱", {
+                                variant: "secondary",
+                                onClick: () => {
+                                    alertInboxDialog.open();
+                                },
+                            }),
+                            button("发送测试", {
+                                variant: "secondary",
+                                disabled: !ka.enabled,
+                                onClick: () => {
+                                    void siToolsApi.testKeywordAlert().catch(err => {
+                                        rendererLog.error(`testKeywordAlert failed: ${String(err)}`);
+                                        ui.toast("发送测试通知失败", "error");
+                                    });
+                                },
+                            }),
+                        ],
+                    }),
                 ]);
 
-                const qzoneRecomGroup = group("QQ 空间 & 空友爱看", [
+                const qzoneRecomGroup = group("QQ 空间与空友爱看", [
                     row({
-                        title: "启用 QQ 空间 / 空友爱看",
-                        tip: "内嵌空友爱看、好友动态、空间回忆、亲密空间、话题广场与留言板（快捷键 Alt+Q）",
+                        title: "启用 QQ 空间",
+                        tip: "内嵌空友爱看、好友动态与回忆（Alt+Q）",
                         tail: toggle({
                             checked: qr.enabled,
                             onChange: enabled => {
@@ -998,8 +1573,8 @@ export function registerSiToolsSettingsPage(): () => void {
                         }),
                     }),
                     row({
-                        title: "接管原版「空间」侧边栏入口",
-                        tip: "左键打开/还原面板，右键呼出快捷跳转菜单，中键或 Shift+点击打开原版",
+                        title: "接管左侧「空间」",
+                        tip: "左键开关、右键菜单、中键/Shift 原版",
                         disabled: !qr.enabled,
                         tail: toggle({
                             checked: qr.replaceNativeEntry,
@@ -1010,14 +1585,13 @@ export function registerSiToolsSettingsPage(): () => void {
                         }),
                     }),
                     row({
-                        title: "默认打开标签页",
-                        tip: "从侧边栏或快捷键打开空间窗口时的默认视图",
+                        title: "默认视图",
                         disabled: !qr.enabled,
                         tail: select<QzoneDefaultTab>({
                             value: qr.defaultTab,
                             disabled: !qr.enabled,
                             options: [
-                                { value: "last", label: "记住上次停留" },
+                                { value: "last", label: "记住上次" },
                                 { value: "public", label: "空友爱看" },
                                 { value: "friend", label: "好友动态" },
                                 { value: "memory", label: "空间回忆" },
@@ -1029,8 +1603,7 @@ export function registerSiToolsSettingsPage(): () => void {
                         }),
                     }),
                     row({
-                        title: "右键头像显示「查看 TA 的空间」",
-                        tip: "在群聊、私聊及群成员头像右键菜单直达对方 QQ 空间主页",
+                        title: "头像右键看空间",
                         disabled: !qr.enabled,
                         tail: toggle({
                             checked: qr.avatarContextMenu,
@@ -1041,8 +1614,8 @@ export function registerSiToolsSettingsPage(): () => void {
                         }),
                     }),
                     row({
-                        title: "左侧导航栏独立入口（备用）",
-                        tip: "仅在关闭接管或原版「空间」入口被隐藏时显示",
+                        title: "备用侧边栏入口",
+                        tip: "未接管或原版入口隐藏时显示",
                         disabled: !qr.enabled,
                         tail: toggle({
                             checked: qr.sidebarButton,
@@ -1053,7 +1626,7 @@ export function registerSiToolsSettingsPage(): () => void {
                         }),
                     }),
                     row({
-                        title: "自动过滤推荐流广告",
+                        title: "过滤推荐广告",
                         disabled: !qr.enabled,
                         tail: toggle({
                             checked: qr.filterAds,
@@ -1064,7 +1637,7 @@ export function registerSiToolsSettingsPage(): () => void {
                         }),
                     }),
                     row({
-                        title: "触底自动加载更多",
+                        title: "触底自动加载",
                         disabled: !qr.enabled,
                         tail: toggle({
                             checked: qr.autoLoadMore,
@@ -1327,8 +1900,8 @@ export function registerSiToolsSettingsPage(): () => void {
 
                 const linkCardsBody: HTMLElement[] = [
                     row({
-                        title: "启用链接预览卡片",
-                        tip: "自动解析 16 个主流平台的普通链接、Markdown 及图文/音乐/小程序分享卡片",
+                        title: "启用链接预览",
+                        tip: `解析 ${LINK_PREVIEW_PROVIDERS.length} 个主流平台链接与分享卡片`,
                         tail: toggle({
                             checked: lc.enabled,
                             onChange: enabled => {
@@ -1337,8 +1910,8 @@ export function registerSiToolsSettingsPage(): () => void {
                         }),
                     }),
                     row({
-                        title: "隐藏 QQ 原生链接预览",
-                        tip: "仅隐藏已接管链接的原生预览块",
+                        title: "隐藏原版预览",
+                        tip: "仅隐藏插件已接管的原生预览块",
                         disabled: !lc.enabled,
                         tail: toggle({
                             checked: lc.hideNativePreview,
@@ -1408,8 +1981,8 @@ export function registerSiToolsSettingsPage(): () => void {
                     );
                 }
 
-                const linkCardsGroup = group("链接预览卡片", linkCardsBody, {
-                    note: "若同时启用了 clover-link-cards，请禁用其一避免重复。",
+                const linkCardsGroup = group("多平台链接预览", linkCardsBody, {
+                    note: "若同时启用了 clover-link-cards，请禁用其一避免卡片重复。",
                     extra: tag(`${LINK_PREVIEW_PROVIDERS.length} 个平台`, "blue"),
                 });
 
@@ -1687,8 +2260,8 @@ export function registerSiToolsSettingsPage(): () => void {
 
                 const synthIdBody: HTMLElement[] = [
                     row({
-                        title: "启用 SynthID 水印检测",
-                        tip: "检测图片/音视频 AI 水印及空间热力图",
+                        title: "启用水印检测",
+                        tip: "检测 SynthID / C2PA 水印与热力图",
                         tail: toggle({
                             checked: sid.enabled,
                             onChange: enabled => {
@@ -1697,8 +2270,8 @@ export function registerSiToolsSettingsPage(): () => void {
                         }),
                     }),
                     row({
-                        title: "右键媒体菜单检测",
-                        tip: "支持图片、视频、语音、文件与卡片封面",
+                        title: "右键媒体检测",
+                        tip: "支持图片、视频、语音、文件与封面",
                         disabled: !sid.enabled,
                         tail: toggle({
                             checked: sid.contextMenuDetect,
@@ -1742,7 +2315,7 @@ export function registerSiToolsSettingsPage(): () => void {
                     );
                 }
 
-                const synthIdGroup = group("SynthID AI 水印检测", synthIdBody, {
+                const synthIdGroup = group("AI 水印检测 (SynthID)", synthIdBody, {
                     note: "凭证本地加密保存，建议仅用测试小号，检测结果仅供参考。",
                     extra: tag("本地加密", "ok"),
                 });
@@ -1863,10 +2436,10 @@ export function registerSiToolsSettingsPage(): () => void {
                     buildContextMenuScopeSection("message", "消息右键菜单"),
                 );
 
-                const floatingUiGroup = group("浮窗与菜单交互", [
+                const floatingUiGroup = group("浮窗与菜单", [
                     row({
-                        title: "右键菜单折叠为二级菜单",
-                        tip: "开启后可在下方逐项决定「平铺」在主菜单或「收折」进 SiTools › 子菜单",
+                        title: "右键菜单折叠",
+                        tip: "收纳进「SiTools ›」，下方逐项设平铺/收折",
                         tail: toggle({
                             checked: fui.foldContextMenu,
                             onChange: foldContextMenu => {
@@ -1876,8 +2449,8 @@ export function registerSiToolsSettingsPage(): () => void {
                     }),
                     ctxMenuConfigPanel,
                     row({
-                        title: "收折停靠位置",
-                        tip: "收折后的胶囊也可直接按住拖动到任意位置",
+                        title: "胶囊停靠位置",
+                        tip: "收折胶囊默认停靠边，支持自由拖动",
                         tail: select<FloatingDockEdge>({
                             value: fui.dockEdge,
                             options: [
@@ -1891,8 +2464,8 @@ export function registerSiToolsSettingsPage(): () => void {
                         }),
                     }),
                     row({
-                        title: "弹窗默认位置",
-                        tip: "修改后会重置各弹窗的默认展开位置",
+                        title: "弹窗展开位置",
+                        tip: "修改后重置各弹窗默认位置",
                         tail: select<FloatingWindowPlacement>({
                             value: fui.defaultPlacement,
                             options: [
@@ -1908,10 +2481,10 @@ export function registerSiToolsSettingsPage(): () => void {
                     }),
                 ]);
 
-                const templateCardsGroup = group("手机 QQ 卡片渲染引擎", [
+                const templateCardsGroup = group("手机卡片渲染", [
                     row({
-                        title: "启用手机 QQ 卡片渲染",
-                        tip: "还原新版群投票、PK、群活动、图片卡等手机端卡片",
+                        title: "启用手机卡片",
+                        tip: "还原投票、PK、群活动与图片卡片",
                         tail: toggle({
                             checked: tc.enabled,
                             onChange: enabled => {
@@ -1920,8 +2493,8 @@ export function registerSiToolsSettingsPage(): () => void {
                         }),
                     }),
                     row({
-                        title: "接管普通分享卡片",
-                        tip: "以轻量原生样式渲染图文、小程序、名片与视频分享卡片",
+                        title: "美化分享卡片",
+                        tip: "轻量渲染图文、小程序、名片与视频卡",
                         disabled: !tc.enabled,
                         tail: toggle({
                             checked: tc.takeoverCommonCards,
@@ -1932,8 +2505,8 @@ export function registerSiToolsSettingsPage(): () => void {
                         }),
                     }),
                     row({
-                        title: "未知 / 失败卡片自动兜底",
-                        tip: "PC 无法直接显示的卡片自动提取为可读图文卡片",
+                        title: "不支持卡片兜底",
+                        tip: "自动提取标题摘要，避免白屏提示",
                         disabled: !tc.enabled,
                         tail: toggle({
                             checked: tc.fallbackUnsupportedArk,
@@ -1944,8 +2517,8 @@ export function registerSiToolsSettingsPage(): () => void {
                         }),
                     }),
                     row({
-                        title: "动态卡片实时同步",
-                        tip: "自动拉取投票、PK、群活动最新状态",
+                        title: "动态卡片同步",
+                        tip: "实时拉取投票、PK 与活动进度",
                         disabled: !tc.enabled,
                         tail: toggle({
                             checked: tc.liveUpdate,
@@ -1987,10 +2560,10 @@ export function registerSiToolsSettingsPage(): () => void {
                     },
                 });
 
-                const superQQShowGroup = group("新版 2D QQ 秀", [
+                const superQQShowGroup = group("2D QQ 秀", [
                     row({
                         title: "启用 2D QQ 秀",
-                        tip: "默认关闭；开启后支持聊天形象替换、动效名片查看与高清形象导出",
+                        tip: "默认关闭，支持全身形象与互动名片",
                         tail: toggle({
                             checked: sqs.enabled,
                             onChange: enabled => {
@@ -1999,8 +2572,8 @@ export function registerSiToolsSettingsPage(): () => void {
                         }),
                     }),
                     row({
-                        title: "聊天头像自动替换为 QQ 秀形象",
-                        tip: "识别到发送者已开启且存在 2D QQ 秀时，在聊天消息中直接替换为全身形象",
+                        title: "聊天头像替换",
+                        tip: "对方已开启时自动替换为全身形象",
                         disabled: !sqs.enabled,
                         tail: toggle({
                             checked: sqs.replaceChatAvatar,
@@ -2011,8 +2584,8 @@ export function registerSiToolsSettingsPage(): () => void {
                         }),
                     }),
                     row({
-                        title: "聊天头像播放 2D 动效",
-                        tip: "仅对当前可见消息播放动效，滚出屏幕或隐藏窗口时自动暂停以节省内存",
+                        title: "聊天形象动效",
+                        tip: "仅可视区播放，离屏自动暂停",
                         disabled: !sqs.enabled || !sqs.replaceChatAvatar,
                         tail: toggle({
                             checked: sqs.animateChatAvatar,
@@ -2023,8 +2596,8 @@ export function registerSiToolsSettingsPage(): () => void {
                         }),
                     }),
                     row({
-                        title: "点击聊天 QQ 秀头像弹出互动名片",
-                        tip: "单击聊天中的 2D QQ 秀形象打开手机同款互动卡片（卡内可点「查看资料」回原生资料卡，双击拍一拍不受影响）",
+                        title: "单击弹出互动名片",
+                        tip: "卡内可回原生资料卡，不影响双击拍一拍",
                         disabled: !sqs.enabled || !sqs.replaceChatAvatar,
                         tail: toggle({
                             checked: sqs.clickChatAvatarToOpen,
@@ -2035,8 +2608,7 @@ export function registerSiToolsSettingsPage(): () => void {
                         }),
                     }),
                     row({
-                        title: "右键头像菜单入口",
-                        tip: "在消息与群成员头像右键显示「查看 2D QQ 秀」",
+                        title: "头像右键入口",
                         disabled: !sqs.enabled,
                         tail: toggle({
                             checked: sqs.avatarContextMenu,
@@ -2047,8 +2619,7 @@ export function registerSiToolsSettingsPage(): () => void {
                         }),
                     }),
                     row({
-                        title: "左侧栏快捷按钮",
-                        tip: "在主窗口左侧导航栏显示「QQ秀」入口，可查自己或任意 QQ 号",
+                        title: "侧边栏快捷入口",
                         disabled: !sqs.enabled,
                         tail: toggle({
                             checked: sqs.sidebarButton,
@@ -2059,8 +2630,8 @@ export function registerSiToolsSettingsPage(): () => void {
                         }),
                     }),
                     row({
-                        title: "打开时自动播放动画",
-                        tip: "收折或关闭弹窗时自动暂停动画并释放显存",
+                        title: "弹窗自动播放",
+                        tip: "收折或关闭时暂停并释放显存",
                         disabled: !sqs.enabled,
                         tail: toggle({
                             checked: sqs.autoPlayAnimation,
@@ -2071,8 +2642,8 @@ export function registerSiToolsSettingsPage(): () => void {
                         }),
                     }),
                     row({
-                        title: "本地资产缓存",
-                        tip: "缓存已下载的 2D 形象素材与首帧图（磁盘上限 300 MB）",
+                        title: "本地素材缓存",
+                        tip: "上限 300 MB",
                         disabled: !sqs.enabled,
                         tail: sqsCacheBtn,
                     }),
@@ -2080,20 +2651,23 @@ export function registerSiToolsSettingsPage(): () => void {
 
                 nodes.push(
                     floatingUiGroup,
-                    superQQShowGroup,
+                    imageViewerGroup,
+                    groupBadgesGroup,
                     templateCardsGroup,
+                    superQQShowGroup,
                     qzoneRecomGroup,
                     linkCardsGroup,
-                    synthIdGroup,
-                    specialTitleGroup,
-                    marketEmojiGroup,
-                    aiVoiceGroup,
-                    profileLikeGroup,
-                    groupToolsGroup,
                     mediaToolsGroup,
+                    marketEmojiGroup,
+                    synthIdGroup,
+                    groupToolsGroup,
+                    specialTitleGroup,
+                    pokeToolsGroup,
+                    profileLikeGroup,
+                    aiVoiceGroup,
+                    keywordAlertGroup,
                     forwardBuilderGroup,
                     messageInspectorGroup,
-                    keywordAlertGroup,
                 );
                 container.replaceChildren(...nodes);
             };
@@ -2105,6 +2679,8 @@ export function registerSiToolsSettingsPage(): () => void {
                     return;
                 }
                 cfg = next;
+                ivExeDraft = next.imageViewer.executablePath;
+                ivArgsDraft = next.imageViewer.arguments;
                 renderContent();
             }).then(unsub => {
                 if (disposed) {
@@ -2120,6 +2696,8 @@ export function registerSiToolsSettingsPage(): () => void {
                 localDetectSeq += 1;
                 unsubConfig?.();
                 unsubConfig = null;
+                pokeSettingsDialog.dispose();
+                alertInboxDialog.dispose();
                 ghTokenDraft = "";
                 ghTestedToken = "";
                 synthIdJsonDraft = "";

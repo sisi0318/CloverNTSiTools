@@ -3,7 +3,7 @@
   "type": "js",
   "version": "0.1.0",
   "author": "sisi0318",
-  "description": "QQNT 综合增强工具集：内嵌 QQ 空间与空友爱看、手机卡片与群投票、16 平台链接预览、SynthID 检测、非标语音修复与小视频优先、商城表情、群管理及可定制浮窗菜单",
+  "description": "QQNT 综合增强工具集：QQ 空间、手机卡片、群聊徽章、第三方看图、多平台链接预览、音视频与群管理工具",
   "format": "esm",
   "entry": "main.js",
   "rendererEntry": "renderer.js"

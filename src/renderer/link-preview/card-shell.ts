@@ -827,6 +827,9 @@ const MAIN_IMAGE_PROXY_HOST_SUFFIXES = [
     "coolapk.com",
     "xhscdn.com",
     "xiaohongshu.com",
+    "doubanio.com",
+    "bgm.tv",
+    "steamstatic.com",
 ] as const;
 
 function shouldPreferMainImageFetch(rawUrl: string): boolean {

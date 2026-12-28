@@ -3,7 +3,7 @@
   "type": "module",
   "version": "0.1.0",
   "private": true,
-  "description": "基于 CloverNT 的 QQNT 综合增强工具集插件：QQ 空间与空友爱看、手机卡片与群投票、16 平台链接预览、SynthID 检测、非标语音修复与小视频优先、商城表情及群管理工具",
+  "description": "基于 CloverNT 的 QQNT 综合增强工具集插件：QQ 空间、手机卡片、群聊徽章、第三方看图、多平台链接预览、音视频与群管理工具",
   "author": "sisi0318",
   "license": "MIT",
   "repository": {
@@ -24,6 +24,7 @@
     "typescript": "^5.9.3"
   },
   "dependencies": {
-    "@esotericsoftware/spine-webgl": "4.2.121"
+    "@esotericsoftware/spine-webgl": "4.2.121",
+    "silk-wasm": "^3.7.1"
   }
 }

@@ -518,11 +518,18 @@ interface MountedAiVoiceSlot {
 
 export class ToolbarAiVoicePopoverController {
     private enabled = false;
+    private customVoiceEnabled = false;
+    private onOpenCustomVoice: (() => void) | null = null;
     private styleHandle: CloverStyleHandle | null = null;
     private stopObserve: Cleanup | null = null;
     private readonly slots = new Set<MountedAiVoiceSlot>();
     private previewAudio: HTMLAudioElement | null = null;
     private playingCharId = "";
+
+    setCustomVoiceHandler(enabled: boolean, onOpen: () => void): void {
+        this.customVoiceEnabled = enabled;
+        this.onOpenCustomVoice = onOpen;
+    }
 
     setEnabled(next: boolean): void {
         if (this.enabled === next) {
@@ -610,8 +617,8 @@ export class ToolbarAiVoicePopoverController {
         const button = document.createElement("button");
         button.type = "button";
         button.className = "icon-item sitools-aivoice-bar-btn";
-        button.title = "群 AI 语音";
-        button.setAttribute("aria-label", "群 AI 语音");
+        button.title = "语音工具（群 AI 语音 / 本地音频直发语音条）";
+        button.setAttribute("aria-label", "语音工具");
         if (hasNativePopover) {
             button.setAttribute("popovertarget", popoverId);
         }
@@ -650,7 +657,20 @@ export class ToolbarAiVoicePopoverController {
         refreshBtn.setAttribute("aria-label", "刷新音色列表");
         refreshBtn.innerHTML = REFRESH_SVG;
 
-        controls.append(seg, refreshBtn);
+        const customAudioBtn = document.createElement("button");
+        customAudioBtn.type = "button";
+        customAudioBtn.className = "sitools-aivoice__seg-btn";
+        customAudioBtn.style.border = "1px solid var(--border_standard, rgba(0,0,0,0.12))";
+        customAudioBtn.style.borderRadius = "6px";
+        customAudioBtn.style.padding = "2px 8px";
+        customAudioBtn.textContent = "本地音频";
+        customAudioBtn.title = "发送本地 MP3/WAV/OGG/SILK 等音频为原生语音条（群聊/私聊通用）";
+        customAudioBtn.addEventListener("click", () => {
+            closePopover();
+            this.onOpenCustomVoice?.();
+        });
+
+        controls.append(customAudioBtn, seg, refreshBtn);
         header.append(titleEl, controls);
 
         const catsEl = document.createElement("div");
@@ -726,13 +746,28 @@ export class ToolbarAiVoicePopoverController {
             voiceModeBtn.classList.toggle("is-active", chatType === 1);
             songModeBtn.classList.toggle("is-active", chatType === 2);
 
+            customAudioBtn.hidden = !this.customVoiceEnabled;
+
             if (!currentGroupId) {
                 catsEl.hidden = true;
                 listEl.replaceChildren();
                 const msg = document.createElement("div");
                 msg.className = "sitools-aivoice__state";
-                msg.textContent = "AI 语音仅支持群聊";
+                msg.textContent = "AI 语音仅支持群聊，私聊可直接发送本地音频语音条";
                 listEl.append(msg);
+                if (this.customVoiceEnabled && this.onOpenCustomVoice) {
+                    const cta = document.createElement("button");
+                    cta.type = "button";
+                    cta.className = "q-button q-button--primary q-button--small";
+                    cta.style.margin = "8px auto 0";
+                    cta.style.display = "block";
+                    cta.textContent = "选择本地音频发语音条";
+                    cta.addEventListener("click", () => {
+                        closePopover();
+                        this.onOpenCustomVoice?.();
+                    });
+                    listEl.append(cta);
+                }
                 syncComposerState();
                 return;
             }

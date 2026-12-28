@@ -28,13 +28,17 @@ const BLACKLIST_SVG = `<svg viewBox="0 0 20 20" width="16" height="16" fill="non
 
 const POLL_SVG = `<svg viewBox="0 0 20 20" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.55" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="9.5" width="3.6" height="7" rx="1"/><rect x="8.2" y="3.5" width="3.6" height="13" rx="1"/><rect x="13.4" y="6.8" width="3.6" height="9.7" rx="1"/></svg>`;
 
+const INACTIVE_SVG = `<svg viewBox="0 0 20 20" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.55" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="10" cy="10" r="6.8"/><path d="M10 6.2V10l2.6 1.7"/></svg>`;
+
 export interface GroupToolsPopoverActions {
     isDataCenterEnabled: () => boolean;
     isUniversalBlacklistEnabled: () => boolean;
     isGroupPollEnabled: () => boolean;
+    isInactiveAuditEnabled: () => boolean;
     openDataCenter: (initialGroupId?: string) => void;
     openUniversalBlacklist: (currentGroupId?: string) => void;
     openCreatePoll: (currentGroupId?: string) => void;
+    openInactiveAudit: (currentGroupId?: string) => void;
 }
 
 type GroupToolsTab = "muted" | "honor";
@@ -845,89 +849,83 @@ export class ToolbarGroupToolsPopoverController {
 
             bodyEl.replaceChildren();
 
-            const showDataCenter = this.actions.isDataCenterEnabled();
-            const showBlacklist = this.actions.isUniversalBlacklistEnabled();
-            const showPoll = this.actions.isGroupPollEnabled() && Boolean(currentGroupId);
-            const quickCardsCount = Number(showDataCenter) + Number(showBlacklist) + Number(showPoll);
-            if (quickCardsCount > 0) {
+            const quickItems: Array<{
+                iconSvg: string;
+                iconClass?: string;
+                title: string;
+                desc: string;
+                onClick: () => void;
+            }> = [];
+
+            if (this.actions.isDataCenterEnabled()) {
+                quickItems.push({
+                    iconSvg: DATA_CENTER_SVG,
+                    iconClass: "sitools-grouptools__quick-icon--data",
+                    title: "数据中心",
+                    desc: "成员/消息/画像",
+                    onClick: () => this.actions.openDataCenter(currentGroupId || undefined),
+                });
+            }
+            if (this.actions.isUniversalBlacklistEnabled()) {
+                quickItems.push({
+                    iconSvg: BLACKLIST_SVG,
+                    iconClass: "sitools-grouptools__quick-icon--blacklist",
+                    title: "黑名单管理",
+                    desc: "本群 / 通用黑名单",
+                    onClick: () => this.actions.openUniversalBlacklist(currentGroupId || undefined),
+                });
+            }
+            if (this.actions.isGroupPollEnabled() && currentGroupId) {
+                quickItems.push({
+                    iconSvg: POLL_SVG,
+                    title: "发起群投票",
+                    desc: "单选 / 多选 / 匿名",
+                    onClick: () => this.actions.openCreatePoll(currentGroupId),
+                });
+            }
+            if (this.actions.isInactiveAuditEnabled() && currentGroupId) {
+                quickItems.push({
+                    iconSvg: INACTIVE_SVG,
+                    title: "潜水排查",
+                    desc: "不活跃筛选 / 白名单",
+                    onClick: () => this.actions.openInactiveAudit(currentGroupId),
+                });
+            }
+
+            if (quickItems.length > 0) {
                 const quickGrid = document.createElement("div");
-                quickGrid.className = quickCardsCount === 1
+                quickGrid.className = quickItems.length === 1
                     ? "sitools-grouptools__quick-grid sitools-grouptools__quick-grid--single"
                     : "sitools-grouptools__quick-grid";
 
-                if (showDataCenter) {
+                const makeLastWide = quickItems.length > 1 && quickItems.length % 2 === 1;
+                quickItems.forEach((item, idx) => {
                     const card = document.createElement("button");
                     card.type = "button";
-                    card.className = "sitools-grouptools__quick-card";
-                    const icon = document.createElement("span");
-                    icon.className = "sitools-grouptools__quick-icon sitools-grouptools__quick-icon--data";
-                    icon.innerHTML = DATA_CENTER_SVG;
-                    const meta = document.createElement("span");
-                    meta.className = "sitools-grouptools__quick-meta";
-                    const t = document.createElement("span");
-                    t.className = "sitools-grouptools__quick-title";
-                    t.textContent = "数据中心";
-                    const d = document.createElement("span");
-                    d.className = "sitools-grouptools__quick-desc";
-                    d.textContent = "成员/消息/画像";
-                    meta.append(t, d);
-                    card.append(icon, meta);
-                    card.addEventListener("click", () => {
-                        closePopover();
-                        this.actions.openDataCenter(currentGroupId || undefined);
-                    });
-                    quickGrid.append(card);
-                }
-
-                if (showBlacklist) {
-                    const card = document.createElement("button");
-                    card.type = "button";
-                    card.className = "sitools-grouptools__quick-card";
-                    const icon = document.createElement("span");
-                    icon.className = "sitools-grouptools__quick-icon sitools-grouptools__quick-icon--blacklist";
-                    icon.innerHTML = BLACKLIST_SVG;
-                    const meta = document.createElement("span");
-                    meta.className = "sitools-grouptools__quick-meta";
-                    const t = document.createElement("span");
-                    t.className = "sitools-grouptools__quick-title";
-                    t.textContent = "黑名单管理";
-                    const d = document.createElement("span");
-                    d.className = "sitools-grouptools__quick-desc";
-                    d.textContent = "本群 / 通用黑名单";
-                    meta.append(t, d);
-                    card.append(icon, meta);
-                    card.addEventListener("click", () => {
-                        closePopover();
-                        this.actions.openUniversalBlacklist(currentGroupId || undefined);
-                    });
-                    quickGrid.append(card);
-                }
-
-                if (showPoll) {
-                    const card = document.createElement("button");
-                    card.type = "button";
-                    card.className = quickCardsCount === 3
+                    card.className = makeLastWide && idx === quickItems.length - 1
                         ? "sitools-grouptools__quick-card sitools-grouptools__quick-card--wide"
                         : "sitools-grouptools__quick-card";
                     const icon = document.createElement("span");
-                    icon.className = "sitools-grouptools__quick-icon";
-                    icon.innerHTML = POLL_SVG;
+                    icon.className = item.iconClass
+                        ? `sitools-grouptools__quick-icon ${item.iconClass}`
+                        : "sitools-grouptools__quick-icon";
+                    icon.innerHTML = item.iconSvg;
                     const meta = document.createElement("span");
                     meta.className = "sitools-grouptools__quick-meta";
                     const t = document.createElement("span");
                     t.className = "sitools-grouptools__quick-title";
-                    t.textContent = "发起群投票";
+                    t.textContent = item.title;
                     const d = document.createElement("span");
                     d.className = "sitools-grouptools__quick-desc";
-                    d.textContent = "单选 / 多选 / 匿名 / 实时统计";
+                    d.textContent = item.desc;
                     meta.append(t, d);
                     card.append(icon, meta);
                     card.addEventListener("click", () => {
                         closePopover();
-                        this.actions.openCreatePoll(currentGroupId || undefined);
+                        item.onClick();
                     });
                     quickGrid.append(card);
-                }
+                });
 
                 bodyEl.append(quickGrid);
             }

@@ -38,10 +38,53 @@ export interface GroupToolsConfig {
     universalBlacklist: boolean;
     contextMenuBlacklist: boolean;
     groupPoll: boolean;
+    inactiveAudit: boolean;
+    essencePanel: boolean;
+    contextMenuEssence: boolean;
+    groupAlbum: boolean;
+}
+
+export interface PokeToolsConfig {
+    enabled: boolean;
+    avatarContextMenu: boolean;
+    enableMemberListAvatar: boolean;
+}
+
+export interface GroupBadgesConfig {
+    /** 总开关（默认开启，作用于群聊消息列表） */
+    enabled: boolean;
+    /** 群荣誉与群聊火花（龙王 / 群聊之火 / 群聊炽焰 / 快乐源泉 / 冒尖小春笋等） */
+    groupHonor: boolean;
+    /** 龙王/小火/大火按成员自身 richFlag 区分普通样式与会员炫彩动效样式 */
+    preferRichHonorIcon: boolean;
+    /** 超级会员 / 大会员炫彩群等级头衔底图（按 richFlag bits 4..5 区分普通 / SVIP / 大会员） */
+    richTitleBg: boolean;
+    /** 会员主铭牌与扩展铭牌（VIP / 年VIP / SVIP / 年SVIP / 大会员官方原图） */
+    vipNameplate: boolean;
+    /** 仅显示对方已佩戴/开启群聊展示的会员铭牌与徽章（对齐手机 QQ 规则，默认开启） */
+    onlyWornVipBadges: boolean;
+    /** 额外特权小徽章（黄钻 / 绿钻 / 星钻等，默认关闭保持整洁） */
+    privilegeIcons: boolean;
+    /** 超级会员 / 大会员群聊昵称红名高亮（默认关闭） */
+    svipRedName: boolean;
+    /** 自己发送的群消息也显示徽章 */
+    showOnSelfMessages: boolean;
 }
 
 export interface MessageInspectorConfig {
     enabled: boolean;
+}
+
+export type ExternalImageViewerMode = "system" | "custom";
+
+export interface ImageViewerConfig {
+    enabled: boolean;
+    mode: ExternalImageViewerMode;
+    executablePath: string;
+    arguments: string;
+    onlyImages: boolean;
+    preferOriginal: boolean;
+    shiftBypass: boolean;
 }
 
 export interface MediaToolsConfig {
@@ -51,6 +94,7 @@ export interface MediaToolsConfig {
     preferShortVideo: boolean;
     shortVideoMaxSizeMB: number;
     fixNonStandardVoice: boolean;
+    customVoiceSend: boolean;
 }
 
 export interface ForwardBuilderConfig {
@@ -66,6 +110,7 @@ export interface KeywordAlertConfig {
     cooldownSeconds: number;
     systemNotification: boolean;
     inAppToast: boolean;
+    inboxEnabled: boolean;
 }
 
 export type QzoneDefaultTab = "last" | "public" | "friend" | "memory" | "intimate";
@@ -111,6 +156,7 @@ export interface SiToolsContextMenuItemDef {
 export const SITOOLS_CONTEXT_MENU_ITEMS: readonly SiToolsContextMenuItemDef[] = [
     // 头像右键菜单
     { id: "clovernt-sitools:profile-like", label: "给 TA 点赞", scope: "avatar", order: 10 },
+    { id: "clovernt-sitools:send-poke", label: "拍一拍 TA", scope: "avatar", order: 15 },
     { id: "clovernt-sitools:qzone-user-space", label: "查看 TA 的空间", scope: "avatar", order: 20 },
     { id: "clovernt-sitools:super-qqshow", label: "查看 2D QQ 秀", scope: "avatar", order: 30 },
     { id: "clovernt-sitools:edit-special-title", label: "修改群头衔", scope: "avatar", order: 40 },
@@ -119,6 +165,7 @@ export const SITOOLS_CONTEXT_MENU_ITEMS: readonly SiToolsContextMenuItemDef[] = 
     // 消息右键菜单
     { id: "clovernt-sitools:synthid-detect", label: "SynthID 检测", scope: "message", order: 110 },
     { id: "clovernt-sitools:group-set-todo", label: "设为群待办", scope: "message", order: 120 },
+    { id: "clovernt-sitools:group-set-essence", label: "设为群精华", scope: "message", order: 125 },
     { id: "clovernt-sitools:market-emoji-detail", label: "表情详情", scope: "message", order: 130 },
     { id: "clovernt-sitools:copy-file-url", label: "复制文件直链", scope: "message", order: 140 },
     { id: "clovernt-sitools:voice-to-text", label: "语音转文字", scope: "message", order: 150 },
@@ -142,8 +189,11 @@ export interface SiToolsConfig {
     marketEmoji: MarketEmojiConfig;
     aiVoice: AiVoiceConfig;
     profileLike: ProfileLikeConfig;
+    pokeTools: PokeToolsConfig;
+    groupBadges: GroupBadgesConfig;
     groupTools: GroupToolsConfig;
     messageInspector: MessageInspectorConfig;
+    imageViewer: ImageViewerConfig;
     mediaTools: MediaToolsConfig;
     forwardBuilder: ForwardBuilderConfig;
     keywordAlert: KeywordAlertConfig;
@@ -186,6 +236,22 @@ export const DEFAULT_CONFIG: SiToolsConfig = {
         defaultCount: 10,
         enableMemberListAvatar: true,
     },
+    pokeTools: {
+        enabled: true,
+        avatarContextMenu: true,
+        enableMemberListAvatar: true,
+    },
+    groupBadges: {
+        enabled: true,
+        groupHonor: true,
+        preferRichHonorIcon: true,
+        richTitleBg: true,
+        vipNameplate: true,
+        onlyWornVipBadges: true,
+        privilegeIcons: false,
+        svipRedName: false,
+        showOnSelfMessages: true,
+    },
     groupTools: {
         enabled: true,
         toolbarButton: true,
@@ -196,9 +262,22 @@ export const DEFAULT_CONFIG: SiToolsConfig = {
         universalBlacklist: true,
         contextMenuBlacklist: true,
         groupPoll: true,
+        inactiveAudit: true,
+        essencePanel: true,
+        contextMenuEssence: true,
+        groupAlbum: true,
     },
     messageInspector: {
         enabled: true,
+    },
+    imageViewer: {
+        enabled: false,
+        mode: "custom",
+        executablePath: "",
+        arguments: "\"{path}\"",
+        onlyImages: true,
+        preferOriginal: true,
+        shiftBypass: true,
     },
     mediaTools: {
         enabled: true,
@@ -207,6 +286,7 @@ export const DEFAULT_CONFIG: SiToolsConfig = {
         preferShortVideo: true,
         shortVideoMaxSizeMB: 100,
         fixNonStandardVoice: true,
+        customVoiceSend: true,
     },
     forwardBuilder: {
         enabled: true,
@@ -220,6 +300,7 @@ export const DEFAULT_CONFIG: SiToolsConfig = {
         cooldownSeconds: 5,
         systemNotification: true,
         inAppToast: true,
+        inboxEnabled: true,
     },
     qzoneRecom: {
         enabled: true,
@@ -406,8 +487,11 @@ export function normalizeConfig(
     const me = isRecord(root.marketEmoji) ? root.marketEmoji : {};
     const av = isRecord(root.aiVoice) ? root.aiVoice : {};
     const pl = isRecord(root.profileLike) ? root.profileLike : {};
+    const pt = isRecord(root.pokeTools) ? root.pokeTools : {};
+    const gb = isRecord(root.groupBadges) ? root.groupBadges : {};
     const gt = isRecord(root.groupTools) ? root.groupTools : {};
     const mi = isRecord(root.messageInspector) ? root.messageInspector : {};
+    const iv = isRecord(root.imageViewer) ? root.imageViewer : {};
     const mt = isRecord(root.mediaTools) ? root.mediaTools : {};
     const fb = isRecord(root.forwardBuilder) ? root.forwardBuilder : {};
     const ka = isRecord(root.keywordAlert) ? root.keywordAlert : {};
@@ -466,6 +550,40 @@ export function normalizeConfig(
                 base.profileLike.enableMemberListAvatar,
             ),
         },
+        pokeTools: {
+            enabled: asBool(pt.enabled, base.pokeTools.enabled),
+            avatarContextMenu: asBool(
+                pt.avatarContextMenu,
+                base.pokeTools.avatarContextMenu,
+            ),
+            enableMemberListAvatar: asBool(
+                pt.enableMemberListAvatar,
+                base.pokeTools.enableMemberListAvatar,
+            ),
+        },
+        groupBadges: {
+            enabled: asBool(gb.enabled, base.groupBadges.enabled),
+            groupHonor: asBool(gb.groupHonor, base.groupBadges.groupHonor),
+            preferRichHonorIcon: asBool(
+                gb.preferRichHonorIcon,
+                base.groupBadges.preferRichHonorIcon,
+            ),
+            richTitleBg: asBool(gb.richTitleBg, base.groupBadges.richTitleBg),
+            vipNameplate: asBool(gb.vipNameplate, base.groupBadges.vipNameplate),
+            onlyWornVipBadges: asBool(
+                gb.onlyWornVipBadges,
+                base.groupBadges.onlyWornVipBadges,
+            ),
+            privilegeIcons: asBool(
+                gb.privilegeIcons,
+                base.groupBadges.privilegeIcons,
+            ),
+            svipRedName: asBool(gb.svipRedName, base.groupBadges.svipRedName),
+            showOnSelfMessages: asBool(
+                gb.showOnSelfMessages,
+                base.groupBadges.showOnSelfMessages,
+            ),
+        },
         groupTools: {
             enabled: asBool(gt.enabled, base.groupTools.enabled),
             toolbarButton: asBool(gt.toolbarButton, base.groupTools.toolbarButton),
@@ -491,9 +609,34 @@ export function normalizeConfig(
                 base.groupTools.contextMenuBlacklist,
             ),
             groupPoll: asBool(gt.groupPoll, base.groupTools.groupPoll),
+            inactiveAudit: asBool(gt.inactiveAudit, base.groupTools.inactiveAudit),
+            essencePanel: asBool(gt.essencePanel, base.groupTools.essencePanel),
+            contextMenuEssence: asBool(
+                gt.contextMenuEssence,
+                base.groupTools.contextMenuEssence,
+            ),
+            groupAlbum: asBool(gt.groupAlbum, base.groupTools.groupAlbum),
         },
         messageInspector: {
             enabled: asBool(mi.enabled, base.messageInspector.enabled),
+        },
+        imageViewer: {
+            enabled: asBool(iv.enabled, base.imageViewer.enabled),
+            mode: iv.mode === "system" || iv.mode === "custom"
+                ? iv.mode
+                : base.imageViewer.mode,
+            executablePath: typeof iv.executablePath === "string"
+                ? iv.executablePath.trim().slice(0, 1024)
+                : base.imageViewer.executablePath,
+            arguments: typeof iv.arguments === "string"
+                ? iv.arguments.slice(0, 512)
+                : base.imageViewer.arguments,
+            onlyImages: asBool(iv.onlyImages, base.imageViewer.onlyImages),
+            preferOriginal: asBool(
+                iv.preferOriginal,
+                base.imageViewer.preferOriginal,
+            ),
+            shiftBypass: asBool(iv.shiftBypass, base.imageViewer.shiftBypass),
         },
         mediaTools: {
             enabled: asBool(mt.enabled, base.mediaTools.enabled),
@@ -518,6 +661,10 @@ export function normalizeConfig(
             fixNonStandardVoice: asBool(
                 mt.fixNonStandardVoice,
                 base.mediaTools.fixNonStandardVoice,
+            ),
+            customVoiceSend: asBool(
+                mt.customVoiceSend,
+                base.mediaTools.customVoiceSend,
             ),
         },
         forwardBuilder: {
@@ -547,6 +694,7 @@ export function normalizeConfig(
                 base.keywordAlert.systemNotification,
             ),
             inAppToast: asBool(ka.inAppToast, base.keywordAlert.inAppToast),
+            inboxEnabled: asBool(ka.inboxEnabled, base.keywordAlert.inboxEnabled),
         },
         qzoneRecom: {
             enabled: asBool(qr.enabled, base.qzoneRecom.enabled),

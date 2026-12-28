@@ -1,7 +1,16 @@
-import type { KeywordAlertEventPayload } from "../../shared";
+import type {
+    KeywordAlertEventPayload,
+    KeywordAlertInboxItem,
+    KeywordAlertInboxSnapshot,
+    MarkKeywordAlertReadRequest,
+} from "../../shared";
 import type { MainFeature, MainFeatureEnv } from "./types";
 
+import { randomUUID } from "node:crypto";
 import { BRIDGE_RPC, BRIDGE_STREAM, normalizeNumericId } from "../../shared";
+
+const INBOX_STORAGE_KEY = "keywordAlertInbox:v1";
+const MAX_INBOX_ITEMS = 100;
 
 interface CompiledKeywordRule {
     raw: string;
@@ -49,6 +58,95 @@ export class KeywordAlertFeature implements MainFeature {
     private readonly lastAlertByGroup = new Map<string, number>();
     private cachedRulesKey = "";
     private cachedRules: CompiledKeywordRule[] = [];
+    private inboxItems: KeywordAlertInboxItem[] = [];
+
+    private loadInbox(): void {
+        try {
+            const raw = this.env.ctx.storage.get(INBOX_STORAGE_KEY);
+            if (!Array.isArray(raw)) {
+                return;
+            }
+            const loaded: KeywordAlertInboxItem[] = [];
+            for (const entry of raw) {
+                if (!entry || typeof entry !== "object") {
+                    continue;
+                }
+                const rec = entry as Record<string, unknown>;
+                const id = typeof rec.id === "string" && rec.id ? rec.id : "";
+                const groupId = typeof rec.groupId === "string" ? rec.groupId : "";
+                if (!id || !groupId) {
+                    continue;
+                }
+                loaded.push({
+                    id,
+                    groupId,
+                    groupName: typeof rec.groupName === "string" ? rec.groupName : groupId,
+                    senderUin: typeof rec.senderUin === "string" ? rec.senderUin : "",
+                    senderName: typeof rec.senderName === "string" ? rec.senderName : "",
+                    matchedRule: typeof rec.matchedRule === "string" ? rec.matchedRule : "",
+                    preview: typeof rec.preview === "string" ? rec.preview : "",
+                    timestamp: typeof rec.timestamp === "number" ? rec.timestamp : Date.now(),
+                    read: rec.read === true,
+                });
+                if (loaded.length >= MAX_INBOX_ITEMS) {
+                    break;
+                }
+            }
+            this.inboxItems = loaded;
+        }
+        catch {}
+    }
+
+    private persistInbox(): void {
+        try {
+            this.env.ctx.storage.set(INBOX_STORAGE_KEY, this.inboxItems);
+            this.env.ctx.storage.flush?.();
+        }
+        catch {}
+    }
+
+    private getInboxSnapshot(): KeywordAlertInboxSnapshot {
+        let unreadCount = 0;
+        for (const item of this.inboxItems) {
+            if (!item.read) {
+                unreadCount += 1;
+            }
+        }
+        return {
+            items: this.inboxItems.map(item => ({ ...item })),
+            unreadCount,
+        };
+    }
+
+    private publishInboxSnapshot(): void {
+        try {
+            this.env.ctx.bridge.pushStream(
+                BRIDGE_STREAM.KEYWORD_ALERT_INBOX_CHANGED,
+                this.getInboxSnapshot(),
+            );
+        }
+        catch {}
+    }
+
+    private appendInboxItem(payload: KeywordAlertEventPayload): void {
+        const item: KeywordAlertInboxItem = {
+            id: randomUUID(),
+            groupId: payload.groupId,
+            groupName: payload.groupName,
+            senderUin: payload.senderUin,
+            senderName: payload.senderName,
+            matchedRule: payload.matchedRule,
+            preview: payload.preview,
+            timestamp: payload.timestamp,
+            read: false,
+        };
+        this.inboxItems.unshift(item);
+        if (this.inboxItems.length > MAX_INBOX_ITEMS) {
+            this.inboxItems.length = MAX_INBOX_ITEMS;
+        }
+        this.persistInbox();
+        this.publishInboxSnapshot();
+    }
 
     private getCompiledRules(keywords: readonly string[]): CompiledKeywordRule[] {
         const key = keywords.join("\0");
@@ -63,12 +161,76 @@ export class KeywordAlertFeature implements MainFeature {
         this.env = env;
         const { ctx } = env;
 
+        this.loadInbox();
+
         ctx.bridge.createStream(BRIDGE_STREAM.KEYWORD_ALERT, {
             exposure: "renderer",
             capacity: 32,
             maxBatchSize: 8,
             overflow: "dropOldest",
         });
+
+        ctx.bridge.createStream(BRIDGE_STREAM.KEYWORD_ALERT_INBOX_CHANGED, {
+            exposure: "renderer",
+            capacity: 16,
+            maxBatchSize: 4,
+            overflow: "coalesceLatest",
+        });
+
+        ctx.bridge.handle(
+            BRIDGE_RPC.GET_KEYWORD_ALERT_INBOX,
+            (): KeywordAlertInboxSnapshot => this.getInboxSnapshot(),
+            { exposure: "renderer" },
+        );
+
+        ctx.bridge.handle(
+            BRIDGE_RPC.MARK_KEYWORD_ALERT_READ,
+            (req?: MarkKeywordAlertReadRequest): KeywordAlertInboxSnapshot => {
+                let changed = false;
+                if (req?.all) {
+                    for (const item of this.inboxItems) {
+                        if (!item.read) {
+                            item.read = true;
+                            changed = true;
+                        }
+                    }
+                }
+                else if (req?.id) {
+                    const hit = this.inboxItems.find(item => item.id === req.id);
+                    if (hit && !hit.read) {
+                        hit.read = true;
+                        changed = true;
+                    }
+                }
+                else if (req?.groupId) {
+                    for (const item of this.inboxItems) {
+                        if (item.groupId === req.groupId && !item.read) {
+                            item.read = true;
+                            changed = true;
+                        }
+                    }
+                }
+                if (changed) {
+                    this.persistInbox();
+                    this.publishInboxSnapshot();
+                }
+                return this.getInboxSnapshot();
+            },
+            { exposure: "renderer" },
+        );
+
+        ctx.bridge.handle(
+            BRIDGE_RPC.CLEAR_KEYWORD_ALERT_INBOX,
+            (): KeywordAlertInboxSnapshot => {
+                if (this.inboxItems.length > 0) {
+                    this.inboxItems = [];
+                    this.persistInbox();
+                    this.publishInboxSnapshot();
+                }
+                return this.getInboxSnapshot();
+            },
+            { exposure: "renderer" },
+        );
 
         ctx.bridge.handle(
             BRIDGE_RPC.TEST_KEYWORD_ALERT,
@@ -102,8 +264,13 @@ export class KeywordAlertFeature implements MainFeature {
         this.lastAlertByGroup.clear();
         this.cachedRulesKey = "";
         this.cachedRules = [];
+        this.inboxItems = [];
         try {
             this.env.ctx.bridge.closeStream(BRIDGE_STREAM.KEYWORD_ALERT);
+        }
+        catch {}
+        try {
+            this.env.ctx.bridge.closeStream(BRIDGE_STREAM.KEYWORD_ALERT_INBOX_CHANGED);
         }
         catch {}
     }
@@ -201,7 +368,11 @@ export class KeywordAlertFeature implements MainFeature {
         forceBoth: boolean,
     ): Promise<void> {
         const { ctx, config } = this.env;
-        const cfg = config.get().keywordAlert;
+        const cfg = config.peek().keywordAlert;
+
+        if (forceBoth || cfg.inboxEnabled) {
+            this.appendInboxItem(payload);
+        }
 
         if (forceBoth || cfg.inAppToast) {
             try {

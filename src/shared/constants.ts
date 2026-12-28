@@ -115,6 +115,34 @@ export const BRIDGE_RPC = {
     FETCH_SUPER_QQSHOW_IMAGE: "fetchSuperQQShowImage",
     GET_SUPER_QQSHOW_CACHE_STATS: "getSuperQQShowCacheStats",
     CLEAR_SUPER_QQSHOW_CACHE: "clearSuperQQShowCache",
+    // #10 提醒收件箱
+    GET_KEYWORD_ALERT_INBOX: "getKeywordAlertInbox",
+    MARK_KEYWORD_ALERT_READ: "markKeywordAlertRead",
+    CLEAR_KEYWORD_ALERT_INBOX: "clearKeywordAlertInbox",
+    // #8 群成员潜水排查
+    GET_GROUP_INACTIVE_MEMBERS: "getGroupInactiveMembers",
+    GROUP_ADMIN_KICK: "groupAdminKick",
+    // #2 自定义音频直发语音条
+    PICK_AUDIO_FILE: "pickAudioFile",
+    SEND_CUSTOM_VOICE: "sendCustomVoice",
+    // #5 拍一拍自定义文案 & 一键拍一拍
+    SEND_POKE: "sendPoke",
+    GET_POKE_SETTINGS: "getPokeSettings",
+    SET_POKE_SETTINGS: "setPokeSettings",
+    // #7 群精华消息 & 群相册
+    GET_GROUP_ESSENCE_MESSAGES: "getGroupEssenceMessages",
+    MUTATE_GROUP_ESSENCE_MESSAGE: "mutateGroupEssenceMessage",
+    GET_GROUP_ALBUMS: "getGroupAlbums",
+    GET_GROUP_ALBUM_MEDIAS: "getGroupAlbumMedias",
+    CREATE_GROUP_ALBUM: "createGroupAlbum",
+    DELETE_GROUP_ALBUM: "deleteGroupAlbum",
+    // 群聊徽章增强（群荣誉火花 / 会员铭牌 / 炫彩头衔）
+    BATCH_GET_GROUP_MEMBER_BADGES: "batchGetGroupMemberBadges",
+    // 第三方图片查看器替换
+    BYPASS_IMAGE_VIEWER_ONCE: "bypassImageViewerOnce",
+    PICK_IMAGE_VIEWER_EXECUTABLE: "pickImageViewerExecutable",
+    DETECT_EXTERNAL_IMAGE_VIEWERS: "detectExternalImageViewers",
+    TEST_EXTERNAL_IMAGE_VIEWER: "testExternalImageViewer",
 } as const;
 
 export const BRIDGE_STREAM = {
@@ -122,6 +150,7 @@ export const BRIDGE_STREAM = {
     OWNED_GROUPS_CHANGED: "owned-groups-changed",
     LOCAL_MARKET_EMOJIS_CHANGED: "local-market-emojis-changed",
     KEYWORD_ALERT: "keyword-alert",
+    KEYWORD_ALERT_INBOX_CHANGED: "keyword-alert-inbox-changed",
     GITHUB_LINK_SETTINGS_CHANGED: "github-link-settings-changed",
     SHORT_VIDEO_STATUS: "short-video-status",
 } as const;

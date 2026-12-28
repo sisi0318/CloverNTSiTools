@@ -10,13 +10,17 @@ import {
     isPooledOrForwardWindow,
 } from "./features/forward-avatar";
 import { ForwardBuilderRendererFeature } from "./features/forward-builder";
+import { GroupBadgesRendererFeature } from "./features/group-badges";
+import { GroupNativeWindowsRendererFeature } from "./features/group-native-windows";
 import { GroupPollRendererFeature } from "./features/group-poll";
 import { GroupToolsRendererFeature } from "./features/group-tools";
+import { ImageViewerRendererFeature } from "./features/image-viewer";
 import { KeywordAlertRendererFeature } from "./features/keyword-alert";
 import { LinkCardsRendererFeature } from "./features/link-cards";
 import { MarketEmojiRendererFeature } from "./features/market-emoji";
 import { MediaToolsRendererFeature } from "./features/media-tools";
 import { MessageInspectorRendererFeature } from "./features/message-inspector";
+import { PokeToolsRendererFeature } from "./features/poke-tools";
 import { ProfileLikeRendererFeature } from "./features/profile-like";
 import { QzoneRecomRendererFeature } from "./features/qzone-recom";
 import { ShortVideoRendererFeature } from "./features/short-video";
@@ -69,6 +73,8 @@ export function initRenderer(): () => void {
     const marketEmojiFeature = new MarketEmojiRendererFeature();
     const aiVoiceFeature = new AiVoiceRendererFeature();
     const profileLikeFeature = new ProfileLikeRendererFeature();
+    const pokeToolsFeature = new PokeToolsRendererFeature();
+    const groupBadgesFeature = new GroupBadgesRendererFeature();
     const groupToolsFeature = new GroupToolsRendererFeature();
     const groupPollDetailDialog = new GroupPollDetailDialog();
     const groupPollFeature = new GroupPollRendererFeature(detail => {
@@ -78,10 +84,12 @@ export function initRenderer(): () => void {
         groupPollDetailDialog.open(detail);
     });
     const messageInspectorFeature = new MessageInspectorRendererFeature();
+    const imageViewerFeature = new ImageViewerRendererFeature();
     const mediaToolsFeature = new MediaToolsRendererFeature();
     const shortVideoFeature = new ShortVideoRendererFeature();
     const forwardBuilderFeature = new ForwardBuilderRendererFeature();
     const forwardAvatarFeature = new ForwardAvatarRendererFeature();
+    const groupNativeWindowsFeature = new GroupNativeWindowsRendererFeature();
     const keywordAlertFeature = new KeywordAlertRendererFeature();
     const qzoneRecomFeature = new QzoneRecomRendererFeature();
     const linkCardsFeature = new LinkCardsRendererFeature();
@@ -100,10 +108,13 @@ export function initRenderer(): () => void {
         marketEmojiFeature,
         aiVoiceFeature,
         profileLikeFeature,
+        pokeToolsFeature,
+        groupBadgesFeature,
         groupToolsFeature,
         groupPollFeature,
         templateCardsFeature,
         messageInspectorFeature,
+        imageViewerFeature,
         mediaToolsFeature,
         shortVideoFeature,
         forwardBuilderFeature,
@@ -187,7 +198,13 @@ export function initRenderer(): () => void {
         if (isForwardPoolWindow) {
             marketEmojiFeature.dispose();
             stopEarlyCtxObserver();
-            activeFeatures = [forwardAvatarFeature, linkCardsFeature, groupPollFeature];
+            activeFeatures = [
+                forwardAvatarFeature,
+                linkCardsFeature,
+                groupPollFeature,
+                groupNativeWindowsFeature,
+                imageViewerFeature,
+            ];
         }
         else {
             activeFeatures = chatFeatures;

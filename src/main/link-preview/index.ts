@@ -1,13 +1,19 @@
 import type { MainLinkPreviewProvider } from "./types";
 
+import { ArxivLinkPreviewProvider } from "./providers/arxiv";
+import { BangumiLinkPreviewProvider } from "./providers/bangumi";
 import { BilibiliLinkPreviewProvider } from "./providers/bilibili";
 import { CoolapkLinkPreviewProvider } from "./providers/coolapk";
+import { DoubanLinkPreviewProvider } from "./providers/douban";
 import { DouyinLinkPreviewProvider } from "./providers/douyin";
 import { GitHubLinkPreviewProvider } from "./providers/github";
+import { HuggingFaceLinkPreviewProvider } from "./providers/huggingface";
 import { KuaishouLinkPreviewProvider } from "./providers/kuaishou";
 import { NeteaseLinkPreviewProvider } from "./providers/netease";
+import { NpmLinkPreviewProvider } from "./providers/npm";
 import { PipixiaLinkPreviewProvider } from "./providers/pipixia";
 import { QqMusicLinkPreviewProvider } from "./providers/qqmusic";
+import { SteamLinkPreviewProvider } from "./providers/steam";
 import { TiebaLinkPreviewProvider } from "./providers/tieba";
 import { TikTokLinkPreviewProvider } from "./providers/tiktok";
 import { TwitterLinkPreviewProvider } from "./providers/twitter";
@@ -48,5 +54,11 @@ export function createMainLinkPreviewProviders(): MainLinkPreviewProvider[] {
         new CoolapkLinkPreviewProvider(),
         new QqMusicLinkPreviewProvider(),
         new NeteaseLinkPreviewProvider(),
+        new SteamLinkPreviewProvider(),
+        new BangumiLinkPreviewProvider(),
+        new DoubanLinkPreviewProvider(),
+        new ArxivLinkPreviewProvider(),
+        new HuggingFaceLinkPreviewProvider(),
+        new NpmLinkPreviewProvider(),
     ];
 }

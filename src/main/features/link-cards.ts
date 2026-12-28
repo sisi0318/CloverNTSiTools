@@ -38,6 +38,8 @@ const OVERSEAS_IMAGE_HOSTS = [
     "tiktokcdn-us.com",
     "tiktokcdn-eu.com",
     "githubusercontent.com",
+    "steamstatic.com",
+    "bgm.tv",
 ] as const;
 
 interface CachedImageEntry {
@@ -104,6 +106,9 @@ function resolveImageReferer(rawUrl: string): string | undefined {
     }
     if (hostMatches(rawUrl, ["music.126.net"])) {
         return "https://music.163.com/";
+    }
+    if (hostMatches(rawUrl, ["doubanio.com"])) {
+        return "https://m.douban.com/";
     }
     return undefined;
 }

@@ -14,7 +14,7 @@ const runtimeExternals: (string | RegExp)[] = [
 ];
 
 mkdirSync(outDir, { recursive: true });
-for (const stale of ["main.js", "preload.js", "renderer.js", "clover.json", "assets"]) {
+for (const stale of ["main.js", "preload.js", "renderer.js", "clover.json", "silk.wasm", "assets"]) {
     rmSync(`${outDir}/${stale}`, { recursive: true, force: true });
 }
 
@@ -25,11 +25,13 @@ export default defineConfig([
         platform: "node",
         target: "node22",
         external: runtimeExternals,
+        noExternal: ["silk-wasm"],
         outDir,
         outExtension: () => ({ js: ".js" }),
         onSuccess: () => {
             mkdirSync(outDir, { recursive: true });
             cpSync("clover.json", `${outDir}/clover.json`);
+            cpSync("node_modules/silk-wasm/lib/silk.wasm", `${outDir}/silk.wasm`);
             return Promise.resolve();
         },
     },

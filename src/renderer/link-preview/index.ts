@@ -1,14 +1,20 @@
 import type { LinkCardsConfig, LinkPreviewProviderId } from "../../shared";
 import type { ExtractedLinkItem, LinkPreviewScanContext, RendererLinkPreviewProvider } from "./types";
 
+import { arxivLinkPreviewProvider } from "./providers/arxiv";
+import { bangumiLinkPreviewProvider } from "./providers/bangumi";
 import { bilibiliLinkPreviewProvider } from "./providers/bilibili";
 import { coolapkLinkPreviewProvider } from "./providers/coolapk";
+import { doubanLinkPreviewProvider } from "./providers/douban";
 import { douyinLinkPreviewProvider } from "./providers/douyin";
 import { githubLinkPreviewProvider } from "./providers/github";
+import { huggingFaceLinkPreviewProvider } from "./providers/huggingface";
 import { kuaishouLinkPreviewProvider } from "./providers/kuaishou";
 import { neteaseLinkPreviewProvider } from "./providers/netease";
+import { npmLinkPreviewProvider } from "./providers/npm";
 import { pipixiaLinkPreviewProvider } from "./providers/pipixia";
 import { qqMusicLinkPreviewProvider } from "./providers/qqmusic";
+import { steamLinkPreviewProvider } from "./providers/steam";
 import { tiebaLinkPreviewProvider } from "./providers/tieba";
 import { tiktokLinkPreviewProvider } from "./providers/tiktok";
 import { twitterLinkPreviewProvider } from "./providers/twitter";
@@ -60,6 +66,12 @@ export const LINK_PREVIEW_PROVIDERS: readonly RendererLinkPreviewProvider[] = [
     coolapkLinkPreviewProvider,
     qqMusicLinkPreviewProvider,
     neteaseLinkPreviewProvider,
+    steamLinkPreviewProvider,
+    bangumiLinkPreviewProvider,
+    doubanLinkPreviewProvider,
+    arxivLinkPreviewProvider,
+    huggingFaceLinkPreviewProvider,
+    npmLinkPreviewProvider,
 ];
 
 export function isLinkPreviewProviderEnabled(

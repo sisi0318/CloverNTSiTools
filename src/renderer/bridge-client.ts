@@ -2,6 +2,8 @@ import type {
     AddMarketEmojiRequest,
     AddMarketEmojiResult,
     AddQzoneGuestbookMsgRequest,
+    BatchGetGroupMemberBadgesRequest,
+    BatchGetGroupMemberBadgesResult,
     BlockQzoneUserRequest,
     CloseGroupPollRequest,
     CommentQzoneFeedRequest,
@@ -9,9 +11,14 @@ import type {
     CommentQzoneIntimateFeedRequest,
     CopyQzoneImageRequest,
     CopyQzoneImageResult,
+    CreateGroupAlbumRequest,
+    CreateGroupAlbumResult,
     CreateGroupPollRequest,
     CreateGroupPollResult,
+    DetectImageViewersResult,
     DeepPartial,
+    DeleteGroupAlbumRequest,
+    DeleteGroupAlbumResult,
     DeleteQzoneCommentRequest,
     DoQzoneTapRequest,
     DownloadLocalMarketEmojiRequest,
@@ -27,9 +34,17 @@ import type {
     GetBlacklistRequest,
     GetFileDownloadUrlRequest,
     GetFileDownloadUrlResult,
+    GetGroupAlbumMediasRequest,
+    GetGroupAlbumMediasResult,
+    GetGroupAlbumsRequest,
+    GetGroupAlbumsResult,
     GetGroupDataCenterGroupsResult,
     GetGroupDataCenterStatsRequest,
     GetGroupDataCenterStatsResult,
+    GetGroupEssenceRequest,
+    GetGroupEssenceResult,
+    GetGroupInactiveMembersRequest,
+    GetGroupInactiveMembersResult,
     GetGroupMemberOptionsRequest,
     GetGroupMemberOptionsResult,
     GetGroupOverviewRequest,
@@ -42,6 +57,7 @@ import type {
     GetGroupTodoResult,
     GetMarketEmojiDetailRequest,
     GetMarketEmojiDetailResult,
+    GetPokeSettingsResult,
     GetQzoneAuthorFeedsRequest,
     GetQzoneAuthorFeedsResult,
     GetQzoneContributeFeedsRequest,
@@ -75,6 +91,7 @@ import type {
     GitHubActionResult,
     GitHubLinkSettings,
     GroupAdminActionResult,
+    GroupAdminKickRequest,
     GroupAdminMuteRequest,
     GroupClockInRequest,
     GroupClockInResult,
@@ -84,6 +101,7 @@ import type {
     InspectMessageEnrichResult,
     InspectMessageRequest,
     KeywordAlertEventPayload,
+    KeywordAlertInboxSnapshot,
     LikeQzoneFeedRequest,
     LikeQzoneFeedResult,
     LikeQzoneIntimateFeedRequest,
@@ -94,9 +112,14 @@ import type {
     LinkPreviewProviderMeta,
     LinkPreviewRequest,
     LocalMarketEmojiPack,
+    MarkKeywordAlertReadRequest,
+    MutateGroupEssenceRequest,
+    MutateGroupEssenceResult,
     MutateUniversalBlacklistRequest,
     MutateUniversalBlacklistResult,
     OwnedMarketEmojiListResult,
+    PickAudioFileResult,
+    PickImageViewerExecutableResult,
     PluginStatus,
     PromoteGroupBlacklistRequest,
     PublishQzoneMoodRequest,
@@ -118,15 +141,21 @@ import type {
     ResolveTemplateMemberNickRequest,
     ResolveTemplateMemberNickResult,
     RevokeGroupPollVoteRequest,
+    SendCustomVoiceRequest,
+    SendCustomVoiceResult,
     SendForwardNodesRequest,
     SendForwardNodesResult,
     SendGroupAiVoiceRequest,
     SendGroupAiVoiceResult,
     SendMarketEmojiRequest,
     SendMarketEmojiResult,
+    SendPokeRequest,
+    SendPokeResult,
     SendProfileLikeRequest,
     SendProfileLikeResult,
     SetGroupTodoRequest,
+    SetPokeSettingsRequest,
+    SetPokeSettingsResult,
     SetQzoneFeedContributeRequest,
     SetQzoneRcmdSwitchRequest,
     SetSpecialTitleRequest,
@@ -153,6 +182,7 @@ import type {
     SynthIdDetectResult,
     SynthIdSaveCredentialsRequest,
     SynthIdSettingsStatus,
+    TestImageViewerResult,
     TranslateVoiceRequest,
     TranslateVoiceResult,
     UpvoteQzoneFeedRequest,
@@ -1229,6 +1259,178 @@ export const siToolsApi = {
     clearSuperQQShowCache(): Promise<SuperQQShowCacheStatsResult> {
         return pluginBridge.call<SuperQQShowCacheStatsResult>(
             BRIDGE_RPC.CLEAR_SUPER_QQSHOW_CACHE,
+        );
+    },
+
+    /* ==================== #10 提醒收件箱 ==================== */
+    getKeywordAlertInbox(): Promise<KeywordAlertInboxSnapshot> {
+        return pluginBridge.call<KeywordAlertInboxSnapshot>(
+            BRIDGE_RPC.GET_KEYWORD_ALERT_INBOX,
+        );
+    },
+
+    markKeywordAlertRead(req: MarkKeywordAlertReadRequest): Promise<KeywordAlertInboxSnapshot> {
+        return pluginBridge.call<KeywordAlertInboxSnapshot>(
+            BRIDGE_RPC.MARK_KEYWORD_ALERT_READ,
+            req,
+        );
+    },
+
+    clearKeywordAlertInbox(): Promise<KeywordAlertInboxSnapshot> {
+        return pluginBridge.call<KeywordAlertInboxSnapshot>(
+            BRIDGE_RPC.CLEAR_KEYWORD_ALERT_INBOX,
+        );
+    },
+
+    subscribeKeywordAlertInbox(
+        onSnapshot: (snap: KeywordAlertInboxSnapshot) => void,
+    ): Promise<() => void> {
+        return pluginBridge.subscribe<KeywordAlertInboxSnapshot>(
+            BRIDGE_STREAM.KEYWORD_ALERT_INBOX_CHANGED,
+            batch => {
+                const latest = batch[batch.length - 1];
+                if (latest && Array.isArray(latest.items)) {
+                    onSnapshot(latest);
+                }
+            },
+        );
+    },
+
+    /* ==================== #8 群成员潜水排查 ==================== */
+    getGroupInactiveMembers(
+        req: GetGroupInactiveMembersRequest,
+    ): Promise<GetGroupInactiveMembersResult> {
+        return pluginBridge.call<GetGroupInactiveMembersResult>(
+            BRIDGE_RPC.GET_GROUP_INACTIVE_MEMBERS,
+            req,
+        );
+    },
+
+    groupAdminKick(
+        req: GroupAdminKickRequest,
+    ): Promise<GroupAdminActionResult> {
+        return pluginBridge.call<GroupAdminActionResult>(
+            BRIDGE_RPC.GROUP_ADMIN_KICK,
+            req,
+        );
+    },
+
+    /* ==================== #2 自定义音频直发语音条 ==================== */
+    pickAudioFile(): Promise<PickAudioFileResult> {
+        return pluginBridge.call<PickAudioFileResult>(
+            BRIDGE_RPC.PICK_AUDIO_FILE,
+        );
+    },
+
+    sendCustomVoice(req: SendCustomVoiceRequest): Promise<SendCustomVoiceResult> {
+        return pluginBridge.call<SendCustomVoiceResult>(
+            BRIDGE_RPC.SEND_CUSTOM_VOICE,
+            req,
+        );
+    },
+
+    /* ==================== #5 拍一拍自定义文案 & 一键拍一拍 ==================== */
+    sendPoke(req: SendPokeRequest): Promise<SendPokeResult> {
+        return pluginBridge.call<SendPokeResult>(
+            BRIDGE_RPC.SEND_POKE,
+            req,
+        );
+    },
+
+    getPokeSettings(): Promise<GetPokeSettingsResult> {
+        return pluginBridge.call<GetPokeSettingsResult>(
+            BRIDGE_RPC.GET_POKE_SETTINGS,
+        );
+    },
+
+    setPokeSettings(req: SetPokeSettingsRequest): Promise<SetPokeSettingsResult> {
+        return pluginBridge.call<SetPokeSettingsResult>(
+            BRIDGE_RPC.SET_POKE_SETTINGS,
+            req,
+        );
+    },
+
+    /* ==================== #7 群精华消息 & 群相册 ==================== */
+    getGroupEssenceMessages(
+        req: GetGroupEssenceRequest,
+    ): Promise<GetGroupEssenceResult> {
+        return pluginBridge.call<GetGroupEssenceResult>(
+            BRIDGE_RPC.GET_GROUP_ESSENCE_MESSAGES,
+            req,
+        );
+    },
+
+    mutateGroupEssenceMessage(
+        req: MutateGroupEssenceRequest,
+    ): Promise<MutateGroupEssenceResult> {
+        return pluginBridge.call<MutateGroupEssenceResult>(
+            BRIDGE_RPC.MUTATE_GROUP_ESSENCE_MESSAGE,
+            req,
+        );
+    },
+
+    getGroupAlbums(req: GetGroupAlbumsRequest): Promise<GetGroupAlbumsResult> {
+        return pluginBridge.call<GetGroupAlbumsResult>(
+            BRIDGE_RPC.GET_GROUP_ALBUMS,
+            req,
+        );
+    },
+
+    getGroupAlbumMedias(
+        req: GetGroupAlbumMediasRequest,
+    ): Promise<GetGroupAlbumMediasResult> {
+        return pluginBridge.call<GetGroupAlbumMediasResult>(
+            BRIDGE_RPC.GET_GROUP_ALBUM_MEDIAS,
+            req,
+        );
+    },
+
+    createGroupAlbum(req: CreateGroupAlbumRequest): Promise<CreateGroupAlbumResult> {
+        return pluginBridge.call<CreateGroupAlbumResult>(
+            BRIDGE_RPC.CREATE_GROUP_ALBUM,
+            req,
+        );
+    },
+
+    deleteGroupAlbum(req: DeleteGroupAlbumRequest): Promise<DeleteGroupAlbumResult> {
+        return pluginBridge.call<DeleteGroupAlbumResult>(
+            BRIDGE_RPC.DELETE_GROUP_ALBUM,
+            req,
+        );
+    },
+
+    /* ==================== 群聊徽章增强 ==================== */
+    batchGetGroupMemberBadges(
+        req: BatchGetGroupMemberBadgesRequest,
+    ): Promise<BatchGetGroupMemberBadgesResult> {
+        return pluginBridge.call<BatchGetGroupMemberBadgesResult>(
+            BRIDGE_RPC.BATCH_GET_GROUP_MEMBER_BADGES,
+            req,
+        );
+    },
+
+    /* ==================== 第三方图片查看器替换 ==================== */
+    bypassImageViewerOnce(): Promise<{ ok: boolean }> {
+        return pluginBridge.call<{ ok: boolean }>(
+            BRIDGE_RPC.BYPASS_IMAGE_VIEWER_ONCE,
+        );
+    },
+
+    pickImageViewerExecutable(): Promise<PickImageViewerExecutableResult> {
+        return pluginBridge.call<PickImageViewerExecutableResult>(
+            BRIDGE_RPC.PICK_IMAGE_VIEWER_EXECUTABLE,
+        );
+    },
+
+    detectExternalImageViewers(): Promise<DetectImageViewersResult> {
+        return pluginBridge.call<DetectImageViewersResult>(
+            BRIDGE_RPC.DETECT_EXTERNAL_IMAGE_VIEWERS,
+        );
+    },
+
+    testExternalImageViewer(): Promise<TestImageViewerResult> {
+        return pluginBridge.call<TestImageViewerResult>(
+            BRIDGE_RPC.TEST_EXTERNAL_IMAGE_VIEWER,
         );
     },
 };

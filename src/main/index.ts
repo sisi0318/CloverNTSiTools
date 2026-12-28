@@ -10,15 +10,20 @@ import {
 } from "../shared";
 import { ConfigStore } from "./config-store";
 import { AiVoiceFeature } from "./features/ai-voice";
+import { CustomVoiceFeature } from "./features/custom-voice";
 import { ForwardBuilderFeature } from "./features/forward-builder";
+import { GroupBadgesFeature } from "./features/group-badges";
+import { GroupContentFeature } from "./features/group-content";
 import { GroupExtFeature } from "./features/group-ext";
 import { GroupPollFeature } from "./features/group-poll";
 import { GroupToolsFeature } from "./features/group-tools";
+import { ImageViewerFeature } from "./features/image-viewer";
 import { KeywordAlertFeature } from "./features/keyword-alert";
 import { LinkCardsFeature } from "./features/link-cards";
 import { MarketEmojiFeature } from "./features/market-emoji";
 import { MediaToolsFeature } from "./features/media-tools";
 import { MessageInspectorFeature } from "./features/message-inspector";
+import { PokeToolsFeature } from "./features/poke-tools";
 import { ProfileLikeFeature } from "./features/profile-like";
 import { QzoneRecomFeature } from "./features/qzone-recom";
 import { ShortVideoFeature } from "./features/short-video";
@@ -64,10 +69,15 @@ export function initMain(ctx: CloverContext): void {
     const specialTitleFeature = new SpecialTitleFeature();
     const marketEmojiFeature = new MarketEmojiFeature();
     const aiVoiceFeature = new AiVoiceFeature();
+    const customVoiceFeature = new CustomVoiceFeature();
     const profileLikeFeature = new ProfileLikeFeature();
+    const pokeToolsFeature = new PokeToolsFeature();
+    const groupBadgesFeature = new GroupBadgesFeature();
     const groupToolsFeature = new GroupToolsFeature();
+    const groupContentFeature = new GroupContentFeature();
     const groupExtFeature = new GroupExtFeature();
     const groupPollFeature = new GroupPollFeature();
+    const imageViewerFeature = new ImageViewerFeature();
     const messageInspectorFeature = new MessageInspectorFeature();
     const mediaToolsFeature = new MediaToolsFeature();
     const shortVideoFeature = new ShortVideoFeature();
@@ -83,10 +93,15 @@ export function initMain(ctx: CloverContext): void {
         specialTitleFeature,
         marketEmojiFeature,
         aiVoiceFeature,
+        customVoiceFeature,
         profileLikeFeature,
+        pokeToolsFeature,
+        groupBadgesFeature,
         groupToolsFeature,
+        groupContentFeature,
         groupExtFeature,
         groupPollFeature,
+        imageViewerFeature,
         messageInspectorFeature,
         mediaToolsFeature,
         shortVideoFeature,

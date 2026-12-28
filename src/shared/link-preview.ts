@@ -16,6 +16,12 @@ export type LinkPreviewProviderId =
     | "coolapk"
     | "qqmusic"
     | "netease"
+    | "steam"
+    | "bangumi"
+    | "douban"
+    | "arxiv"
+    | "huggingface"
+    | "npm"
     | (string & {});
 
 export type LinkPreviewBadgeTone =

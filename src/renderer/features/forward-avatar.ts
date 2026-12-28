@@ -85,8 +85,12 @@ export function isPooledOrForwardWindow(info: CloverPageInfo): boolean {
     const url = (info.url || "").toLowerCase();
     return (
         route === "/blank"
+        || route.startsWith("/group-essence")
+        || route.startsWith("/group-photo")
         || url.includes("createblankwindow")
         || url.includes("#/blank")
+        || url.includes("#/group-essence")
+        || url.includes("#/group-photo")
     );
 }
 
