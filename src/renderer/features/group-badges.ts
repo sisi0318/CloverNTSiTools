@@ -15,12 +15,16 @@ import { observeChatMessages } from "../utils/message-observer";
 const STYLE_ID = "clovernt-sitools-group-badges-styles";
 const BADGE_HOST_CLASS = "sitools-member-badges";
 const SVIP_RED_CLASS = "sitools-svip-red-name";
+const PAUSED_ROOT_CLASS = "sitools-badges-paused";
+const OFFSCREEN_CLASS = "sitools-badges-offscreen";
 
 const BATCH_DEBOUNCE_MS = 140;
 const CACHE_TTL_MS = 10 * 60_000;
+const FAILURE_BACKOFF_MS = 25_000;
 const MAX_CACHED_GROUPS = 24;
 const MAX_CACHED_MEMBERS_PER_GROUP = 300;
 const MAX_FAILED_URLS = 200;
+const MAX_FAILED_GROUPS = 64;
 
 const GROUP_BADGES_CSS = `
 .${BADGE_HOST_CLASS} {
@@ -81,6 +85,15 @@ const GROUP_BADGES_CSS = `
 body[q-theme="dark"] .${SVIP_RED_CLASS},
 body.q-theme-tokens-dark .${SVIP_RED_CLASS} {
     color: #ff6b6b !important;
+}
+
+/* 窗口隐藏或消息滑出视口时暂停 APNG 重绘与解码，降低 GPU/CPU 占用 */
+html.${PAUSED_ROOT_CLASS} .${BADGE_HOST_CLASS},
+.${BADGE_HOST_CLASS}.${OFFSCREEN_CLASS} {
+    visibility: hidden;
+}
+html.${PAUSED_ROOT_CLASS} .user-name .group-member-label[data-sitools-rich-title] {
+    background-image: none !important;
 }
 
 /* 手机 QQ 9.3.95 官方 SVIP (1) / 大会员 (2) 炫彩群等级头衔底图 */
@@ -184,15 +197,36 @@ interface CachedMemberEntry {
 
 interface TrackedRow {
     el: HTMLElement;
+    msgId: string;
     groupId: string;
     uin: string;
     uid: string;
     isSelf: boolean;
+    inView: boolean;
     badgeHost: HTMLSpanElement | null;
     redNickEl: HTMLElement | null;
     richTitleEl: HTMLElement | null;
+    richTitleLevel: number;
     badgeSig: string;
     disposed: boolean;
+}
+
+function extractMsgId(msg: Record<string, unknown> | null): string {
+    if (!msg) {
+        return "";
+    }
+    if (msg.msgId != null && String(msg.msgId)) {
+        return String(msg.msgId);
+    }
+    const seq = msg.msgSeq != null ? String(msg.msgSeq) : "";
+    const sender = msg.senderUin != null ? String(msg.senderUin) : "";
+    return seq || sender ? `${sender}:${seq}` : "";
+}
+
+function releaseHostImages(host: HTMLElement): void {
+    for (const img of host.querySelectorAll("img")) {
+        img.removeAttribute("src");
+    }
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -247,15 +281,20 @@ export class GroupBadgesRendererFeature implements RendererFeature {
 
     private config: GroupBadgesConfig = structuredClone(DEFAULT_CONFIG.groupBadges);
     private disposed = false;
+    private lifecycleGen = 0;
     private styleHandle: CloverStyleHandle | null = null;
     private stopObserve: (() => void) | null = null;
+    private viewObserver: IntersectionObserver | null = null;
+    private onVisibilityChange: (() => void) | null = null;
 
     private readonly allRows = new Set<TrackedRow>();
+    private readonly rowByEl = new WeakMap<HTMLElement, TrackedRow>();
     private readonly rowsByKey = new Map<string, Set<TrackedRow>>();
     private readonly groupCaches = new Map<string, Map<string, CachedMemberEntry>>();
     private readonly pendingByGroup = new Map<string, Map<string, string>>();
     private readonly inFlightKeys = new Set<string>();
     private readonly failedUrls = new Set<string>();
+    private readonly failedGroupUntil = new Map<string, number>();
     private flushTimer = 0;
 
     init(config: SiToolsConfig): void {
@@ -295,7 +334,7 @@ export class GroupBadgesRendererFeature implements RendererFeature {
             return;
         }
 
-        for (const row of this.allRows) {
+        for (const row of [...this.allRows]) {
             this.refreshRow(row);
         }
     }
@@ -307,6 +346,7 @@ export class GroupBadgesRendererFeature implements RendererFeature {
         this.pendingByGroup.clear();
         this.inFlightKeys.clear();
         this.failedUrls.clear();
+        this.failedGroupUntil.clear();
     }
 
     private syncLifecycle(): void {
@@ -321,15 +361,84 @@ export class GroupBadgesRendererFeature implements RendererFeature {
         }
     }
 
+    private syncDocumentPauseClass(): void {
+        const root = document.documentElement;
+        if (!root) {
+            return;
+        }
+        root.classList.toggle(PAUSED_ROOT_CLASS, Boolean(document.hidden));
+    }
+
+    private syncRowRichTitleAttr(row: TrackedRow): void {
+        if (!row.richTitleEl) {
+            return;
+        }
+        if (!row.richTitleEl.isConnected) {
+            row.richTitleEl = null;
+            return;
+        }
+        if (row.inView && (row.richTitleLevel === 1 || row.richTitleLevel === 2)) {
+            const nextVal = String(row.richTitleLevel);
+            if (row.richTitleEl.dataset.sitoolsRichTitle !== nextVal) {
+                row.richTitleEl.dataset.sitoolsRichTitle = nextVal;
+            }
+        }
+        else if (row.richTitleEl.dataset.sitoolsRichTitle !== undefined) {
+            delete row.richTitleEl.dataset.sitoolsRichTitle;
+        }
+    }
+
+    private syncRowVisibilityState(row: TrackedRow, inView: boolean): void {
+        if (row.disposed || row.inView === inView) {
+            return;
+        }
+        row.inView = inView;
+        if (row.badgeHost && row.badgeHost.isConnected) {
+            row.badgeHost.classList.toggle(OFFSCREEN_CLASS, !inView);
+        }
+        this.syncRowRichTitleAttr(row);
+    }
+
     private startObserving(): void {
         if (this.stopObserve || this.disposed) {
             return;
         }
+        this.lifecycleGen += 1;
         if (!this.styleHandle) {
             this.styleHandle = dom.injectStyle(GROUP_BADGES_CSS, {
                 id: STYLE_ID,
                 kinds: ["main", "chat", "record"],
             });
+        }
+        this.syncDocumentPauseClass();
+        if (!this.onVisibilityChange) {
+            this.onVisibilityChange = () => {
+                this.syncDocumentPauseClass();
+            };
+            document.addEventListener("visibilitychange", this.onVisibilityChange);
+        }
+        if (!this.viewObserver && typeof IntersectionObserver !== "undefined") {
+            this.viewObserver = new IntersectionObserver(
+                entries => {
+                    for (const entry of entries) {
+                        const target = entry.target;
+                        if (!(target instanceof HTMLElement)) {
+                            continue;
+                        }
+                        const row = this.rowByEl.get(target);
+                        if (!row || row.disposed) {
+                            this.viewObserver?.unobserve(target);
+                            continue;
+                        }
+                        if (!target.isConnected) {
+                            this.cleanupRow(row);
+                            continue;
+                        }
+                        this.syncRowVisibilityState(row, entry.isIntersecting);
+                    }
+                },
+                { rootMargin: "160px 0px" },
+            );
         }
         this.stopObserve = observeChatMessages({
             onEnter: ctx => this.handleMessageEnter(ctx.el, ctx.message),
@@ -337,15 +446,26 @@ export class GroupBadgesRendererFeature implements RendererFeature {
     }
 
     private stopObserving(): void {
+        this.lifecycleGen += 1;
         if (this.flushTimer) {
             window.clearTimeout(this.flushTimer);
             this.flushTimer = 0;
         }
         this.pendingByGroup.clear();
         this.inFlightKeys.clear();
+        this.failedGroupUntil.clear();
 
         this.stopObserve?.();
         this.stopObserve = null;
+
+        this.viewObserver?.disconnect();
+        this.viewObserver = null;
+
+        if (this.onVisibilityChange) {
+            document.removeEventListener("visibilitychange", this.onVisibilityChange);
+            this.onVisibilityChange = null;
+        }
+        document.documentElement?.classList.remove(PAUSED_ROOT_CLASS);
 
         for (const row of [...this.allRows]) {
             this.cleanupRow(row);
@@ -386,22 +506,31 @@ export class GroupBadgesRendererFeature implements RendererFeature {
                 return true;
             }
 
+            const existing = this.rowByEl.get(el);
+            if (existing && !existing.disposed) {
+                this.cleanupRow(existing);
+            }
+
             const uid = typeof msg.senderUid === "string" ? msg.senderUid.trim() : "";
             const isSelf = el.classList.contains("message-container--self");
             const row: TrackedRow = {
                 el,
+                msgId: extractMsgId(msg),
                 groupId,
                 uin,
                 uid,
                 isSelf,
+                inView: true,
                 badgeHost: null,
                 redNickEl: null,
                 richTitleEl: null,
+                richTitleLevel: 0,
                 badgeSig: "",
                 disposed: false,
             };
             tracked = row;
             this.allRows.add(row);
+            this.rowByEl.set(el, row);
             const key = makeRowKey(groupId, uin);
             let set = this.rowsByKey.get(key);
             if (!set) {
@@ -409,6 +538,7 @@ export class GroupBadgesRendererFeature implements RendererFeature {
                 this.rowsByKey.set(key, set);
             }
             set.add(row);
+            this.viewObserver?.observe(el);
             this.refreshRow(row);
             return true;
         };
@@ -421,6 +551,10 @@ export class GroupBadgesRendererFeature implements RendererFeature {
                 }
                 attachWithMessage(safeGetMessage(el));
             });
+        }
+
+        if (!tracked && !rafId) {
+            return;
         }
 
         return () => {
@@ -441,6 +575,10 @@ export class GroupBadgesRendererFeature implements RendererFeature {
             return;
         }
         row.disposed = true;
+        this.viewObserver?.unobserve(row.el);
+        if (this.rowByEl.get(row.el) === row) {
+            this.rowByEl.delete(row.el);
+        }
         this.clearRowDom(row);
         this.allRows.delete(row);
         const key = makeRowKey(row.groupId, row.uin);
@@ -455,17 +593,23 @@ export class GroupBadgesRendererFeature implements RendererFeature {
 
     private clearRowDom(row: TrackedRow): void {
         if (row.badgeHost) {
+            releaseHostImages(row.badgeHost);
             row.badgeHost.remove();
             row.badgeHost = null;
         }
         if (row.redNickEl) {
-            row.redNickEl.classList.remove(SVIP_RED_CLASS);
+            if (row.redNickEl.isConnected) {
+                row.redNickEl.classList.remove(SVIP_RED_CLASS);
+            }
             row.redNickEl = null;
         }
         if (row.richTitleEl) {
-            delete row.richTitleEl.dataset.sitoolsRichTitle;
+            if (row.richTitleEl.isConnected) {
+                delete row.richTitleEl.dataset.sitoolsRichTitle;
+            }
             row.richTitleEl = null;
         }
+        row.richTitleLevel = 0;
         row.badgeSig = "";
     }
 
@@ -581,8 +725,60 @@ export class GroupBadgesRendererFeature implements RendererFeature {
         return false;
     }
 
+    private syncRowIdentity(row: TrackedRow): boolean {
+        if (!row.el.isConnected) {
+            this.cleanupRow(row);
+            return false;
+        }
+        const curMsg = safeGetMessage(row.el);
+        if (!curMsg) {
+            return true;
+        }
+        const curMsgId = extractMsgId(curMsg);
+        if (curMsgId && row.msgId && curMsgId === row.msgId) {
+            return true;
+        }
+        const nextGroupId = Number(curMsg.chatType) === 2
+            ? normalizeNumericId(curMsg.peerUid ?? curMsg.peerUin)
+            : "";
+        const nextUin = normalizeNumericId(curMsg.senderUin);
+        if (!nextGroupId || !nextUin) {
+            this.cleanupRow(row);
+            return false;
+        }
+        if (nextGroupId !== row.groupId || nextUin !== row.uin) {
+            const oldKey = makeRowKey(row.groupId, row.uin);
+            const oldSet = this.rowsByKey.get(oldKey);
+            if (oldSet) {
+                oldSet.delete(row);
+                if (oldSet.size === 0) {
+                    this.rowsByKey.delete(oldKey);
+                }
+            }
+            this.clearRowDom(row);
+            row.groupId = nextGroupId;
+            row.uin = nextUin;
+            row.uid = typeof curMsg.senderUid === "string" ? curMsg.senderUid.trim() : "";
+            row.isSelf = row.el.classList.contains("message-container--self");
+            const newKey = makeRowKey(nextGroupId, nextUin);
+            let newSet = this.rowsByKey.get(newKey);
+            if (!newSet) {
+                newSet = new Set<TrackedRow>();
+                this.rowsByKey.set(newKey, newSet);
+            }
+            newSet.add(row);
+        }
+        if (curMsgId) {
+            row.msgId = curMsgId;
+        }
+        return true;
+    }
+
     private refreshRow(row: TrackedRow): void {
-        if (row.disposed || !row.el.isConnected) {
+        if (row.disposed) {
+            return;
+        }
+        if (!this.syncRowIdentity(row)) {
             return;
         }
         if (!hasAnyDisplayFeature(this.config) || (row.isSelf && !this.config.showOnSelfMessages)) {
@@ -600,6 +796,13 @@ export class GroupBadgesRendererFeature implements RendererFeature {
     }
 
     private enqueueMember(groupId: string, uin: string, uid: string): void {
+        const blockedUntil = this.failedGroupUntil.get(groupId);
+        if (blockedUntil !== undefined) {
+            if (blockedUntil > Date.now()) {
+                return;
+            }
+            this.failedGroupUntil.delete(groupId);
+        }
         const flightKey = makeRowKey(groupId, uin);
         if (this.inFlightKeys.has(flightKey)) {
             return;
@@ -620,11 +823,22 @@ export class GroupBadgesRendererFeature implements RendererFeature {
         }
     }
 
+    private recordGroupFailure(groupId: string): void {
+        if (this.failedGroupUntil.size >= MAX_FAILED_GROUPS && !this.failedGroupUntil.has(groupId)) {
+            const oldest = this.failedGroupUntil.keys().next().value;
+            if (oldest !== undefined) {
+                this.failedGroupUntil.delete(oldest);
+            }
+        }
+        this.failedGroupUntil.set(groupId, Date.now() + FAILURE_BACKOFF_MS);
+    }
+
     private flushPendingQueues(): void {
         if (this.disposed || !hasAnyDisplayFeature(this.config)) {
             this.pendingByGroup.clear();
             return;
         }
+        const gen = this.lifecycleGen;
         const entries = [...this.pendingByGroup.entries()];
         this.pendingByGroup.clear();
 
@@ -657,7 +871,7 @@ export class GroupBadgesRendererFeature implements RendererFeature {
             for (let offset = 0; offset < members.length; offset += 80) {
                 const chunk = members.slice(offset, offset + 80);
                 const chunkFlightKeys = flightKeys.slice(offset, offset + 80);
-                void this.fetchChunk(groupId, chunk, chunkFlightKeys, flags);
+                void this.fetchChunk(groupId, chunk, chunkFlightKeys, flags, gen);
             }
         }
     }
@@ -673,6 +887,7 @@ export class GroupBadgesRendererFeature implements RendererFeature {
             onlyWornVipBadges: boolean;
             wantPrivileges: boolean;
         },
+        gen: number,
     ): Promise<void> {
         try {
             const res = await siToolsApi.batchGetGroupMemberBadges({
@@ -684,9 +899,14 @@ export class GroupBadgesRendererFeature implements RendererFeature {
                 onlyWornVipBadges: flags.onlyWornVipBadges,
                 wantPrivileges: flags.wantPrivileges,
             });
-            if (this.disposed || !res?.ok) {
+            if (this.disposed || gen !== this.lifecycleGen) {
                 return;
             }
+            if (!res?.ok) {
+                this.recordGroupFailure(groupId);
+                return;
+            }
+            this.failedGroupUntil.delete(groupId);
             const profiles = res.profiles ?? {};
             for (const member of members) {
                 const uin = member.uin;
@@ -704,7 +924,14 @@ export class GroupBadgesRendererFeature implements RendererFeature {
                     continue;
                 }
                 for (const row of [...rows]) {
-                    if (row.disposed || !row.el.isConnected) {
+                    if (row.disposed) {
+                        continue;
+                    }
+                    if (!this.syncRowIdentity(row)) {
+                        continue;
+                    }
+                    if (row.groupId !== groupId || row.uin !== uin) {
+                        this.refreshRow(row);
                         continue;
                     }
                     if (!hasAnyDisplayFeature(this.config) || (row.isSelf && !this.config.showOnSelfMessages)) {
@@ -717,6 +944,9 @@ export class GroupBadgesRendererFeature implements RendererFeature {
             }
         }
         catch (err) {
+            if (!this.disposed && gen === this.lifecycleGen) {
+                this.recordGroupFailure(groupId);
+            }
             rendererLog.debug(`batchGetGroupMemberBadges failed: ${String(err)}`);
         }
         finally {
@@ -781,6 +1011,9 @@ export class GroupBadgesRendererFeature implements RendererFeature {
         const nickSpan = findNicknameSpan(userNameEl);
 
         // 超级会员 / 大会员红名
+        if (row.redNickEl && !row.redNickEl.isConnected) {
+            row.redNickEl = null;
+        }
         const shouldRed = Boolean(this.config.svipRedName && profile.isSvipOrBigClub);
         if (shouldRed && nickSpan) {
             if (row.redNickEl && row.redNickEl !== nickSpan) {
@@ -794,27 +1027,30 @@ export class GroupBadgesRendererFeature implements RendererFeature {
             row.redNickEl = null;
         }
 
-        // 超级会员 / 大会员炫彩群等级头衔底图
+        // 超级会员 / 大会员炫彩群等级头衔底图（滑出视口时移除属性以暂停 APNG 解码）
+        if (row.richTitleEl && !row.richTitleEl.isConnected) {
+            row.richTitleEl = null;
+        }
         const titleLabelEl = userNameEl.querySelector<HTMLElement>(":scope > .group-member-label");
         const richTitleLevel = this.config.richTitleBg ? (profile.richTitleLevel ?? 0) : 0;
         if (titleLabelEl && (richTitleLevel === 1 || richTitleLevel === 2)) {
             if (row.richTitleEl && row.richTitleEl !== titleLabelEl) {
                 delete row.richTitleEl.dataset.sitoolsRichTitle;
             }
-            const nextVal = String(richTitleLevel);
-            if (titleLabelEl.dataset.sitoolsRichTitle !== nextVal) {
-                titleLabelEl.dataset.sitoolsRichTitle = nextVal;
-            }
             row.richTitleEl = titleLabelEl;
+            row.richTitleLevel = richTitleLevel;
+            this.syncRowRichTitleAttr(row);
         }
         else if (row.richTitleEl) {
             delete row.richTitleEl.dataset.sitoolsRichTitle;
             row.richTitleEl = null;
+            row.richTitleLevel = 0;
         }
 
         const items = this.collectVisibleItems(profile);
         if (items.length === 0) {
             if (row.badgeHost) {
+                releaseHostImages(row.badgeHost);
                 row.badgeHost.remove();
                 row.badgeHost = null;
             }
@@ -827,13 +1063,19 @@ export class GroupBadgesRendererFeature implements RendererFeature {
             .join("\n");
 
         if (row.badgeHost && row.badgeHost.isConnected && row.badgeSig === sig) {
+            row.badgeHost.classList.toggle(OFFSCREEN_CLASS, !row.inView);
             return;
         }
 
-        const host = row.badgeHost && row.badgeHost.isConnected
-            ? row.badgeHost
-            : document.createElement("span");
-        host.className = BADGE_HOST_CLASS;
+        const reuseHost = Boolean(row.badgeHost && row.badgeHost.isConnected);
+        const host = reuseHost ? row.badgeHost! : document.createElement("span");
+        if (reuseHost) {
+            releaseHostImages(host);
+        }
+        else if (row.badgeHost) {
+            releaseHostImages(row.badgeHost);
+        }
+        host.className = row.inView ? BADGE_HOST_CLASS : `${BADGE_HOST_CLASS} ${OFFSCREEN_CLASS}`;
         host.dataset.sitoolsUin = row.uin;
 
         const fragment = document.createDocumentFragment();
@@ -846,7 +1088,6 @@ export class GroupBadgesRendererFeature implements RendererFeature {
 
             const img = document.createElement("img");
             img.className = "sitools-badge-img";
-            img.src = item.iconUrl;
             img.alt = item.tooltip || "";
             img.decoding = "async";
             img.loading = "lazy";
@@ -867,6 +1108,7 @@ export class GroupBadgesRendererFeature implements RendererFeature {
                     img.src = item.fallbackUrl;
                     return;
                 }
+                img.removeAttribute("src");
                 wrap.remove();
                 if (host.childElementCount === 0) {
                     host.remove();
@@ -877,6 +1119,7 @@ export class GroupBadgesRendererFeature implements RendererFeature {
                 }
             });
 
+            img.src = item.iconUrl;
             wrap.appendChild(img);
             fragment.appendChild(wrap);
         }

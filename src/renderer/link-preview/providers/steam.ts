@@ -3,6 +3,10 @@ import type { ExtractedLinkItem, RendererLinkPreviewProvider } from "../types";
 const APP_ID_RE = /^\d{1,10}$/;
 
 function parseSteamUrl(raw: string): ExtractedLinkItem | null {
+    const lower = raw.toLowerCase();
+    if (!lower.includes("steampowered.com") && !lower.includes("steamcommunity.com") && !lower.includes("s.team")) {
+        return null;
+    }
     let parsed: URL;
     try {
         parsed = new URL(raw);
@@ -44,6 +48,9 @@ export const steamLinkPreviewProvider: RendererLinkPreviewProvider = {
     loadingText: "正在读取 Steam 商店预览…",
     matchesUrl: url => parseSteamUrl(url) !== null,
     extract({ explicitUrls }) {
+        if (explicitUrls.length === 0) {
+            return [];
+        }
         const out: ExtractedLinkItem[] = [];
         const seen = new Set<string>();
         for (const url of explicitUrls) {

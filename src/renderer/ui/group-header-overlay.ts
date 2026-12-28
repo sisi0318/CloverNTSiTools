@@ -7,7 +7,7 @@ import { resolveCurrentChatPeer } from "./current-peer";
 
 const STYLE_ID = "clovernt-sitools-group-header-overlay-styles";
 const HIDDEN_TODOS_STORAGE_KEY = "clovernt-sitools:hidden-group-todos:v1";
-const TODO_CACHE_TTL_MS = 20_000;
+const TODO_CACHE_TTL_MS = 60_000;
 const PACKET_LOCKED_COOLDOWN_MS = 60_000;
 
 interface HiddenTodoRecord {
@@ -1012,16 +1012,20 @@ export class GroupHeaderOverlayController implements GroupToolsSharedState {
             }
             this.scheduleSync(180);
         };
-        const onWindowEvent = (): void => {
+        const onWindowFocus = (): void => {
+            this.scheduleSync(180);
+        };
+        const onWindowResize = (): void => {
+            this.pendingResizeGeometryCheck = true;
             this.scheduleSync(180);
         };
         document.addEventListener("click", onDocClick, true);
-        window.addEventListener("focus", onWindowEvent);
-        window.addEventListener("resize", onWindowEvent);
+        window.addEventListener("focus", onWindowFocus);
+        window.addEventListener("resize", onWindowResize);
         this.activeClickCleanup = () => {
             document.removeEventListener("click", onDocClick, true);
-            window.removeEventListener("focus", onWindowEvent);
-            window.removeEventListener("resize", onWindowEvent);
+            window.removeEventListener("focus", onWindowFocus);
+            window.removeEventListener("resize", onWindowResize);
         };
 
         this.scheduleSync(50);
@@ -1059,13 +1063,15 @@ export class GroupHeaderOverlayController implements GroupToolsSharedState {
         const peer = resolveCurrentChatPeer();
         const nextGroupId = peer?.chatType === 2 ? peer.peerUid : "";
         const groupChanged = nextGroupId !== this.currentGroupId;
+        const needGeometryCheck = groupChanged || this.pendingResizeGeometryCheck;
+        this.pendingResizeGeometryCheck = false;
         this.currentGroupId = nextGroupId;
         if (groupChanged) {
             this.todoExpanded = false;
         }
 
         if (this.headerClockInEnabled) {
-            this.ensureHeaderButtonMounted();
+            this.ensureHeaderButtonMounted(needGeometryCheck);
             this.renderHeaderButton();
         }
 
@@ -1081,13 +1087,15 @@ export class GroupHeaderOverlayController implements GroupToolsSharedState {
         }
     }
 
-    private ensureHeaderButtonMounted(): void {
+    private pendingResizeGeometryCheck = false;
+
+    private ensureHeaderButtonMounted(checkGeometry = false): void {
         if (
             this.headerBtnWrap
             && this.headerBtnWrap.isConnected
             && this.headerHostEl
             && this.headerHostEl.isConnected
-            && isHorizontalIconRow(this.headerHostEl)
+            && (!checkGeometry || isHorizontalIconRow(this.headerHostEl))
         ) {
             return;
         }

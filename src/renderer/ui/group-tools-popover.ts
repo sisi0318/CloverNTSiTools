@@ -836,7 +836,12 @@ export class ToolbarGroupToolsPopoverController {
             return sec;
         };
 
+        let slotDisposed = false;
+
         const renderBody = (): void => {
+            if (slotDisposed || !isPopoverOpen()) {
+                return;
+            }
             const prevScroll = bodyEl.scrollTop;
             for (const [id, btn] of tabButtons.entries()) {
                 btn.classList.toggle("is-active", id === activeTab);
@@ -1069,8 +1074,6 @@ export class ToolbarGroupToolsPopoverController {
             bodyEl.scrollTop = prevScroll;
         };
 
-        let slotDisposed = false;
-
         const makeUnmuteKey = (gid: string, uin: string): string => `${gid}:${uin}`;
 
         const loadAll = async (options?: { silent?: boolean }): Promise<void> => {
@@ -1298,6 +1301,10 @@ export class ToolbarGroupToolsPopoverController {
         });
 
         const clearClosedPopover = (): void => {
+            loadSeq += 1;
+            loading = false;
+            overviewState = null;
+            clearSyncAfterUnmuteTimer();
             clearPopoverFallbackStyles(popover);
             bodyEl.replaceChildren();
         };

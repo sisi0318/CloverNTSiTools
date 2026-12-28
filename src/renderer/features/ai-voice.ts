@@ -33,6 +33,7 @@ export class AiVoiceRendererFeature implements RendererFeature {
     private applyConfig(config: SiToolsConfig): void {
         this.config = config.aiVoice;
         this.customVoiceEnabled = Boolean(config.mediaTools.enabled && config.mediaTools.customVoiceSend);
+        this.popover.setAiVoiceEnabled(this.config.enabled);
         this.popover.setCustomVoiceHandler(this.customVoiceEnabled, () => {
             this.customVoiceDialog.open();
         });

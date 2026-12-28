@@ -171,14 +171,21 @@ export class CustomVoiceDialog {
     private trimStartSec = 0;
     private trimEndSec = 0;
     private sending = false;
+    private disposed = false;
+    private openSeq = 0;
 
     open(): void {
+        if (this.disposed) {
+            return;
+        }
+        this.openSeq += 1;
         this.ensureMounted();
         this.renderBody();
         this.dockHandle?.open();
     }
 
-    close(): void {
+    private resetClosedState(): void {
+        this.openSeq += 1;
         this.releasePreviewMedia();
         this.selectedPath = "";
         this.selectedName = "";
@@ -187,6 +194,10 @@ export class CustomVoiceDialog {
         this.trimEndSec = 0;
         this.sending = false;
         this.bodyEl?.replaceChildren();
+    }
+
+    close(): void {
+        this.resetClosedState();
         if (this.dialogEl?.open) {
             this.dialogEl.close();
         }
@@ -194,6 +205,7 @@ export class CustomVoiceDialog {
     }
 
     dispose(): void {
+        this.disposed = true;
         this.close();
         this.dockHandle?.destroy();
         this.dockHandle = null;
@@ -279,8 +291,7 @@ export class CustomVoiceDialog {
         shell.append(topbar, bodyEl, footer);
         dialog.append(shell);
         dialog.addEventListener("close", () => {
-            this.releasePreviewMedia();
-            bodyEl.replaceChildren();
+            this.resetClosedState();
             this.dockHandle?.notifyClosed();
         });
 
@@ -295,6 +306,14 @@ export class CustomVoiceDialog {
             cornerWidth: "390px",
             compact: true,
             onClose: () => this.close(),
+            onMinimizedChange: minimized => {
+                if (minimized) {
+                    this.releasePreviewMedia();
+                }
+                else if (!this.disposed && this.dialogEl?.open) {
+                    this.renderBody();
+                }
+            },
         });
         this.dockHandle.mountControls({
             container: topActions,
@@ -421,9 +440,22 @@ export class CustomVoiceDialog {
         }
     }
 
+    private syncSendButton(): void {
+        if (!this.sendBtnEl) {
+            return;
+        }
+        const peer = resolveCurrentChatPeer();
+        this.sendBtnEl.disabled = this.sending || !this.selectedPath || !peer;
+        this.sendBtnEl.textContent = this.sending ? "转码发送中…" : "发送语音条";
+    }
+
     private async pickFile(): Promise<void> {
+        const seq = this.openSeq;
         try {
             const res = await siToolsApi.pickAudioFile();
+            if (this.disposed || seq !== this.openSeq || !this.dialogEl?.open) {
+                return;
+            }
             if (res.canceled)
                 return;
             if (!res.ok || !res.filePath) {
@@ -438,20 +470,23 @@ export class CustomVoiceDialog {
             this.renderBody();
         }
         catch (err) {
-            ui.toast(`选择音频失败：${err instanceof Error ? err.message : String(err)}`, "error");
+            if (!this.disposed && seq === this.openSeq) {
+                ui.toast(`选择音频失败：${err instanceof Error ? err.message : String(err)}`, "error");
+            }
         }
     }
 
     private async handleSend(): Promise<void> {
-        if (this.sending || !this.selectedPath)
+        if (this.disposed || this.sending || !this.selectedPath)
             return;
         const peer = resolveCurrentChatPeer();
         if (!peer) {
             ui.toast("请先打开一个群聊或私聊窗口", "info");
             return;
         }
+        const seq = this.openSeq;
         this.sending = true;
-        this.renderBody();
+        this.syncSendButton();
         try {
             const res = await siToolsApi.sendCustomVoice({
                 chatType: peer.chatType,
@@ -461,6 +496,9 @@ export class CustomVoiceDialog {
                 trimStartSec: this.trimStartSec > 0 ? this.trimStartSec : undefined,
                 trimEndSec: this.trimEndSec > 0 ? this.trimEndSec : undefined,
             });
+            if (this.disposed || seq !== this.openSeq) {
+                return;
+            }
             if (res.ok) {
                 ui.toast(`已发送语音条（${res.durationSec ?? 1}秒）`, "success");
                 this.close();
@@ -470,12 +508,16 @@ export class CustomVoiceDialog {
             }
         }
         catch (err) {
-            ui.toast(`发送语音条失败：${err instanceof Error ? err.message : String(err)}`, "error");
+            if (!this.disposed && seq === this.openSeq) {
+                ui.toast(`发送语音条失败：${err instanceof Error ? err.message : String(err)}`, "error");
+            }
         }
         finally {
-            this.sending = false;
-            if (this.dialogEl?.open) {
-                this.renderBody();
+            if (seq === this.openSeq) {
+                this.sending = false;
+                if (!this.disposed && this.dialogEl?.open) {
+                    this.syncSendButton();
+                }
             }
         }
     }

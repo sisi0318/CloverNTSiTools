@@ -551,6 +551,8 @@ export class GroupInactiveDialog {
     private data: GetGroupInactiveMembersResult | null = null;
     private loading = false;
     private loadSeq = 0;
+    private disposed = false;
+    private searchDebounceTimer = 0;
 
     // Filter state
     private mode: "days" | "never" = "days";
@@ -577,16 +579,26 @@ export class GroupInactiveDialog {
         void this.loadMembers(true);
     }
 
-    close(): void {
+    private resetClosedState(): void {
         this.loadSeq += 1;
+        if (this.searchDebounceTimer) {
+            window.clearTimeout(this.searchDebounceTimer);
+            this.searchDebounceTimer = 0;
+        }
         this.armedKickUin = "";
+        this.kickingUins.clear();
         this.data = null;
+        this.summaryEl?.replaceChildren();
         if (this.bodyEl) {
             for (const img of this.bodyEl.querySelectorAll("img")) {
                 img.removeAttribute("src");
             }
             this.bodyEl.replaceChildren();
         }
+    }
+
+    close(): void {
+        this.resetClosedState();
         if (this.dialogEl?.open) {
             this.dialogEl.close();
         }
@@ -594,6 +606,7 @@ export class GroupInactiveDialog {
     }
 
     dispose(): void {
+        this.disposed = true;
         this.close();
         this.dockHandle?.destroy();
         this.dockHandle = null;
@@ -691,12 +704,7 @@ export class GroupInactiveDialog {
         shell.append(topbar, controls, summary, bodyEl);
         dialog.append(shell);
         dialog.addEventListener("close", () => {
-            this.loadSeq += 1;
-            this.data = null;
-            for (const img of bodyEl.querySelectorAll("img")) {
-                img.removeAttribute("src");
-            }
-            bodyEl.replaceChildren();
+            this.resetClosedState();
             this.dockHandle?.notifyClosed();
         });
 
@@ -710,6 +718,17 @@ export class GroupInactiveDialog {
             sideWidth: "560px",
             cornerWidth: "500px",
             onClose: () => this.close(),
+            onMinimizedChange: minimized => {
+                if (minimized && this.bodyEl) {
+                    for (const img of this.bodyEl.querySelectorAll("img")) {
+                        img.removeAttribute("src");
+                    }
+                    this.bodyEl.replaceChildren();
+                }
+                else if (!minimized && !this.disposed && this.dialogEl?.open) {
+                    this.renderList();
+                }
+            },
         });
         this.dockHandle.mountControls({
             container: topActions,
@@ -803,6 +822,10 @@ export class GroupInactiveDialog {
         clearBtn.title = "清空搜索";
         clearBtn.hidden = !this.searchText;
         clearBtn.addEventListener("click", () => {
+            if (this.searchDebounceTimer) {
+                window.clearTimeout(this.searchDebounceTimer);
+                this.searchDebounceTimer = 0;
+            }
             this.searchText = "";
             searchInput.value = "";
             clearBtn.hidden = true;
@@ -813,7 +836,15 @@ export class GroupInactiveDialog {
         searchInput.addEventListener("input", () => {
             this.searchText = searchInput.value.trim().toLowerCase();
             clearBtn.hidden = !searchInput.value;
-            this.renderList();
+            if (this.searchDebounceTimer) {
+                window.clearTimeout(this.searchDebounceTimer);
+            }
+            this.searchDebounceTimer = window.setTimeout(() => {
+                this.searchDebounceTimer = 0;
+                if (!this.disposed && this.dialogEl?.open && !this.dockHandle?.isMinimized()) {
+                    this.renderList();
+                }
+            }, 150);
         });
         searchWrap.append(searchIcon, searchInput, clearBtn);
         searchRow.append(searchWrap);
@@ -1048,13 +1079,17 @@ export class GroupInactiveDialog {
         copyTxtBtn.textContent = "复制名单";
         copyTxtBtn.disabled = filtered.length === 0;
         copyTxtBtn.addEventListener("click", () => {
-            const lines = filtered.map(m => {
+            const current = this.getFilteredMembers();
+            if (current.length === 0) {
+                return;
+            }
+            const lines = current.map(m => {
                 const name = m.card || m.nickname;
                 const speak = m.neverSpoke ? "从未发言" : `最后发言 ${formatDateYmd(m.lastSpeakTime)}`;
                 return `${name} (${m.uin}) · Lv.${m.level} · 入群 ${formatDateYmd(m.joinTime)} · ${speak}`;
             });
             void navigator.clipboard.writeText(lines.join("\n")).then(
-                () => ui.toast(`已复制 ${filtered.length} 条潜水成员名单`, "success"),
+                () => ui.toast(`已复制 ${current.length} 条潜水成员名单`, "success"),
                 () => ui.toast("复制失败", "error"),
             );
         });
@@ -1065,21 +1100,26 @@ export class GroupInactiveDialog {
         copyCsvBtn.textContent = "复制 CSV";
         copyCsvBtn.disabled = filtered.length === 0;
         copyCsvBtn.addEventListener("click", () => {
+            const current = this.getFilteredMembers();
+            if (current.length === 0) {
+                return;
+            }
+            const tsNowSec = Math.floor(Date.now() / 1000);
             const esc = (s: string): string => `"${s.replace(/"/g, "\"\"")}"`;
             const rows = [
                 "QQ号,群名片,昵称,等级,入群日期,最后发言日期,状态",
-                ...filtered.map(m => [
+                ...current.map(m => [
                     m.uin,
                     esc(m.card),
                     esc(m.nickname),
                     String(m.level),
                     formatDateYmd(m.joinTime),
                     m.neverSpoke ? "" : formatDateYmd(m.lastSpeakTime),
-                    m.neverSpoke ? "从未发言" : `${daysSince(m.lastSpeakTime, nowSec)}天未发言`,
+                    m.neverSpoke ? "从未发言" : `${daysSince(m.lastSpeakTime, tsNowSec)}天未发言`,
                 ].join(",")),
             ];
             void navigator.clipboard.writeText(rows.join("\n")).then(
-                () => ui.toast(`已复制 CSV（${filtered.length} 行）`, "success"),
+                () => ui.toast(`已复制 CSV（${current.length} 行）`, "success"),
                 () => ui.toast("复制失败", "error"),
             );
         });
@@ -1219,18 +1259,23 @@ export class GroupInactiveDialog {
     }
 
     private async runKick(member: GroupInactiveMemberItem): Promise<void> {
-        if (this.kickingUins.has(member.uin))
+        if (this.disposed || this.kickingUins.has(member.uin))
             return;
+        const targetGroupId = this.groupId;
+        const token = this.loadSeq;
         this.kickingUins.add(member.uin);
         this.renderList();
         try {
             const res = await siToolsApi.groupAdminKick({
-                groupId: this.groupId,
+                groupId: targetGroupId,
                 targetUin: member.uin,
             });
+            if (this.disposed) {
+                return;
+            }
             if (res.ok) {
                 ui.toast(res.message || `已移出 ${member.card || member.nickname}`, "success");
-                if (this.data?.ok) {
+                if (token === this.loadSeq && this.groupId === targetGroupId && this.data?.ok) {
                     this.data.members = this.data.members.filter(m => m.uin !== member.uin);
                     this.data.totalCount = this.data.members.length;
                 }
@@ -1240,11 +1285,15 @@ export class GroupInactiveDialog {
             }
         }
         catch (err) {
-            ui.toast(`移出失败：${err instanceof Error ? err.message : String(err)}`, "error");
+            if (!this.disposed) {
+                ui.toast(`移出失败：${err instanceof Error ? err.message : String(err)}`, "error");
+            }
         }
         finally {
             this.kickingUins.delete(member.uin);
-            this.renderList();
+            if (!this.disposed && token === this.loadSeq && this.groupId === targetGroupId && this.dialogEl?.open && !this.dockHandle?.isMinimized()) {
+                this.renderList();
+            }
         }
     }
 }

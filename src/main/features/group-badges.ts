@@ -27,15 +27,32 @@ const SWEEP_INTERVAL_MS = 10 * 60_000;
 const MAX_HONOR_GROUPS = 24;
 const MAX_HONOR_MEMBERS_PER_GROUP = 500;
 const MAX_VAS_USERS = 400;
-const MAX_ASSET_ENTRIES = 80;
+const MAX_ASSET_ENTRIES = 160;
+const NEGATIVE_ASSET_TTL_MS = 45_000;
 const VAS_CONCURRENCY = 6;
+const KERNEL_CALL_TIMEOUT_MS = 6_000;
 const FE7_CHUNK_SIZE = 60;
 const FE1_CHUNK_SIZE = 60;
 const KEY_VAS_DIALOGUE = 27375;
 /** 手机 QQ `TroopInfo.isTroopHonorOpen()`: `dwGroupFlagExt3` bit 25 = 1 表示该群关闭了群荣誉展示 */
 const GROUP_FLAG_EXT3_HONOR_DISABLED_BIT = 33_554_432; // 1 << 25 (0x02000000)
 const GROUP_SWITCH_CACHE_TTL_MS = 10 * 60_000;
+const GROUP_SWITCH_TIMEOUT_MS = 4_000;
 const OIDB_TIMEOUT_MS = 8_000;
+
+function withTimeout<T>(promise: Promise<T>, ms: number, fallback: T): Promise<T> {
+    let timer: ReturnType<typeof setTimeout> | null = null;
+    const safePromise = promise.catch(() => fallback);
+    const timeoutPromise = new Promise<T>(resolve => {
+        timer = setTimeout(() => resolve(fallback), ms);
+        timer.unref?.();
+    });
+    return Promise.race([safePromise, timeoutPromise]).finally(() => {
+        if (timer) {
+            clearTimeout(timer);
+        }
+    });
+}
 
 /** 冒尖小春笋内置 SVG（避免缺失外部 PNG 时显示破图） */
 const SPROUT_ICON_DATA_URL = `data:image/svg+xml,${encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 20"><circle cx="10" cy="10" r="9.5" fill="#e8f8ee"/><path d="M10 15.5V9.2M10 10.2C9.8 7 7.4 5.2 4.8 5.6c.2 2.8 2 4.7 5.2 4.6ZM10 9.6c.2-3.2 2.6-5 5.2-4.6-.2 2.8-2 4.7-5.2 4.6Z" fill="#22c55e" stroke="#15803d" stroke-width="1.1" stroke-linecap="round" stroke-linejoin="round"/></svg>`)}`;
@@ -562,6 +579,7 @@ export class GroupBadgesFeature implements MainFeature {
     private env!: MainFeatureEnv;
     private disposed = false;
     private sweepTimer: ReturnType<typeof setInterval> | null = null;
+    private bridgeHandlerId: number | null = null;
 
     private readonly honorCache = new Map<string, GroupHonorCacheEntry>();
     private readonly honorInFlight = new Map<string, Promise<void>>();
@@ -569,6 +587,9 @@ export class GroupBadgesFeature implements MainFeature {
     private readonly groupSwitchInFlight = new Map<string, Promise<GroupHonorSwitchInfo>>();
 
     private readonly vasCache = new Map<string, CachedVasEntry>();
+    private readonly vasSingleInFlight = new Map<string, Promise<UserVasInfo | undefined>>();
+    private activeVasCalls = 0;
+    private readonly vasWaiters: Array<() => void> = [];
     private readonly assetDirCache = new Map<string, CachedAssetEntry>();
     private readonly assetInFlight = new Map<string, Promise<string>>();
 
@@ -579,7 +600,7 @@ export class GroupBadgesFeature implements MainFeature {
         this.sweepTimer = setInterval(() => this.pruneExpiredCaches(Date.now()), SWEEP_INTERVAL_MS);
         this.sweepTimer.unref?.();
 
-        env.ctx.bridge.handle(
+        this.bridgeHandlerId = env.ctx.bridge.handle(
             BRIDGE_RPC.BATCH_GET_GROUP_MEMBER_BADGES,
             async (req: BatchGetGroupMemberBadgesRequest): Promise<BatchGetGroupMemberBadgesResult> =>
                 this.handleBatchGet(req),
@@ -593,13 +614,65 @@ export class GroupBadgesFeature implements MainFeature {
             clearInterval(this.sweepTimer);
             this.sweepTimer = null;
         }
+        if (this.bridgeHandlerId !== null) {
+            try {
+                this.env.ctx.bridge.unhandle(this.bridgeHandlerId);
+            }
+            catch {}
+            this.bridgeHandlerId = null;
+        }
         this.honorCache.clear();
         this.honorInFlight.clear();
         this.groupSwitchCache.clear();
         this.groupSwitchInFlight.clear();
         this.vasCache.clear();
+        this.vasSingleInFlight.clear();
+        while (this.vasWaiters.length > 0) {
+            this.vasWaiters.shift()?.();
+        }
         this.assetDirCache.clear();
         this.assetInFlight.clear();
+    }
+
+    private async withGlobalVasSlot<T>(fn: () => Promise<T>): Promise<T> {
+        while (this.activeVasCalls >= VAS_CONCURRENCY && !this.disposed) {
+            await new Promise<void>(resolve => {
+                this.vasWaiters.push(resolve);
+            });
+        }
+        if (this.disposed) {
+            return undefined as T;
+        }
+        this.activeVasCalls += 1;
+        try {
+            return await fn();
+        }
+        finally {
+            this.activeVasCalls = Math.max(0, this.activeVasCalls - 1);
+            this.vasWaiters.shift()?.();
+        }
+    }
+
+    private fetchSingleUserVas(target: MemberQueryItem): Promise<UserVasInfo | undefined> {
+        const existing = this.vasSingleInFlight.get(target.uin);
+        if (existing) {
+            return existing;
+        }
+        const task = this.withGlobalVasSlot(async (): Promise<UserVasInfo | undefined> => {
+            if (this.disposed) {
+                return undefined;
+            }
+            const rawPromise = target.uid
+                ? this.env.ctx.nt.vas.getUserVasInfoByUid(target.uid, false)
+                : this.env.ctx.nt.vas.getUserVasInfo(target.uin, false);
+            return withTimeout<UserVasInfo | undefined>(rawPromise, KERNEL_CALL_TIMEOUT_MS, undefined);
+        }).finally(() => {
+            if (this.vasSingleInFlight.get(target.uin) === task) {
+                this.vasSingleInFlight.delete(target.uin);
+            }
+        });
+        this.vasSingleInFlight.set(target.uin, task);
+        return task;
     }
 
     private pruneExpiredCaches(now: number): void {
@@ -661,10 +734,12 @@ export class GroupBadgesFeature implements MainFeature {
         members: MemberQueryItem[],
         forceRefresh: boolean,
     ): Promise<Map<string, MemberHonorRecord>> {
-        // 串行等待同群正在进行的拉取，避免并发重复请求
-        const prevFlight = this.honorInFlight.get(groupId);
-        if (prevFlight) {
-            await prevFlight.catch(() => {});
+        // 用 while 串行等待同群在途拉取，防止 3+ 并发批次同时唤醒覆盖 honorInFlight
+        while (this.honorInFlight.has(groupId) && !this.disposed) {
+            await this.honorInFlight.get(groupId)?.catch(() => {});
+        }
+        if (this.disposed) {
+            return new Map<string, MemberHonorRecord>();
         }
 
         const cache = this.getOrCreateHonorCache(groupId, forceRefresh);
@@ -712,50 +787,60 @@ export class GroupBadgesFeature implements MainFeature {
                 fe7Chunks.push(missingForFe7.slice(i, i + FE7_CHUNK_SIZE));
             }
 
-            const [honorInfoRes, ...fe7Results] = await Promise.allSettled([
+            const [honorInfoVal, ...fe7Results] = await Promise.all([
                 needHonorInfo
-                    ? this.env.ctx.nt.group.getHonorInfo(groupId, "all")
-                    : Promise.resolve(null),
+                    ? withTimeout<GroupHonorInfo | null>(
+                            this.env.ctx.nt.group.getHonorInfo(groupId, "all"),
+                            KERNEL_CALL_TIMEOUT_MS,
+                            null,
+                        )
+                    : Promise.resolve<GroupHonorInfo | null>(null),
                 ...fe7Chunks.map(chunk =>
-                    this.env.ctx.nt.system.callOidb(
-                        0xfe7,
-                        4,
-                        encodeFetchGroupMembersHonorBody(groupId, chunk.map(c => c.uid)),
-                        OIDB_TIMEOUT_MS,
+                    withTimeout<Uint8Array | null>(
+                        this.env.ctx.nt.system.callOidb(
+                            0xfe7,
+                            4,
+                            encodeFetchGroupMembersHonorBody(groupId, chunk.map(c => c.uid)),
+                            OIDB_TIMEOUT_MS,
+                        ),
+                        OIDB_TIMEOUT_MS + 500,
+                        null,
                     ),
                 ),
             ]);
 
-            if (needHonorInfo) {
+            if (needHonorInfo && honorInfoVal) {
                 cache.honorInfoLoaded = true;
-                if (honorInfoRes.status === "fulfilled" && honorInfoRes.value) {
-                    const hi: GroupHonorInfo = honorInfoRes.value;
-                    if (hi.currentTalkative) {
-                        addHonor(
-                            normalizeNumericId(hi.currentTalkative.uin),
-                            1,
-                            hi.currentTalkative.dayCount,
-                            hi.currentTalkative.description,
-                        );
-                    }
-                    for (const m of hi.performerList ?? []) {
-                        addHonor(normalizeNumericId(m.uin), 2, m.dayCount, m.description);
-                    }
-                    for (const m of hi.legendList ?? []) {
-                        addHonor(normalizeNumericId(m.uin), 3, m.dayCount, m.description);
-                    }
-                    for (const m of hi.strongNewbieList ?? []) {
-                        addHonor(normalizeNumericId(m.uin), 4, m.dayCount, m.description);
-                    }
-                    for (const m of hi.emotionList ?? []) {
-                        addHonor(normalizeNumericId(m.uin), 6, m.dayCount, m.description);
-                    }
+                const hi: GroupHonorInfo = honorInfoVal;
+                if (hi.currentTalkative) {
+                    addHonor(
+                        normalizeNumericId(hi.currentTalkative.uin),
+                        1,
+                        hi.currentTalkative.dayCount,
+                        hi.currentTalkative.description,
+                    );
+                }
+                for (const m of hi.performerList ?? []) {
+                    addHonor(normalizeNumericId(m.uin), 2, m.dayCount, m.description);
+                }
+                for (const m of hi.legendList ?? []) {
+                    addHonor(normalizeNumericId(m.uin), 3, m.dayCount, m.description);
+                }
+                for (const m of hi.strongNewbieList ?? []) {
+                    addHonor(normalizeNumericId(m.uin), 4, m.dayCount, m.description);
+                }
+                for (const m of hi.emotionList ?? []) {
+                    addHonor(normalizeNumericId(m.uin), 6, m.dayCount, m.description);
                 }
             }
 
             for (let i = 0; i < fe7Results.length; i += 1) {
-                const res = fe7Results[i]!;
+                const rspBytes = fe7Results[i];
                 const chunk = fe7Chunks[i]!;
+                // 仅在 OIDB 实际返回数据时标记已查询，避免短暂超时导致 15 分钟负缓存
+                if (!rspBytes || rspBytes.length === 0) {
+                    continue;
+                }
                 for (const m of chunk) {
                     if (cache.queriedUins.size >= MAX_HONOR_MEMBERS_PER_GROUP) {
                         const oldest = cache.queriedUins.values().next().value;
@@ -765,16 +850,14 @@ export class GroupBadgesFeature implements MainFeature {
                     }
                     cache.queriedUins.add(m.uin);
                 }
-                if (res.status === "fulfilled" && res.value && res.value.length > 0) {
-                    const decoded = decodeFetchGroupMembersHonorRsp(res.value);
-                    for (const [uin, entry] of decoded.entries()) {
-                        const rec = ensureRec(uin);
-                        if (entry.richFlag > rec.richFlag) {
-                            rec.richFlag = entry.richFlag;
-                        }
-                        for (const hid of entry.honorIds) {
-                            addHonor(uin, hid);
-                        }
+                const decoded = decodeFetchGroupMembersHonorRsp(rspBytes);
+                for (const [uin, entry] of decoded.entries()) {
+                    const rec = ensureRec(uin);
+                    if (entry.richFlag > rec.richFlag) {
+                        rec.richFlag = entry.richFlag;
+                    }
+                    for (const hid of entry.honorIds) {
+                        addHonor(uin, hid);
                     }
                 }
             }
@@ -819,73 +902,74 @@ export class GroupBadgesFeature implements MainFeature {
         const dialogueByUid = new Map<string, MemberDialogueFlags>();
 
         const vipTask = (async (): Promise<void> => {
-            try {
-                const list = await this.env.ctx.nt.vas.getBatchVipUserData(missing.map(m => m.uin));
-                if (Array.isArray(list)) {
-                    for (const item of list) {
-                        const u = normalizeNumericId(item.uin);
-                        if (u) {
-                            vipMap.set(u, item);
-                        }
+            const list = await withTimeout<VasVipUserData[]>(
+                this.env.ctx.nt.vas.getBatchVipUserData(missing.map(m => m.uin)),
+                KERNEL_CALL_TIMEOUT_MS,
+                [],
+            );
+            if (Array.isArray(list)) {
+                for (const item of list) {
+                    const u = normalizeNumericId(item.uin);
+                    if (u) {
+                        vipMap.set(u, item);
                     }
                 }
             }
-            catch {}
         })();
 
-        // 拉取 0xfe1_8 key 27375 (gxh_message.Dialogue) 获取群聊铭牌佩戴与扩展徽章隐藏开关
+        // 并行拉取 0xfe1_8 key 27375 (gxh_message.Dialogue) 获取群聊铭牌佩戴与扩展徽章隐藏开关
         const dialogueTask = (async (): Promise<void> => {
             const uids = missing.map(m => m.uid).filter(Boolean);
-            for (let i = 0; i < uids.length && !this.disposed; i += FE1_CHUNK_SIZE) {
-                const chunk = uids.slice(i, i + FE1_CHUNK_SIZE);
-                try {
-                    const rsp = await this.env.ctx.nt.system.callOidb(
-                        0xfe1,
-                        8,
-                        encodeFetchDialogueByUidsBody(chunk),
-                        OIDB_TIMEOUT_MS,
-                    );
-                    if (rsp && rsp.length > 0) {
-                        for (const [uid, flags] of decodeFetchDialogueByUidsRsp(rsp).entries()) {
-                            dialogueByUid.set(uid, flags);
-                        }
+            const chunks: string[][] = [];
+            for (let i = 0; i < uids.length; i += FE1_CHUNK_SIZE) {
+                chunks.push(uids.slice(i, i + FE1_CHUNK_SIZE));
+            }
+            const responses = await Promise.all(
+                chunks.map(chunk =>
+                    withTimeout<Uint8Array | null>(
+                        this.env.ctx.nt.system.callOidb(
+                            0xfe1,
+                            8,
+                            encodeFetchDialogueByUidsBody(chunk),
+                            OIDB_TIMEOUT_MS,
+                        ),
+                        OIDB_TIMEOUT_MS + 500,
+                        null,
+                    ),
+                ),
+            );
+            for (const rsp of responses) {
+                if (rsp && rsp.length > 0) {
+                    for (const [uid, flags] of decodeFetchDialogueByUidsRsp(rsp).entries()) {
+                        dialogueByUid.set(uid, flags);
                     }
                 }
-                catch {}
             }
         })();
 
-        // 按 UID 查询单个成员 VAS 资料（兼容非好友群成员），限制并发数避免压垮内核
-        let cursor = 0;
-        const workerCount = Math.min(VAS_CONCURRENCY, missing.length);
-        const workers = Array.from({ length: workerCount }, async () => {
-            while (!this.disposed) {
-                const idx = cursor++;
-                if (idx >= missing.length) {
-                    break;
+        // 经由全局并发闸门 + 按 UIN 在途去重拉取 VAS 资料，防止快速滚动多批叠加压垮内核
+        const vasTask = Promise.all(
+            missing.map(async target => {
+                const info = await this.fetchSingleUserVas(target);
+                if (info) {
+                    vasMap.set(target.uin, info);
                 }
-                const target = missing[idx]!;
-                try {
-                    const info = target.uid
-                        ? await this.env.ctx.nt.vas.getUserVasInfoByUid(target.uid, false)
-                        : await this.env.ctx.nt.vas.getUserVasInfo(target.uin, false);
-                    if (info) {
-                        vasMap.set(target.uin, info);
-                    }
-                }
-                catch {}
-            }
-        });
+            }),
+        );
 
-        await Promise.all([vipTask, dialogueTask, ...workers]);
+        await Promise.all([vipTask, dialogueTask, vasTask]);
 
-        const expiresAt = Date.now() + VAS_CACHE_TTL_MS;
+        const nowAfter = Date.now();
         for (const m of missing) {
+            const vas = vasMap.get(m.uin);
+            const vip = vipMap.get(m.uin);
+            const dialogue = m.uid ? dialogueByUid.get(m.uid) : undefined;
+            const ttl = (vas || vip || dialogue) ? VAS_CACHE_TTL_MS : NEGATIVE_ASSET_TTL_MS;
             const entry: CachedVasEntry = {
-                vas: vasMap.get(m.uin),
-                vip: vipMap.get(m.uin),
-                dialogue: m.uid ? dialogueByUid.get(m.uid) : undefined,
-                expiresAt,
+                vas,
+                vip,
+                dialogue,
+                expiresAt: nowAfter + ttl,
             };
             if (!this.disposed) {
                 this.setBounded(this.vasCache, m.uin, entry, MAX_VAS_USERS);
@@ -902,6 +986,7 @@ export class GroupBadgesFeature implements MainFeature {
         const now = Date.now();
         const cached = this.assetDirCache.get(cacheKey);
         if (cached && cached.expiresAt > now) {
+            this.setBounded(this.assetDirCache, cacheKey, cached, MAX_ASSET_ENTRIES);
             return cached.localPath;
         }
         const pending = this.assetInFlight.get(cacheKey);
@@ -910,25 +995,26 @@ export class GroupBadgesFeature implements MainFeature {
         }
 
         const task = (async (): Promise<string> => {
-            let localPath = "";
-            try {
-                const res = await this.env.ctx.nt.vas.getNameplateResource(effectiveId, false, true, true);
-                if (res?.localPath) {
-                    localPath = res.localPath;
-                }
-            }
-            catch {}
+            const res = await withTimeout(
+                this.env.ctx.nt.vas.getNameplateResource(effectiveId, false, true, true),
+                KERNEL_CALL_TIMEOUT_MS,
+                null,
+            );
+            const localPath = res?.localPath || "";
             if (!this.disposed) {
+                const ttl = localPath ? ASSET_CACHE_TTL_MS : NEGATIVE_ASSET_TTL_MS;
                 this.setBounded(
                     this.assetDirCache,
                     cacheKey,
-                    { localPath, expiresAt: Date.now() + ASSET_CACHE_TTL_MS },
+                    { localPath, expiresAt: Date.now() + ttl },
                     MAX_ASSET_ENTRIES,
                 );
             }
             return localPath;
         })().finally(() => {
-            this.assetInFlight.delete(cacheKey);
+            if (this.assetInFlight.get(cacheKey) === task) {
+                this.assetInFlight.delete(cacheKey);
+            }
         });
 
         this.assetInFlight.set(cacheKey, task);
@@ -943,6 +1029,7 @@ export class GroupBadgesFeature implements MainFeature {
         const now = Date.now();
         const cached = this.assetDirCache.get(cacheKey);
         if (cached && cached.expiresAt > now) {
+            this.setBounded(this.assetDirCache, cacheKey, cached, MAX_ASSET_ENTRIES);
             return cached.localPath;
         }
         const pending = this.assetInFlight.get(cacheKey);
@@ -952,31 +1039,35 @@ export class GroupBadgesFeature implements MainFeature {
 
         const task = (async (): Promise<string> => {
             let iconUrl = "";
-            try {
-                const scid = `nameplatependant.${extendId}.common.zip`;
-                const dl = await this.env.ctx.nt.vas.downloadMaterial(44n, scid, "", false);
-                if (dl?.exists && dl.localPath) {
-                    for (const ext of ["avif", "png", "apng"]) {
-                        const cand = path.join(dl.localPath, `${extendId}.${ext}`);
-                        if (await fileExists(cand)) {
-                            iconUrl = toAppImgUrl(cand);
-                            break;
-                        }
+            const scid = `nameplatependant.${extendId}.common.zip`;
+            const dl = await withTimeout(
+                this.env.ctx.nt.vas.downloadMaterial(44n, scid, "", false),
+                KERNEL_CALL_TIMEOUT_MS,
+                null,
+            );
+            if (dl?.exists && dl.localPath) {
+                for (const ext of ["avif", "png", "apng"]) {
+                    const cand = path.join(dl.localPath, `${extendId}.${ext}`);
+                    if (await fileExists(cand)) {
+                        iconUrl = toAppImgUrl(cand);
+                        break;
                     }
                 }
             }
-            catch {}
             if (!this.disposed) {
+                const ttl = iconUrl ? ASSET_CACHE_TTL_MS : NEGATIVE_ASSET_TTL_MS;
                 this.setBounded(
                     this.assetDirCache,
                     cacheKey,
-                    { localPath: iconUrl, expiresAt: Date.now() + ASSET_CACHE_TTL_MS },
+                    { localPath: iconUrl, expiresAt: Date.now() + ttl },
                     MAX_ASSET_ENTRIES,
                 );
             }
             return iconUrl;
         })().finally(() => {
-            this.assetInFlight.delete(cacheKey);
+            if (this.assetInFlight.get(cacheKey) === task) {
+                this.assetInFlight.delete(cacheKey);
+            }
         });
 
         this.assetInFlight.set(cacheKey, task);
@@ -988,30 +1079,57 @@ export class GroupBadgesFeature implements MainFeature {
         vipType: number,
         level: number,
     ): Promise<string> {
-        const tryDir = async (dir: string): Promise<string> => {
-            if (!dir) {
-                return "";
-            }
-            for (const ext of ["avif", "png"]) {
-                const cand = path.join(dir, String(vipType), `${level}.${ext}`);
-                if (await fileExists(cand)) {
-                    return toAppImgUrl(cand);
-                }
-            }
-            return "";
-        };
-
         const targetId = nameplateId > 0 ? nameplateId : DEFAULT_NAMEPLATE_ID;
-        const primaryDir = await this.resolveNameplateDir(targetId);
-        const primaryUrl = await tryDir(primaryDir);
-        if (primaryUrl) {
-            return primaryUrl;
+        const resolvedKey = `main:${targetId}:${vipType}:${level}`;
+        const now = Date.now();
+        const cachedResolved = this.assetDirCache.get(resolvedKey);
+        if (cachedResolved && cachedResolved.expiresAt > now) {
+            this.setBounded(this.assetDirCache, resolvedKey, cachedResolved, MAX_ASSET_ENTRIES);
+            return cachedResolved.localPath;
         }
-        if (targetId !== DEFAULT_NAMEPLATE_ID) {
-            const fallbackDir = await this.resolveNameplateDir(DEFAULT_NAMEPLATE_ID);
-            return tryDir(fallbackDir);
+        const pending = this.assetInFlight.get(resolvedKey);
+        if (pending) {
+            return pending;
         }
-        return "";
+
+        const task = (async (): Promise<string> => {
+            const tryDir = async (dir: string): Promise<string> => {
+                if (!dir) {
+                    return "";
+                }
+                for (const ext of ["avif", "png"]) {
+                    const cand = path.join(dir, String(vipType), `${level}.${ext}`);
+                    if (await fileExists(cand)) {
+                        return toAppImgUrl(cand);
+                    }
+                }
+                return "";
+            };
+
+            const primaryDir = await this.resolveNameplateDir(targetId);
+            let url = await tryDir(primaryDir);
+            if (!url && targetId !== DEFAULT_NAMEPLATE_ID) {
+                const fallbackDir = await this.resolveNameplateDir(DEFAULT_NAMEPLATE_ID);
+                url = await tryDir(fallbackDir);
+            }
+            if (!this.disposed) {
+                const ttl = url ? ASSET_CACHE_TTL_MS : NEGATIVE_ASSET_TTL_MS;
+                this.setBounded(
+                    this.assetDirCache,
+                    resolvedKey,
+                    { localPath: url, expiresAt: Date.now() + ttl },
+                    MAX_ASSET_ENTRIES,
+                );
+            }
+            return url;
+        })().finally(() => {
+            if (this.assetInFlight.get(resolvedKey) === task) {
+                this.assetInFlight.delete(resolvedKey);
+            }
+        });
+
+        this.assetInFlight.set(resolvedKey, task);
+        return task;
     }
 
     private async getGroupHonorSwitch(
@@ -1037,22 +1155,23 @@ export class GroupBadgesFeature implements MainFeature {
             let parsed = { ok: false, groupFlagExt3: 0, groupFlagExt4: 0, flameSwitchState: 0 };
 
             for (const subCmd of [0, 111]) {
-                try {
-                    const rsp = await this.env.ctx.nt.system.callOidb(
+                const rsp = await withTimeout<Uint8Array | null>(
+                    this.env.ctx.nt.system.callOidb(
                         0x88d,
                         subCmd,
                         reqBody,
-                        OIDB_TIMEOUT_MS,
-                    );
-                    if (rsp && rsp.length > 0) {
-                        const res = decodeFetchGroupDetailFlagsRsp(rsp, groupId);
-                        if (res.ok) {
-                            parsed = res;
-                            break;
-                        }
+                        GROUP_SWITCH_TIMEOUT_MS,
+                    ),
+                    GROUP_SWITCH_TIMEOUT_MS + 300,
+                    null,
+                );
+                if (rsp && rsp.length > 0) {
+                    const res = decodeFetchGroupDetailFlagsRsp(rsp, groupId);
+                    if (res.ok) {
+                        parsed = res;
+                        break;
                     }
                 }
-                catch {}
             }
 
             // 对齐手机 QQ `TroopInfo.isTroopHonorOpen()`: `(dwGroupFlagExt3 & 0x02000000) == 0`
@@ -1129,6 +1248,9 @@ export class GroupBadgesFeature implements MainFeature {
     private async handleBatchGet(
         req: BatchGetGroupMemberBadgesRequest,
     ): Promise<BatchGetGroupMemberBadgesResult> {
+        if (this.disposed) {
+            return { ok: false, groupId: "", profiles: {}, error: "服务已停止" };
+        }
         const groupId = normalizeNumericId(req?.groupId);
         if (!groupId) {
             return { ok: false, groupId: "", profiles: {}, error: "无效的群号" };

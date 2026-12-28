@@ -21,6 +21,11 @@ type HfKind = "model" | "dataset" | "space" | "paper";
 
 const REPO_ID_RE = /^[A-Za-z0-9._-]+(?:\/[A-Za-z0-9._-]+)?$/;
 const PAPER_ID_RE = /^\d{4}\.\d{4,5}$/;
+const HF_EXPAND_QUERY: Record<Exclude<HfKind, "paper">, string> = {
+    model: "expand[]=author&expand[]=cardData&expand[]=createdAt&expand[]=downloads&expand[]=gated&expand[]=lastModified&expand[]=library_name&expand[]=likes&expand[]=pipeline_tag&expand[]=tags",
+    dataset: "expand[]=author&expand[]=cardData&expand[]=createdAt&expand[]=description&expand[]=downloads&expand[]=gated&expand[]=lastModified&expand[]=likes&expand[]=tags",
+    space: "expand[]=author&expand[]=cardData&expand[]=createdAt&expand[]=lastModified&expand[]=likes&expand[]=sdk&expand[]=tags",
+};
 
 export class HuggingFaceLinkPreviewProvider implements MainLinkPreviewProvider {
     readonly id = "huggingface";
@@ -84,14 +89,18 @@ export class HuggingFaceLinkPreviewProvider implements MainLinkPreviewProvider {
         const proxyAddress = this.providerCtx.getSharedProxyAddress();
 
         const encodedPath = id.split("/").map(seg => encodeURIComponent(seg)).join("/");
-        const res = await this.providerCtx.http.requestJson<Record<string, unknown>>(
-            `https://huggingface.co/api/${apiSection}/${encodedPath}`,
-            {
-                proxyPartition: proxyAddress ? SHARED_PROXY_PARTITION : undefined,
-                proxyAddress: proxyAddress || undefined,
-                allowedRedirectOrigins: ["https://huggingface.co"],
-            },
-        );
+        const baseApiUrl = `https://huggingface.co/api/${apiSection}/${encodedPath}`;
+        const reqOpts = {
+            proxyPartition: proxyAddress ? SHARED_PROXY_PARTITION : undefined,
+            proxyAddress: proxyAddress || undefined,
+            allowedRedirectOrigins: ["https://huggingface.co"],
+        };
+        // 使用 expand[] 过滤掉数 MB 的 siblings 文件清单，若字段集变更返回 400 则安全回退
+        const expandedUrl = kind === "paper" ? baseApiUrl : `${baseApiUrl}?${HF_EXPAND_QUERY[kind]}`;
+        let res = await this.providerCtx.http.requestJson<Record<string, unknown>>(expandedUrl, reqOpts);
+        if (kind !== "paper" && res.status === 400) {
+            res = await this.providerCtx.http.requestJson<Record<string, unknown>>(baseApiUrl, reqOpts);
+        }
 
         if (res.status === 404 || res.status === 401 || res.status === 403) {
             return { status: "not-found", message: "该 Hugging Face 资源不存在或为私有仓库" };

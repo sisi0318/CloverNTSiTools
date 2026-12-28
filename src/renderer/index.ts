@@ -69,62 +69,17 @@ export function initRenderer(): () => void {
         };
     }
 
-    const specialTitleFeature = new SpecialTitleRendererFeature();
-    const marketEmojiFeature = new MarketEmojiRendererFeature();
-    const aiVoiceFeature = new AiVoiceRendererFeature();
-    const profileLikeFeature = new ProfileLikeRendererFeature();
-    const pokeToolsFeature = new PokeToolsRendererFeature();
-    const groupBadgesFeature = new GroupBadgesRendererFeature();
-    const groupToolsFeature = new GroupToolsRendererFeature();
-    const groupPollDetailDialog = new GroupPollDetailDialog();
-    const groupPollFeature = new GroupPollRendererFeature(detail => {
-        groupPollDetailDialog.open(detail);
-    });
-    const templateCardsFeature = new TemplateCardsRendererFeature(detail => {
-        groupPollDetailDialog.open(detail);
-    });
-    const messageInspectorFeature = new MessageInspectorRendererFeature();
-    const imageViewerFeature = new ImageViewerRendererFeature();
-    const mediaToolsFeature = new MediaToolsRendererFeature();
-    const shortVideoFeature = new ShortVideoRendererFeature();
-    const forwardBuilderFeature = new ForwardBuilderRendererFeature();
-    const forwardAvatarFeature = new ForwardAvatarRendererFeature();
-    const groupNativeWindowsFeature = new GroupNativeWindowsRendererFeature();
-    const keywordAlertFeature = new KeywordAlertRendererFeature();
-    const qzoneRecomFeature = new QzoneRecomRendererFeature();
-    const linkCardsFeature = new LinkCardsRendererFeature();
-    const synthIdFeature = new SynthIdRendererFeature();
-    const superQQShowFeature = new SuperQQShowRendererFeature();
     const isLikelyNonChatPool = initialPage.kind === "other" && isPooledOrForwardWindow(initialPage);
-    if (!isLikelyNonChatPool) {
-        marketEmojiFeature.installHooks();
-    }
+    let marketEmojiFeature: MarketEmojiRendererFeature | null = isLikelyNonChatPool
+        ? null
+        : new MarketEmojiRendererFeature();
+    marketEmojiFeature?.installHooks();
     const stopEarlyCtxObserver = isLikelyNonChatPool
         ? () => {}
         : installMessageContextObserver();
 
-    const chatFeatures: RendererFeature[] = [
-        specialTitleFeature,
-        marketEmojiFeature,
-        aiVoiceFeature,
-        profileLikeFeature,
-        pokeToolsFeature,
-        groupBadgesFeature,
-        groupToolsFeature,
-        groupPollFeature,
-        templateCardsFeature,
-        messageInspectorFeature,
-        imageViewerFeature,
-        mediaToolsFeature,
-        shortVideoFeature,
-        forwardBuilderFeature,
-        forwardAvatarFeature,
-        keywordAlertFeature,
-        qzoneRecomFeature,
-        superQQShowFeature,
-        linkCardsFeature,
-        synthIdFeature,
-    ];
+    let groupPollDetailDialog: GroupPollDetailDialog | null = null;
+    let contextMenuOrganizer: ContextMenuOrganizer | null = null;
     let activeFeatures: RendererFeature[] = [];
     let currentConfig: SiToolsConfig = structuredClone(DEFAULT_CONFIG);
     let ownedGroups = new Set<string>();
@@ -132,7 +87,6 @@ export function initRenderer(): () => void {
     let disposed = false;
     let unsubConfig: (() => void) | null = null;
     let unsubOwnedGroups: (() => void) | null = null;
-    const contextMenuOrganizer = new ContextMenuOrganizer();
 
     const cleanupAll = (): void => {
         if (disposed) {
@@ -145,11 +99,14 @@ export function initRenderer(): () => void {
         unsubConfig = null;
         unsubOwnedGroups?.();
         unsubOwnedGroups = null;
-        contextMenuOrganizer.dispose();
+        contextMenuOrganizer?.dispose();
+        contextMenuOrganizer = null;
 
         if (!initialized) {
-            groupPollDetailDialog.dispose();
-            marketEmojiFeature.dispose();
+            groupPollDetailDialog?.dispose();
+            groupPollDetailDialog = null;
+            marketEmojiFeature?.dispose();
+            marketEmojiFeature = null;
             disposeSynthIdDialogHost();
             disposeDockManager();
             stopEarlyCtxObserver();
@@ -163,7 +120,10 @@ export function initRenderer(): () => void {
             }
             catch {}
         }
-        groupPollDetailDialog.dispose();
+        activeFeatures = [];
+        groupPollDetailDialog?.dispose();
+        groupPollDetailDialog = null;
+        marketEmojiFeature = null;
         disposeSynthIdDialogHost();
         disposeDockManager();
         stopEarlyCtxObserver();
@@ -177,7 +137,9 @@ export function initRenderer(): () => void {
             return;
         }
         if (shouldSkipChatFeatures(readyInfo.kind, readyInfo.url)) {
-            marketEmojiFeature.dispose();
+            window.removeEventListener("beforeunload", cleanupAll);
+            marketEmojiFeature?.dispose();
+            marketEmojiFeature = null;
             stopEarlyCtxObserver();
             return;
         }
@@ -190,24 +152,57 @@ export function initRenderer(): () => void {
         const isForwardPoolWindow = !isFullChatWindow && isPooledOrForwardWindow(readyInfo);
 
         if (!isFullChatWindow && !isForwardPoolWindow) {
-            marketEmojiFeature.dispose();
+            window.removeEventListener("beforeunload", cleanupAll);
+            marketEmojiFeature?.dispose();
+            marketEmojiFeature = null;
             stopEarlyCtxObserver();
             return;
         }
 
+        groupPollDetailDialog = new GroupPollDetailDialog();
+        const openPollDetail = (detail: Parameters<GroupPollDetailDialog["open"]>[0]): void => {
+            groupPollDetailDialog?.open(detail);
+        };
+
         if (isForwardPoolWindow) {
-            marketEmojiFeature.dispose();
+            marketEmojiFeature?.dispose();
+            marketEmojiFeature = null;
             stopEarlyCtxObserver();
             activeFeatures = [
-                forwardAvatarFeature,
-                linkCardsFeature,
-                groupPollFeature,
-                groupNativeWindowsFeature,
-                imageViewerFeature,
+                new ForwardAvatarRendererFeature(),
+                new LinkCardsRendererFeature(),
+                new GroupPollRendererFeature(openPollDetail),
+                new GroupNativeWindowsRendererFeature(),
+                new ImageViewerRendererFeature(),
             ];
         }
         else {
-            activeFeatures = chatFeatures;
+            if (!marketEmojiFeature) {
+                marketEmojiFeature = new MarketEmojiRendererFeature();
+                marketEmojiFeature.installHooks();
+            }
+            activeFeatures = [
+                new SpecialTitleRendererFeature(),
+                marketEmojiFeature,
+                new AiVoiceRendererFeature(),
+                new ProfileLikeRendererFeature(),
+                new PokeToolsRendererFeature(),
+                new GroupBadgesRendererFeature(),
+                new GroupToolsRendererFeature(),
+                new GroupPollRendererFeature(openPollDetail),
+                new TemplateCardsRendererFeature(openPollDetail),
+                new MessageInspectorRendererFeature(),
+                new ImageViewerRendererFeature(),
+                new MediaToolsRendererFeature(),
+                new ShortVideoRendererFeature(),
+                new ForwardBuilderRendererFeature(),
+                new ForwardAvatarRendererFeature(),
+                new KeywordAlertRendererFeature(),
+                new QzoneRecomRendererFeature(),
+                new SuperQQShowRendererFeature(),
+                new LinkCardsRendererFeature(),
+                new SynthIdRendererFeature(),
+            ];
         }
 
         try {
@@ -226,6 +221,7 @@ export function initRenderer(): () => void {
         applyDockConfig(currentConfig.floatingUi);
 
         if (isFullChatWindow) {
+            contextMenuOrganizer = new ContextMenuOrganizer();
             contextMenuOrganizer.start({
                 foldSubmenu: currentConfig.floatingUi.foldContextMenu,
                 pinned: currentConfig.floatingUi.contextMenuPinned,
@@ -275,10 +271,12 @@ export function initRenderer(): () => void {
                 const prev = currentConfig;
                 currentConfig = next;
                 applyDockConfig(next.floatingUi);
-                contextMenuOrganizer.updateOptions({
-                    foldSubmenu: next.floatingUi.foldContextMenu,
-                    pinned: next.floatingUi.contextMenuPinned,
-                });
+                if (isFullChatWindow && contextMenuOrganizer) {
+                    contextMenuOrganizer.updateOptions({
+                        foldSubmenu: next.floatingUi.foldContextMenu,
+                        pinned: next.floatingUi.contextMenuPinned,
+                    });
+                }
                 for (const feature of activeFeatures) {
                     try {
                         feature.onConfigChange(next, prev);

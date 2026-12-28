@@ -195,8 +195,13 @@ export class PokeSettingsDialog {
     private loading = false;
     private saving = false;
     private loadSeq = 0;
+    private disposed = false;
+    private saveBtnEl: HTMLButtonElement | null = null;
 
     open(): void {
+        if (this.disposed) {
+            return;
+        }
         this.ensureMounted();
         this.dockHandle?.open();
         void this.loadSettings();
@@ -204,6 +209,8 @@ export class PokeSettingsDialog {
 
     close(): void {
         this.loadSeq += 1;
+        this.saving = false;
+        this.saveBtnEl = null;
         this.bodyEl?.replaceChildren();
         if (this.dialogEl?.open) {
             this.dialogEl.close();
@@ -212,12 +219,14 @@ export class PokeSettingsDialog {
     }
 
     dispose(): void {
+        this.disposed = true;
         this.close();
         this.dockHandle?.destroy();
         this.dockHandle = null;
         this.dialogEl?.remove();
         this.dialogEl = null;
         this.bodyEl = null;
+        this.saveBtnEl = null;
         this.styleHandle?.();
         this.styleHandle = null;
     }
@@ -266,6 +275,8 @@ export class PokeSettingsDialog {
         dialog.append(shell);
         dialog.addEventListener("close", () => {
             this.loadSeq += 1;
+            this.saving = false;
+            this.saveBtnEl = null;
             bodyEl.replaceChildren();
             this.dockHandle?.notifyClosed();
         });
@@ -426,22 +437,35 @@ export class PokeSettingsDialog {
         saveBtn.addEventListener("click", () => {
             void this.save();
         });
+        this.saveBtnEl = saveBtn;
 
         footer.append(clearBtn, saveBtn);
         this.bodyEl.append(preview, toggleRow, field, presetsWrap, footer);
     }
 
-    private async save(): Promise<void> {
-        if (this.saving)
+    private syncSaveButton(): void {
+        if (!this.saveBtnEl) {
             return;
+        }
+        this.saveBtnEl.disabled = this.saving;
+        this.saveBtnEl.textContent = this.saving ? "保存中…" : "保存生效";
+    }
+
+    private async save(): Promise<void> {
+        if (this.disposed || this.saving)
+            return;
+        const seq = this.loadSeq;
         this.saving = true;
-        this.renderBody();
+        this.syncSaveButton();
         try {
             const res = await siToolsApi.setPokeSettings({
                 enabled: this.settings.enabled,
                 customText: this.settings.customText.trim(),
                 effectId: this.settings.effectId,
             });
+            if (this.disposed || seq !== this.loadSeq) {
+                return;
+            }
             if (res.ok) {
                 if (res.settings) {
                     this.settings = { ...res.settings };
@@ -454,12 +478,16 @@ export class PokeSettingsDialog {
             }
         }
         catch (err) {
-            ui.toast(`保存失败：${err instanceof Error ? err.message : String(err)}`, "error");
+            if (!this.disposed && seq === this.loadSeq) {
+                ui.toast(`保存失败：${err instanceof Error ? err.message : String(err)}`, "error");
+            }
         }
         finally {
-            this.saving = false;
-            if (this.dialogEl?.open) {
-                this.renderBody();
+            if (seq === this.loadSeq) {
+                this.saving = false;
+                if (!this.disposed && this.dialogEl?.open) {
+                    this.syncSaveButton();
+                }
             }
         }
     }

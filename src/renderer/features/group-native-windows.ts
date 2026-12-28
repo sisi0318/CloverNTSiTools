@@ -277,12 +277,14 @@ body[q-theme="dark"] .${ESSENCE_BAR_CLASS}__dropdown-item:hover {
     align-items: center;
     gap: 4px;
     opacity: 0;
+    visibility: hidden;
     pointer-events: none;
-    transition: opacity 0.14s ease;
+    transition: opacity 0.14s ease, visibility 0.14s ease;
 }
 .sitools-photo-host:hover > .${PHOTO_ACTION_OVERLAY_CLASS},
 .${PHOTO_ACTION_OVERLAY_CLASS}:focus-within {
     opacity: 1;
+    visibility: visible;
     pointer-events: auto;
 }
 .${PHOTO_ACTION_OVERLAY_CLASS}__btn {
@@ -293,9 +295,7 @@ body[q-theme="dark"] .${ESSENCE_BAR_CLASS}__dropdown-item:hover {
     padding: 0 7px;
     border: 0;
     border-radius: 6px;
-    background: rgba(0, 0, 0, 0.62);
-    -webkit-backdrop-filter: blur(8px);
-    backdrop-filter: blur(8px);
+    background: rgba(20, 22, 26, 0.78);
     color: #ffffff;
     font-size: 11.5px;
     font-family: inherit;
@@ -741,9 +741,8 @@ export class GroupNativeWindowsRendererFeature implements RendererFeature {
                 if (nick) {
                     senderCounts.set(nick, (senderCounts.get(nick) ?? 0) + 1);
                 }
-                const fullText = (item.textContent ?? "").toLowerCase();
                 const matchSender = !selectedSender || nick === selectedSender;
-                const matchQuery = !q || fullText.includes(q);
+                const matchQuery = !q || (item.textContent ?? "").toLowerCase().includes(q);
                 const visible = matchSender && matchQuery;
                 if (visible) {
                     if (item.dataset.sitoolsFiltered !== undefined) {
@@ -895,6 +894,9 @@ export class GroupNativeWindowsRendererFeature implements RendererFeature {
                 if (!hasActiveFilter && groupId) {
                     // 未筛选时直接拉取本群完整精华消息导出（包含全部页与清晰图片链接）
                     const res = await siToolsApi.getGroupEssenceMessages({ groupId });
+                    if (localDisposed) {
+                        return;
+                    }
                     if (res.ok && res.items.length > 0) {
                         md = formatEssenceItemsToMarkdown(title, res.items);
                     }
@@ -933,10 +935,14 @@ export class GroupNativeWindowsRendererFeature implements RendererFeature {
                 }
 
                 await navigator.clipboard.writeText(md);
-                ui.toast("已将群精华 Markdown 复制到剪贴板", "success");
+                if (!localDisposed) {
+                    ui.toast("已将群精华 Markdown 复制到剪贴板", "success");
+                }
             }
             catch (err) {
-                ui.toast(`导出失败：${err instanceof Error ? err.message : String(err)}`, "error");
+                if (!localDisposed) {
+                    ui.toast(`导出失败：${err instanceof Error ? err.message : String(err)}`, "error");
+                }
             }
             finally {
                 exporting = false;
@@ -960,6 +966,7 @@ export class GroupNativeWindowsRendererFeature implements RendererFeature {
                 scheduleFilterSync();
                 return;
             }
+            closeSenderMenu();
 
             const bar = document.createElement("div");
             bar.className = ESSENCE_BAR_CLASS;
@@ -1260,6 +1267,31 @@ export class GroupNativeWindowsRendererFeature implements RendererFeature {
             openPhotoCtxMenu(img, ev.clientX, ev.clientY);
         };
 
+        const onPhotoActionClick = (ev: MouseEvent): void => {
+            if (localDisposed || !(ev.target instanceof Element)) {
+                return;
+            }
+            const btn = ev.target.closest<HTMLButtonElement>("[data-sitools-photo-action]");
+            if (!btn) {
+                return;
+            }
+            const host = btn.closest<HTMLElement>(".sitools-photo-host");
+            const img = host?.querySelector<HTMLImageElement>(
+                "img.feed-detail__content-photo, .img-wrapper img.img",
+            );
+            if (!img) {
+                return;
+            }
+            ev.preventDefault();
+            ev.stopPropagation();
+            if (btn.dataset.sitoolsPhotoAction === "copy") {
+                doCopyImage(img);
+            }
+            else if (btn.dataset.sitoolsPhotoAction === "save") {
+                doSaveImage(img);
+            }
+        };
+
         const decoratePhotos = (root: HTMLElement): void => {
             if (localDisposed) {
                 return;
@@ -1283,24 +1315,16 @@ export class GroupNativeWindowsRendererFeature implements RendererFeature {
                 const copyBtn = document.createElement("button");
                 copyBtn.type = "button";
                 copyBtn.className = `${PHOTO_ACTION_OVERLAY_CLASS}__btn`;
+                copyBtn.dataset.sitoolsPhotoAction = "copy";
                 copyBtn.title = "复制高清原图";
                 copyBtn.innerHTML = `${ICON_COPY}<span>复制</span>`;
-                copyBtn.addEventListener("click", ev => {
-                    ev.preventDefault();
-                    ev.stopPropagation();
-                    doCopyImage(img);
-                });
 
                 const saveBtn = document.createElement("button");
                 saveBtn.type = "button";
                 saveBtn.className = `${PHOTO_ACTION_OVERLAY_CLASS}__btn`;
+                saveBtn.dataset.sitoolsPhotoAction = "save";
                 saveBtn.title = "保存高清原图";
                 saveBtn.innerHTML = `${ICON_SAVE}<span>保存</span>`;
-                saveBtn.addEventListener("click", ev => {
-                    ev.preventDefault();
-                    ev.stopPropagation();
-                    doSaveImage(img);
-                });
 
                 overlay.append(copyBtn, saveBtn);
                 host.append(overlay);
@@ -1377,6 +1401,7 @@ export class GroupNativeWindowsRendererFeature implements RendererFeature {
         };
 
         document.addEventListener("contextmenu", onPhotoContextMenu, true);
+        document.addEventListener("click", onPhotoActionClick, true);
         stopObserve = dom.observe(".group-photo__container", el => {
             if (el instanceof HTMLElement) {
                 attachMain(el);
@@ -1395,6 +1420,7 @@ export class GroupNativeWindowsRendererFeature implements RendererFeature {
             }
             closeCtxMenu();
             document.removeEventListener("contextmenu", onPhotoContextMenu, true);
+            document.removeEventListener("click", onPhotoActionClick, true);
             stopObserve?.();
             stopObserve = null;
             mainObserver?.disconnect();

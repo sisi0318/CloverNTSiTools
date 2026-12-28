@@ -11,11 +11,42 @@ import * as fs from "node:fs/promises";
 import * as path from "node:path";
 import { promisify } from "node:util";
 import { seg } from "@clovernt/sdk";
-import { encode as encodeSilk, getDuration as getSilkDuration, isSilk } from "silk-wasm";
+import { encode as encodeSilk } from "silk-wasm";
 import { BRIDGE_RPC } from "../../shared";
 import { probeAudioFile } from "./voice-fix-audio";
 
 const execFileAsync = promisify(execFile);
+
+/** 零拷贝安全解析 SILK V3 帧数与时长（ms），避免截断文件越界抛错或整块复制 Buffer */
+function computeSilkDurationMsSafe(buf: Uint8Array, frameMs = 20): number {
+    let offset = 0;
+    if (buf.byteLength >= 10 && buf[0] === 0x02 && Buffer.from(buf.subarray(1, 10)).toString("ascii") === "#!SILK_V3") {
+        offset = 10;
+    }
+    else if (buf.byteLength >= 9 && Buffer.from(buf.subarray(0, 9)).toString("ascii") === "#!SILK_V3") {
+        offset = 9;
+    }
+    else {
+        return 1_000;
+    }
+    let frames = 0;
+    while (offset + 2 <= buf.byteLength) {
+        const blockLen = buf[offset]! | (buf[offset + 1]! << 8);
+        offset += 2;
+        if (blockLen === 0 || blockLen === 0xffff) {
+            break;
+        }
+        if (offset + blockLen > buf.byteLength) {
+            break;
+        }
+        offset += blockLen;
+        frames += 1;
+        if (frames >= 60_000) {
+            break;
+        }
+    }
+    return Math.max(1_000, frames * frameMs);
+}
 
 const MAX_INPUT_AUDIO_BYTES = 24 * 1024 * 1024;
 const SILK_SAMPLE_RATE = 24_000;
@@ -55,7 +86,7 @@ function buildChromiumPcm24kScript(
         }
         const decodeCtx = new Ctor(1, 1, targetRate);
         let timerId = 0;
-        const decodePromise = decodeCtx.decodeAudioData(src.buffer.slice(0));
+        const decodePromise = decodeCtx.decodeAudioData(src.buffer);
         const timeoutPromise = new Promise((_, reject) => {
             timerId = setTimeout(() => reject(new Error("decode-timeout")), timeoutMs);
         });
@@ -84,7 +115,20 @@ function buildChromiumPcm24kScript(
         bufferSource.buffer = decoded;
         bufferSource.connect(resampleCtx.destination);
         bufferSource.start(0, startSec, segDur);
-        const rendered = await resampleCtx.startRendering();
+        let renderTimer = 0;
+        let rendered;
+        try {
+            rendered = await Promise.race([
+                resampleCtx.startRendering(),
+                new Promise((_, reject) => {
+                    renderTimer = setTimeout(() => reject(new Error("render-timeout")), timeoutMs);
+                }),
+            ]);
+        } catch (err) {
+            return { ok: false, reason: err instanceof Error ? err.message : String(err) };
+        } finally {
+            clearTimeout(renderTimer);
+        }
         const ch = rendered.getChannelData(0);
 
         const pcm = new Uint8Array(ch.length * 2);
@@ -126,31 +170,51 @@ export class CustomVoiceFeature implements MainFeature {
     readonly id = "custom-voice";
 
     private env!: MainFeatureEnv;
+    private disposed = false;
     private tmpDir = "";
     private ffmpegAvailable: boolean | null = null;
     private readonly cleanupTimers = new Set<ReturnType<typeof setTimeout>>();
+    private readonly activeAborts = new Set<AbortController>();
+    private readonly bridgeHandlerIds: number[] = [];
 
     init(env: MainFeatureEnv): void {
         this.env = env;
+        this.disposed = false;
         const { ctx } = env;
         this.tmpDir = path.join(ctx.dataDir, "custom-voice-tmp");
         void this.cleanTmpDir();
 
-        ctx.bridge.handle(
-            BRIDGE_RPC.PICK_AUDIO_FILE,
-            async (): Promise<PickAudioFileResult> => this.pickAudioFile(),
-            { exposure: "renderer" },
-        );
-
-        ctx.bridge.handle(
-            BRIDGE_RPC.SEND_CUSTOM_VOICE,
-            async (req: SendCustomVoiceRequest): Promise<SendCustomVoiceResult> =>
-                this.sendCustomVoice(req),
-            { exposure: "renderer" },
+        this.bridgeHandlerIds.push(
+            ctx.bridge.handle(
+                BRIDGE_RPC.PICK_AUDIO_FILE,
+                async (): Promise<PickAudioFileResult> => this.pickAudioFile(),
+                { exposure: "renderer" },
+            ),
+            ctx.bridge.handle(
+                BRIDGE_RPC.SEND_CUSTOM_VOICE,
+                async (req: SendCustomVoiceRequest): Promise<SendCustomVoiceResult> =>
+                    this.sendCustomVoice(req),
+                { exposure: "renderer" },
+            ),
         );
     }
 
     dispose(): void {
+        this.disposed = true;
+        for (const id of this.bridgeHandlerIds) {
+            try {
+                this.env.ctx.bridge.unhandle(id);
+            }
+            catch {}
+        }
+        this.bridgeHandlerIds.length = 0;
+        for (const ac of this.activeAborts) {
+            try {
+                ac.abort();
+            }
+            catch {}
+        }
+        this.activeAborts.clear();
         for (const t of this.cleanupTimers) {
             clearTimeout(t);
         }
@@ -256,13 +320,16 @@ export class CustomVoiceFeature implements MainFeature {
         );
         let timer: ReturnType<typeof setTimeout> | null = null;
         try {
+            const evalPromise = (wc.executeJavaScript(script, true) as Promise<ChromiumPcmDecodeResult>)
+                .catch((): ChromiumPcmDecodeResult => ({ ok: false, reason: "eval-failed" }));
             const res = await Promise.race([
-                wc.executeJavaScript(script, true) as Promise<ChromiumPcmDecodeResult>,
+                evalPromise,
                 new Promise<ChromiumPcmDecodeResult>(resolve => {
                     timer = setTimeout(
                         () => resolve({ ok: false, reason: "timeout" }),
                         CHROMIUM_DECODE_TIMEOUT_MS + 2_000,
                     );
+                    timer.unref?.();
                 }),
             ]);
             if (!res?.ok || !res.pcmBase64) {
@@ -306,11 +373,14 @@ export class CustomVoiceFeature implements MainFeature {
         trimStartSec: number,
         trimEndSec: number,
     ): Promise<{ pcm: Buffer; durationMs: number } | null> {
-        if (!(await this.checkFfmpegAvailable())) {
+        if (this.disposed || !(await this.checkFfmpegAvailable())) {
             return null;
         }
         await fs.mkdir(this.tmpDir, { recursive: true });
-        const outPcm = path.join(this.tmpDir, `pcm_${process.pid}_${Date.now()}.pcm`);
+        const outPcm = path.join(
+            this.tmpDir,
+            `pcm_${process.pid}_${Date.now()}_${Math.random().toString(36).slice(2, 7)}.pcm`,
+        );
         const args = ["-y", "-v", "error"];
         if (trimStartSec > 0) {
             args.push("-ss", String(trimStartSec));
@@ -323,8 +393,13 @@ export class CustomVoiceFeature implements MainFeature {
             args.push("-t", String(MAX_VOICE_SECONDS));
         }
         args.push("-ac", "1", "-ar", String(SILK_SAMPLE_RATE), "-f", "s16le", outPcm);
+        const ac = new AbortController();
+        this.activeAborts.add(ac);
         try {
-            await execFileAsync("ffmpeg", args, { timeout: 20_000, windowsHide: true });
+            await execFileAsync("ffmpeg", args, { timeout: 20_000, windowsHide: true, signal: ac.signal });
+            if (this.disposed) {
+                return null;
+            }
             const pcm = await fs.readFile(outPcm);
             if (pcm.byteLength < 64) {
                 return null;
@@ -338,6 +413,7 @@ export class CustomVoiceFeature implements MainFeature {
             return null;
         }
         finally {
+            this.activeAborts.delete(ac);
             void fs.unlink(outPcm).catch(() => undefined);
         }
     }
@@ -345,6 +421,9 @@ export class CustomVoiceFeature implements MainFeature {
     private async sendCustomVoice(
         req: SendCustomVoiceRequest,
     ): Promise<SendCustomVoiceResult> {
+        if (this.disposed) {
+            return { ok: false, error: "语音发送服务已停止" };
+        }
         const { ctx } = this.env;
         const chatType = Number(req?.chatType) || 0;
         const peerUid = typeof req?.peerUid === "string" ? req.peerUid.trim() : "";
@@ -361,7 +440,6 @@ export class CustomVoiceFeature implements MainFeature {
             return { ok: false, error: "请选择有效的本地音频文件" };
         }
 
-        let rawBytes: Buffer;
         try {
             const st = await fs.stat(filePath);
             if (!st.isFile() || st.size < 8) {
@@ -370,23 +448,21 @@ export class CustomVoiceFeature implements MainFeature {
             if (st.size > MAX_INPUT_AUDIO_BYTES) {
                 return { ok: false, error: "音频文件超过 24 MB 上限" };
             }
-            rawBytes = await fs.readFile(filePath);
         }
         catch (err) {
             return { ok: false, error: `读取音频文件失败：${err instanceof Error ? err.message : String(err)}` };
         }
 
-        await fs.mkdir(this.tmpDir, { recursive: true });
-        const destSilkPath = path.join(this.tmpDir, `voice_${Date.now()}_${Math.random().toString(36).slice(2, 8)}.silk`);
+        // 先探测文件头，避免 ffmpeg 路径提前把 24 MB 文件读入主进程内存
+        const probed = await probeAudioFile(filePath).catch(() => null);
+        const isNativeSilk = probed?.kind === "tencent-silk" || probed?.kind === "bare-silk";
 
         let silkBuf: Uint8Array;
         let durationSec = 1;
         let encoder: SendCustomVoiceResult["encoder"] = "silk-wasm";
 
-        const probed = await probeAudioFile(filePath).catch(() => null);
-
-        if (!wantsTrim && (isSilk(rawBytes) || probed?.kind === "tencent-silk" || probed?.kind === "bare-silk")) {
-            // 已经是 SILK V3：确保以标准 0x02 前缀开头直接透传
+        if (!wantsTrim && isNativeSilk) {
+            const rawBytes = await fs.readFile(filePath);
             if (rawBytes[0] === 0x02 && rawBytes.subarray(1, 10).toString("ascii") === "#!SILK_V3") {
                 silkBuf = rawBytes;
             }
@@ -399,27 +475,24 @@ export class CustomVoiceFeature implements MainFeature {
             else {
                 silkBuf = rawBytes;
             }
-            const ms = getSilkDuration(silkBuf, 20);
+            const ms = computeSilkDurationMsSafe(silkBuf, 20);
             durationSec = Math.max(1, Math.round(ms / 1000));
             encoder = "passthrough-silk";
         }
         else {
-            const preferFfmpeg = probed?.kind === "amr";
-            let decoded: { pcm: Buffer; durationMs: number } | null = null;
-            if (preferFfmpeg) {
-                decoded = await this.decodeToPcm24kViaFfmpeg(filePath, trimStartSec, trimEndSec);
-                if (decoded) {
-                    encoder = "ffmpeg-silk";
+            // 若系统已有 ffmpeg，优先走 ffmpeg 解码（零 IPC Base64 峰值、不阻塞渲染主线程）
+            let decoded = await this.decodeToPcm24kViaFfmpeg(filePath, trimStartSec, trimEndSec);
+            if (decoded) {
+                encoder = "ffmpeg-silk";
+            }
+            if (!decoded && probed?.kind !== "amr" && !this.disposed) {
+                const rawBytes = await fs.readFile(filePath).catch(() => null);
+                if (rawBytes) {
+                    decoded = await this.decodeToPcm24kViaChromium(rawBytes, trimStartSec, trimEndSec);
                 }
             }
-            if (!decoded) {
-                decoded = await this.decodeToPcm24kViaChromium(rawBytes, trimStartSec, trimEndSec);
-            }
-            if (!decoded && !preferFfmpeg) {
-                decoded = await this.decodeToPcm24kViaFfmpeg(filePath, trimStartSec, trimEndSec);
-                if (decoded) {
-                    encoder = "ffmpeg-silk";
-                }
+            if (this.disposed) {
+                return { ok: false, error: "语音发送已取消" };
             }
             if (!decoded) {
                 return {
@@ -433,7 +506,6 @@ export class CustomVoiceFeature implements MainFeature {
                 if (!encoded?.data || encoded.data.byteLength < 12) {
                     return { ok: false, error: "SILK 语音编码失败" };
                 }
-                // 确保包含腾讯 0x02 前缀
                 silkBuf = encoded.data[0] === 0x02
                     ? encoded.data
                     : Buffer.concat([Buffer.from([0x02]), Buffer.from(encoded.data)]);
@@ -446,6 +518,12 @@ export class CustomVoiceFeature implements MainFeature {
                 };
             }
         }
+
+        if (this.disposed) {
+            return { ok: false, error: "语音发送已取消" };
+        }
+        await fs.mkdir(this.tmpDir, { recursive: true });
+        const destSilkPath = path.join(this.tmpDir, `voice_${Date.now()}_${Math.random().toString(36).slice(2, 8)}.silk`);
 
         try {
             await fs.writeFile(destSilkPath, silkBuf);

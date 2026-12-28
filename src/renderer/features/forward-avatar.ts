@@ -243,8 +243,11 @@ export class ForwardAvatarRendererFeature implements RendererFeature {
         );
     }
 
-    onConfigChange(next: SiToolsConfig): void {
+    onConfigChange(next: SiToolsConfig, prev: SiToolsConfig): void {
         this.config = next.forwardBuilder;
+        if (next.forwardBuilder.fixForwardAvatar === prev.forwardBuilder.fixForwardAvatar) {
+            return;
+        }
         this.syncActiveState();
     }
 
@@ -277,7 +280,10 @@ export class ForwardAvatarRendererFeature implements RendererFeature {
 
         this.observer = new MutationObserver(records => {
             for (const rec of records) {
-                if (rec.type === "attributes" && rec.target instanceof HTMLElement) {
+                if (rec.type === "attributes") {
+                    if (!(rec.target instanceof HTMLElement) || !rec.target.matches(AVATAR_TARGET_SELECTOR)) {
+                        continue;
+                    }
                     const applied = rec.target.dataset[AVATAR_URL_ATTR];
                     if (applied) {
                         if (rec.target instanceof HTMLImageElement) {
@@ -318,6 +324,10 @@ export class ForwardAvatarRendererFeature implements RendererFeature {
             for (const el of document.querySelectorAll<HTMLElement>("[data-sitools-fwd-avatar]")) {
                 restoreAvatarElement(el);
             }
+        }
+        if (!this.activeRoute || restoreAvatars) {
+            this.resolvedUrlCache.clear();
+            this.brokenLocalCache.clear();
         }
     }
 
@@ -361,6 +371,19 @@ export class ForwardAvatarRendererFeature implements RendererFeature {
         if (prevMsgId && msgId && prevMsgId !== msgId) {
             restoreAvatarElement(avatarEl);
         }
+        else if (msgId && prevMsgId === msgId) {
+            const applied = avatarEl.dataset[AVATAR_URL_ATTR];
+            if (applied) {
+                if (avatarEl instanceof HTMLImageElement) {
+                    if (avatarEl.getAttribute("src") === applied || avatarEl.src === applied) {
+                        return;
+                    }
+                }
+                else if (avatarEl.style.getPropertyValue("background-image").includes(applied)) {
+                    return;
+                }
+            }
+        }
         const multiTrans = isRecord(rec.multiTransInfo) ? rec.multiTransInfo : null;
         const fromFaceUrl = asHttpUrl(multiTrans?.fromFaceUrl);
         const avatarMetaUrl = asHttpUrl(rec.avatarMeta);
@@ -390,6 +413,9 @@ export class ForwardAvatarRendererFeature implements RendererFeature {
         // 无 fromFaceUrl 时：仅在本地头像缺失或加载失败，且 senderUin 为真实 QQ 号时用 qlogo 补救
         const senderUin = normalizeNumericId(rec.senderUin);
         if (!senderUin || senderUin.length < 5 || PLACEHOLDER_UINS.has(senderUin)) {
+            return;
+        }
+        if (avatarEl instanceof HTMLImageElement && avatarEl.complete && avatarEl.naturalWidth > 0) {
             return;
         }
         const currentUrl = avatarEl instanceof HTMLImageElement

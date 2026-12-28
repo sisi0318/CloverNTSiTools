@@ -44,7 +44,7 @@ export class KeywordAlertRendererFeature implements RendererFeature {
                     return;
                 }
                 this.inboxDialog.setSnapshot(snap, {
-                    notifyIncoming: this.config.inboxEnabled && snap.unreadCount > 0,
+                    notifyIncoming: this.config.enabled && this.config.inboxEnabled && snap.unreadCount > 0,
                 });
             })
             .then(unsub => {
@@ -92,7 +92,7 @@ export class KeywordAlertRendererFeature implements RendererFeature {
 
     onConfigChange(next: SiToolsConfig): void {
         this.config = next.keywordAlert;
-        if (!next.keywordAlert.inboxEnabled) {
+        if (!next.keywordAlert.enabled || !next.keywordAlert.inboxEnabled) {
             this.inboxDialog?.close();
         }
     }

@@ -17,18 +17,29 @@ export interface ChatMessageObserverCallbacks {
 
 interface SubscriberRecord {
     callbacks: ChatMessageObserverCallbacks;
-    seen: WeakSet<HTMLElement>;
+    seen: WeakMap<HTMLElement, string>;
     cleanups: Map<HTMLElement, () => void>;
 }
 
 const MESSAGE_CONTAINER_SELECTOR = ".message-container";
 const CONTENT_HOST_SELECTOR = ".message-content__wrapper, .msg-content-container, .message-content";
 const ARK_NODE_SELECTOR = ".ark-msg-content-container, .ark-view-message, .unsupported-message";
+const RECHECK_CHILD_SELECTOR = ".user-name, .message-content__wrapper, .msg-content-container";
+const PLUGIN_OWNED_SELECTOR = ".sitools-member-badges, [data-sitools-link-cards], .sitools-rui-host, .sitools-poll-host, [data-sitools-dockable], [data-sitools-overlay]";
 const PRUNE_INTERVAL_MS = 15_000;
+const PRUNE_COOLDOWN_MS = 500;
+const PRUNE_FORCE_THRESHOLD = 400;
 
 const subscribers = new Set<SubscriberRecord>();
 let rootObserver: MutationObserver | null = null;
 let pruneTimer = 0;
+let pruneTrailingTimer = 0;
+let flushRafId = 0;
+let lastPruneAt = 0;
+let pendingPrune = false;
+const pendingAddedMessages = new Set<HTMLElement>();
+const pendingArkMessages = new Set<HTMLElement>();
+const pendingRecheckMessages = new Set<HTMLElement>();
 
 /**
  * 统一规范化消息行节点为 `.message-container`，避免 `.ml-item` 与 `.message-container` 键不一致导致重复挂载。
@@ -56,12 +67,34 @@ function safeGetMessage(msgEl: HTMLElement): Record<string, unknown> | null {
     }
 }
 
+function getMessageIdentity(msg: Record<string, unknown> | null): string {
+    if (!msg) {
+        return "";
+    }
+    const msgId = msg.msgId != null ? String(msg.msgId) : "";
+    const peer = msg.peerUid != null ? String(msg.peerUid) : (msg.peerUin != null ? String(msg.peerUin) : "");
+    const sender = msg.senderUin != null ? String(msg.senderUin) : "";
+    const seq = msg.msgSeq != null ? String(msg.msgSeq) : "";
+    if (!msgId && !peer && !sender && !seq) {
+        return "";
+    }
+    return `${msgId}|${peer}|${sender}|${seq}`;
+}
+
+function isPluginOwnedNode(node: Node): boolean {
+    if (!(node instanceof Element)) {
+        return false;
+    }
+    return node.matches(PLUGIN_OWNED_SELECTOR) || node.closest(PLUGIN_OWNED_SELECTOR) !== null;
+}
+
 /**
  * 清理所有已脱离文档的消息清理回调：
  * 先跨全部订阅者收集断连节点，再统一执行清理，避免前一个清理修改 DOM 干扰后一个清理，
  * 并彻底规避底层 `dom.observe` 未检查 `!el.isConnected` 导致的游离 DOM 滞留。
  */
 export function pruneDisconnectedMessages(): void {
+    lastPruneAt = performance.now();
     const toDispose: Array<{ sub: SubscriberRecord; el: HTMLElement; cleanup: () => void }> = [];
     for (const sub of subscribers) {
         if (sub.cleanups.size === 0) {
@@ -85,28 +118,56 @@ export function pruneDisconnectedMessages(): void {
     }
 }
 
-function enterForSubscriber(
-    sub: SubscriberRecord,
-    msgEl: HTMLElement,
-    sharedCtx?: { contentEl: HTMLElement | null; message: Record<string, unknown> | null; messageResolved: boolean },
-): void {
-    if (!msgEl.isConnected || sub.seen.has(msgEl)) {
-        return;
-    }
-    sub.seen.add(msgEl);
+interface SharedMsgCtx {
+    contentEl: HTMLElement | null;
+    message: Record<string, unknown> | null;
+    identity: string;
+    messageResolved: boolean;
+}
 
-    const contentEl = sharedCtx ? sharedCtx.contentEl : resolveContentEl(msgEl);
-    let message: Record<string, unknown> | null;
+function resolveSharedMessage(msgEl: HTMLElement, sharedCtx?: SharedMsgCtx): { message: Record<string, unknown> | null; identity: string } {
     if (sharedCtx) {
         if (!sharedCtx.messageResolved) {
             sharedCtx.message = safeGetMessage(msgEl);
+            sharedCtx.identity = getMessageIdentity(sharedCtx.message);
             sharedCtx.messageResolved = true;
         }
-        message = sharedCtx.message;
+        return { message: sharedCtx.message, identity: sharedCtx.identity };
     }
-    else {
-        message = safeGetMessage(msgEl);
+    const message = safeGetMessage(msgEl);
+    return { message, identity: getMessageIdentity(message) };
+}
+
+function enterForSubscriber(
+    sub: SubscriberRecord,
+    msgEl: HTMLElement,
+    sharedCtx?: SharedMsgCtx,
+): void {
+    if (!msgEl.isConnected) {
+        return;
     }
+
+    const { message, identity } = resolveSharedMessage(msgEl, sharedCtx);
+    const hasSeen = sub.seen.has(msgEl);
+    if (hasSeen) {
+        const prevIdentity = sub.seen.get(msgEl) ?? "";
+        const recycled = Boolean(identity && prevIdentity !== identity);
+        if (!recycled) {
+            return;
+        }
+        // 虚拟列表就地复用同一 `.message-container` 承载新消息：先执行旧清理再重新进入
+        const prevCleanup = sub.cleanups.get(msgEl);
+        if (prevCleanup) {
+            sub.cleanups.delete(msgEl);
+            try {
+                prevCleanup();
+            }
+            catch {}
+        }
+    }
+
+    sub.seen.set(msgEl, identity);
+    const contentEl = sharedCtx ? sharedCtx.contentEl : resolveContentEl(msgEl);
 
     try {
         const cleanup = sub.callbacks.onEnter({ el: msgEl, contentEl, message });
@@ -126,42 +187,175 @@ function enterForSubscriber(
     catch {}
 }
 
-function handleAddedElement(node: Element, addedMessages: Set<HTMLElement>, arkMessages: Set<HTMLElement>): void {
-    if (node instanceof HTMLElement && node.matches(MESSAGE_CONTAINER_SELECTOR)) {
-        addedMessages.add(node);
+function handleAddedElement(
+    node: Element,
+    hasArkWatcher: boolean,
+): void {
+    if (node.matches(PLUGIN_OWNED_SELECTOR)) {
+        return;
     }
-    if (typeof node.querySelectorAll === "function") {
+
+    let isMessageContainer = false;
+    if (node instanceof HTMLElement && node.matches(MESSAGE_CONTAINER_SELECTOR)) {
+        pendingAddedMessages.add(node);
+        isMessageContainer = true;
+    }
+    if (node.childElementCount > 0 && typeof node.querySelectorAll === "function") {
         const nestedMsgs = node.querySelectorAll<HTMLElement>(MESSAGE_CONTAINER_SELECTOR);
         for (const m of nestedMsgs) {
-            addedMessages.add(m);
+            pendingAddedMessages.add(m);
         }
     }
 
-    let hasArkWatcher = false;
-    for (const sub of subscribers) {
-        if (sub.callbacks.onArkNodeAdded) {
-            hasArkWatcher = true;
-            break;
+    // 虚拟列表就地替换 `.user-name` / `.message-content__wrapper` 时触发身份重检
+    if (!isMessageContainer && node instanceof HTMLElement && node.matches(RECHECK_CHILD_SELECTOR)) {
+        const msgEl = node.closest<HTMLElement>(MESSAGE_CONTAINER_SELECTOR);
+        if (msgEl && !pendingAddedMessages.has(msgEl)) {
+            pendingRecheckMessages.add(msgEl);
         }
     }
+
     if (!hasArkWatcher) {
         return;
     }
 
     if (node.matches(ARK_NODE_SELECTOR)) {
         const msgEl = node.closest<HTMLElement>(MESSAGE_CONTAINER_SELECTOR);
-        if (msgEl) {
-            arkMessages.add(msgEl);
+        if (msgEl && !pendingAddedMessages.has(msgEl)) {
+            pendingArkMessages.add(msgEl);
         }
     }
-    else if (typeof node.querySelector === "function" && node.querySelector(ARK_NODE_SELECTOR)) {
+    else if (node.childElementCount > 0 && typeof node.querySelectorAll === "function") {
         for (const ark of node.querySelectorAll(ARK_NODE_SELECTOR)) {
             const msgEl = ark.closest<HTMLElement>(MESSAGE_CONTAINER_SELECTOR);
-            if (msgEl) {
-                arkMessages.add(msgEl);
+            if (msgEl && !pendingAddedMessages.has(msgEl)) {
+                pendingArkMessages.add(msgEl);
             }
         }
     }
+}
+
+function getTotalCleanupCount(): number {
+    let total = 0;
+    for (const sub of subscribers) {
+        total += sub.cleanups.size;
+    }
+    return total;
+}
+
+function flushPendingMutations(): void {
+    flushRafId = 0;
+    if (subscribers.size === 0) {
+        pendingAddedMessages.clear();
+        pendingArkMessages.clear();
+        pendingRecheckMessages.clear();
+        pendingPrune = false;
+        return;
+    }
+
+    if (pendingPrune) {
+        pendingPrune = false;
+        const elapsed = performance.now() - lastPruneAt;
+        if (elapsed >= PRUNE_COOLDOWN_MS || getTotalCleanupCount() > PRUNE_FORCE_THRESHOLD) {
+            if (pruneTrailingTimer) {
+                window.clearTimeout(pruneTrailingTimer);
+                pruneTrailingTimer = 0;
+            }
+            pruneDisconnectedMessages();
+        }
+        else if (!pruneTrailingTimer) {
+            const waitMs = Math.max(50, Math.ceil(PRUNE_COOLDOWN_MS - elapsed));
+            pruneTrailingTimer = window.setTimeout(() => {
+                pruneTrailingTimer = 0;
+                if (subscribers.size > 0) {
+                    pruneDisconnectedMessages();
+                }
+            }, waitMs);
+        }
+    }
+
+    const addedBatch = pendingAddedMessages.size > 0 ? [...pendingAddedMessages] : null;
+    const recheckBatch = pendingRecheckMessages.size > 0 ? [...pendingRecheckMessages] : null;
+    const arkBatch = pendingArkMessages.size > 0 ? [...pendingArkMessages] : null;
+    pendingAddedMessages.clear();
+    pendingRecheckMessages.clear();
+    pendingArkMessages.clear();
+
+    if (addedBatch) {
+        const snapshot = [...subscribers];
+        for (const msgEl of addedBatch) {
+            if (!msgEl.isConnected) {
+                continue;
+            }
+            const sharedCtx: SharedMsgCtx = {
+                contentEl: resolveContentEl(msgEl),
+                message: null,
+                identity: "",
+                messageResolved: false,
+            };
+            for (const sub of snapshot) {
+                if (subscribers.has(sub)) {
+                    enterForSubscriber(sub, msgEl, sharedCtx);
+                }
+            }
+        }
+    }
+
+    if (recheckBatch) {
+        const snapshot = [...subscribers];
+        for (const msgEl of recheckBatch) {
+            if (!msgEl.isConnected) {
+                continue;
+            }
+            const sharedCtx: SharedMsgCtx = {
+                contentEl: resolveContentEl(msgEl),
+                message: null,
+                identity: "",
+                messageResolved: false,
+            };
+            for (const sub of snapshot) {
+                if (subscribers.has(sub)) {
+                    enterForSubscriber(sub, msgEl, sharedCtx);
+                }
+            }
+        }
+    }
+
+    if (arkBatch) {
+        const snapshot = [...subscribers];
+        for (const msgEl of arkBatch) {
+            if (!msgEl.isConnected) {
+                continue;
+            }
+            const sharedCtx: SharedMsgCtx = {
+                contentEl: resolveContentEl(msgEl),
+                message: null,
+                identity: "",
+                messageResolved: false,
+            };
+            for (const sub of snapshot) {
+                if (!subscribers.has(sub) || !sub.callbacks.onArkNodeAdded) {
+                    continue;
+                }
+                if (!sub.seen.has(msgEl)) {
+                    enterForSubscriber(sub, msgEl, sharedCtx);
+                }
+                else {
+                    try {
+                        sub.callbacks.onArkNodeAdded(msgEl);
+                    }
+                    catch {}
+                }
+            }
+        }
+    }
+}
+
+function scheduleFlush(): void {
+    if (flushRafId) {
+        return;
+    }
+    flushRafId = window.requestAnimationFrame(flushPendingMutations);
 }
 
 function ensureObserverStarted(): void {
@@ -177,65 +371,41 @@ function ensureObserverStarted(): void {
         if (subscribers.size === 0) {
             return;
         }
-        let hadRemovals = false;
-        const addedMessages = new Set<HTMLElement>();
-        const arkMessages = new Set<HTMLElement>();
+        let hasArkWatcher = false;
+        for (const sub of subscribers) {
+            if (sub.callbacks.onArkNodeAdded) {
+                hasArkWatcher = true;
+                break;
+            }
+        }
 
+        let needSchedule = false;
         for (const rec of records) {
-            if (rec.removedNodes.length > 0) {
-                hadRemovals = true;
+            if (isPluginOwnedNode(rec.target)) {
+                continue;
+            }
+            if (rec.removedNodes.length > 0 && !pendingPrune) {
+                for (const removed of rec.removedNodes) {
+                    if (removed instanceof Element && !removed.matches(PLUGIN_OWNED_SELECTOR)) {
+                        pendingPrune = true;
+                        needSchedule = true;
+                        break;
+                    }
+                }
             }
             for (const added of rec.addedNodes) {
                 if (added instanceof Element) {
-                    handleAddedElement(added, addedMessages, arkMessages);
-                }
-            }
-        }
-
-        if (hadRemovals) {
-            pruneDisconnectedMessages();
-        }
-
-        if (addedMessages.size > 0) {
-            const snapshot = [...subscribers];
-            for (const msgEl of addedMessages) {
-                if (!msgEl.isConnected) {
-                    continue;
-                }
-                const sharedCtx = {
-                    contentEl: resolveContentEl(msgEl),
-                    message: null as Record<string, unknown> | null,
-                    messageResolved: false,
-                };
-                for (const sub of snapshot) {
-                    if (subscribers.has(sub)) {
-                        enterForSubscriber(sub, msgEl, sharedCtx);
+                    const prevSize = pendingAddedMessages.size + pendingArkMessages.size + pendingRecheckMessages.size;
+                    handleAddedElement(added, hasArkWatcher);
+                    if (pendingAddedMessages.size + pendingArkMessages.size + pendingRecheckMessages.size > prevSize) {
+                        needSchedule = true;
                     }
                 }
             }
         }
 
-        if (arkMessages.size > 0) {
-            const snapshot = [...subscribers];
-            for (const msgEl of arkMessages) {
-                if (!msgEl.isConnected) {
-                    continue;
-                }
-                for (const sub of snapshot) {
-                    if (!subscribers.has(sub) || !sub.callbacks.onArkNodeAdded) {
-                        continue;
-                    }
-                    if (!sub.seen.has(msgEl)) {
-                        enterForSubscriber(sub, msgEl);
-                    }
-                    else {
-                        try {
-                            sub.callbacks.onArkNodeAdded(msgEl);
-                        }
-                        catch {}
-                    }
-                }
-            }
+        if (needSchedule) {
+            scheduleFlush();
         }
     });
 
@@ -252,19 +422,31 @@ function stopObserverIfIdle(): void {
     }
     rootObserver?.disconnect();
     rootObserver = null;
+    if (flushRafId) {
+        window.cancelAnimationFrame(flushRafId);
+        flushRafId = 0;
+    }
     if (pruneTimer) {
         window.clearInterval(pruneTimer);
         pruneTimer = 0;
     }
+    if (pruneTrailingTimer) {
+        window.clearTimeout(pruneTrailingTimer);
+        pruneTrailingTimer = 0;
+    }
+    pendingAddedMessages.clear();
+    pendingArkMessages.clear();
+    pendingRecheckMessages.clear();
+    pendingPrune = false;
 }
 
 /**
- * 订阅聊天区域 `.message-container` 生命周期（共享单 MutationObserver + WeakSet + 自动断连回收）。
+ * 订阅聊天区域 `.message-container` 生命周期（共享单 MutationObserver + WeakMap + 帧合并 + 自动断连回收）。
  */
 export function observeChatMessages(callbacks: ChatMessageObserverCallbacks): () => void {
     const sub: SubscriberRecord = {
         callbacks,
-        seen: new WeakSet<HTMLElement>(),
+        seen: new WeakMap<HTMLElement, string>(),
         cleanups: new Map<HTMLElement, () => void>(),
     };
     subscribers.add(sub);
@@ -301,10 +483,22 @@ export function disposeMessageDomHub(): void {
     subscribers.clear();
     rootObserver?.disconnect();
     rootObserver = null;
+    if (flushRafId) {
+        window.cancelAnimationFrame(flushRafId);
+        flushRafId = 0;
+    }
     if (pruneTimer) {
         window.clearInterval(pruneTimer);
         pruneTimer = 0;
     }
+    if (pruneTrailingTimer) {
+        window.clearTimeout(pruneTrailingTimer);
+        pruneTrailingTimer = 0;
+    }
+    pendingAddedMessages.clear();
+    pendingArkMessages.clear();
+    pendingRecheckMessages.clear();
+    pendingPrune = false;
     for (const sub of snapshot) {
         for (const cleanup of [...sub.cleanups.values()].toReversed()) {
             try {

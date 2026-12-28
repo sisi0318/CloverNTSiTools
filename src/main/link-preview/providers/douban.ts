@@ -6,7 +6,6 @@ import type {
 } from "../../../shared";
 import type { MainLinkPreviewProvider, MainLinkPreviewProviderContext } from "../types";
 
-import { SHARED_PROXY_PARTITION } from "../types";
 import {
     asArray,
     asInt,
@@ -65,7 +64,7 @@ export class DoubanLinkPreviewProvider implements MainLinkPreviewProvider {
         id: string,
         referer: string,
     ): Promise<{ status: number; data: Record<string, unknown> | null }> {
-        const proxyAddress = this.providerCtx.getSharedProxyAddress();
+        // 豆瓣声明 supportsProxy: false，强制直连以避免海外代理触发 403/429
         const res = await this.providerCtx.http.requestJson<Record<string, unknown>>(
             `https://m.douban.com/rexxar/api/v2/${apiType}/${id}`,
             {
@@ -74,8 +73,6 @@ export class DoubanLinkPreviewProvider implements MainLinkPreviewProvider {
                     "Referer": referer,
                     "Accept": "application/json",
                 },
-                proxyPartition: proxyAddress ? SHARED_PROXY_PARTITION : undefined,
-                proxyAddress: proxyAddress || undefined,
                 allowedRedirectOrigins: ["https://m.douban.com"],
             },
         );

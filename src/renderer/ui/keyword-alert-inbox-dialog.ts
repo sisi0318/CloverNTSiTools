@@ -311,7 +311,15 @@ export class KeywordAlertInboxDialog {
     private snapshot: KeywordAlertInboxSnapshot = { items: [], unreadCount: 0 };
     private filterMode: "all" | "unread" = "all";
     private selectedGroupId = "";
+    private lastRenderSig = "";
     private disposed = false;
+
+    private computeRenderSig(): string {
+        const items = this.snapshot.items;
+        const first = items[0];
+        const last = items[items.length - 1];
+        return `${this.filterMode}|${this.selectedGroupId}|${this.snapshot.unreadCount}|${items.length}|${first?.id ?? ""}:${first?.read ? 1 : 0}|${last?.id ?? ""}:${last?.read ? 1 : 0}`;
+    }
 
     setSnapshot(next: KeywordAlertInboxSnapshot, options?: { notifyIncoming?: boolean }): void {
         if (this.disposed) {
@@ -320,7 +328,10 @@ export class KeywordAlertInboxDialog {
         this.snapshot = next;
         this.syncDockBadge();
         if (this.dialogEl?.open && !this.dockHandle?.isMinimized()) {
-            this.renderBody();
+            const nextSig = this.computeRenderSig();
+            if (nextSig !== this.lastRenderSig) {
+                this.renderBody();
+            }
         }
         if (options?.notifyIncoming && next.unreadCount > 0) {
             // 未打开时直接以停靠胶囊形式浮现，不打断当前聊天输入
@@ -335,8 +346,11 @@ export class KeywordAlertInboxDialog {
             return;
         }
         this.ensureMounted();
-        this.renderBody();
+        const wasMinimized = Boolean(this.dockHandle?.isMinimized());
         this.dockHandle?.open();
+        if (!wasMinimized || this.lastRenderSig === "") {
+            this.renderBody();
+        }
         this.syncDockBadge();
         void siToolsApi
             .getKeywordAlertInbox()
@@ -359,6 +373,7 @@ export class KeywordAlertInboxDialog {
     }
 
     close(): void {
+        this.lastRenderSig = "";
         if (this.bodyEl) {
             for (const img of this.bodyEl.querySelectorAll("img")) {
                 img.removeAttribute("src");
@@ -519,6 +534,7 @@ export class KeywordAlertInboxDialog {
         shell.append(topbar, toolbar, bodyEl);
         dialog.append(shell);
         dialog.addEventListener("close", () => {
+            this.lastRenderSig = "";
             for (const img of bodyEl.querySelectorAll("img")) {
                 img.removeAttribute("src");
             }
@@ -538,6 +554,7 @@ export class KeywordAlertInboxDialog {
             onClose: () => this.close(),
             onMinimizedChange: minimized => {
                 if (minimized && this.bodyEl) {
+                    this.lastRenderSig = "";
                     for (const img of this.bodyEl.querySelectorAll("img")) {
                         img.removeAttribute("src");
                     }
@@ -588,6 +605,7 @@ export class KeywordAlertInboxDialog {
             return;
         }
         this.renderGroupSelect();
+        this.lastRenderSig = this.computeRenderSig();
         this.syncDockBadge();
 
         this.tabAllBtn?.classList.toggle("is-active", this.filterMode === "all");

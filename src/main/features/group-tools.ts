@@ -44,6 +44,7 @@ function withTimeout<T>(promise: Promise<T>, ms: number, fallback: T): Promise<T
                 resolve(fallback);
             }
         }, ms);
+        timer.unref?.();
         promise
             .then(val => {
                 if (!settled) {
@@ -92,8 +93,15 @@ export class GroupToolsFeature implements MainFeature {
     private env!: MainFeatureEnv;
     private readonly lastTodoSeqByGroup = new Map<string, number>();
     private readonly finishedTodoSeqByGroup = new Map<string, number>();
+    private readonly inactiveInFlight = new Map<string, Promise<GetGroupInactiveMembersResult>>();
+    private readonly bridgeHandlerIds: number[] = [];
 
     dispose(): void {
+        for (const id of this.bridgeHandlerIds) {
+            this.env?.ctx.bridge.unhandle(id);
+        }
+        this.bridgeHandlerIds.length = 0;
+        this.inactiveInFlight.clear();
         this.lastTodoSeqByGroup.clear();
         this.finishedTodoSeqByGroup.clear();
     }
@@ -114,67 +122,61 @@ export class GroupToolsFeature implements MainFeature {
         this.env = env;
         const { ctx } = env;
 
-        ctx.bridge.handle(
-            BRIDGE_RPC.GROUP_CLOCK_IN,
-            async (req: GroupClockInRequest): Promise<GroupClockInResult> =>
-                this.groupClockIn(req),
-            { exposure: "renderer" },
-        );
-
-        ctx.bridge.handle(
-            BRIDGE_RPC.GET_GROUP_TODO,
-            async (req: GetGroupTodoRequest): Promise<GetGroupTodoResult> =>
-                this.getGroupTodo(req),
-            { exposure: "renderer" },
-        );
-
-        ctx.bridge.handle(
-            BRIDGE_RPC.SET_GROUP_TODO,
-            async (req: SetGroupTodoRequest): Promise<GroupTodoMutationResult> =>
-                this.setGroupTodo(req),
-            { exposure: "renderer" },
-        );
-
-        ctx.bridge.handle(
-            BRIDGE_RPC.FINISH_GROUP_TODO,
-            async (req: GroupTodoMutationRequest): Promise<GroupTodoMutationResult> =>
-                this.mutateGroupTodo(req, 2),
-            { exposure: "renderer" },
-        );
-
-        ctx.bridge.handle(
-            BRIDGE_RPC.REMOVE_GROUP_TODO,
-            async (req: GroupTodoMutationRequest): Promise<GroupTodoMutationResult> =>
-                this.mutateGroupTodo(req, 3),
-            { exposure: "renderer" },
-        );
-
-        ctx.bridge.handle(
-            BRIDGE_RPC.GET_GROUP_OVERVIEW,
-            async (req: GetGroupOverviewRequest): Promise<GetGroupOverviewResult> =>
-                this.getGroupOverview(req),
-            { exposure: "renderer" },
-        );
-
-        ctx.bridge.handle(
-            BRIDGE_RPC.GROUP_ADMIN_MUTE,
-            async (req: GroupAdminMuteRequest): Promise<GroupAdminActionResult> =>
-                this.muteMember(req),
-            { exposure: "renderer" },
-        );
-
-        ctx.bridge.handle(
-            BRIDGE_RPC.GET_GROUP_INACTIVE_MEMBERS,
-            async (req: GetGroupInactiveMembersRequest): Promise<GetGroupInactiveMembersResult> =>
-                this.getInactiveMembers(req),
-            { exposure: "renderer" },
-        );
-
-        ctx.bridge.handle(
-            BRIDGE_RPC.GROUP_ADMIN_KICK,
-            async (req: GroupAdminKickRequest): Promise<GroupAdminActionResult> =>
-                this.kickMember(req),
-            { exposure: "renderer" },
+        this.bridgeHandlerIds.push(
+            ctx.bridge.handle(
+                BRIDGE_RPC.GROUP_CLOCK_IN,
+                async (req: GroupClockInRequest): Promise<GroupClockInResult> =>
+                    this.groupClockIn(req),
+                { exposure: "renderer" },
+            ),
+            ctx.bridge.handle(
+                BRIDGE_RPC.GET_GROUP_TODO,
+                async (req: GetGroupTodoRequest): Promise<GetGroupTodoResult> =>
+                    this.getGroupTodo(req),
+                { exposure: "renderer" },
+            ),
+            ctx.bridge.handle(
+                BRIDGE_RPC.SET_GROUP_TODO,
+                async (req: SetGroupTodoRequest): Promise<GroupTodoMutationResult> =>
+                    this.setGroupTodo(req),
+                { exposure: "renderer" },
+            ),
+            ctx.bridge.handle(
+                BRIDGE_RPC.FINISH_GROUP_TODO,
+                async (req: GroupTodoMutationRequest): Promise<GroupTodoMutationResult> =>
+                    this.mutateGroupTodo(req, 2),
+                { exposure: "renderer" },
+            ),
+            ctx.bridge.handle(
+                BRIDGE_RPC.REMOVE_GROUP_TODO,
+                async (req: GroupTodoMutationRequest): Promise<GroupTodoMutationResult> =>
+                    this.mutateGroupTodo(req, 3),
+                { exposure: "renderer" },
+            ),
+            ctx.bridge.handle(
+                BRIDGE_RPC.GET_GROUP_OVERVIEW,
+                async (req: GetGroupOverviewRequest): Promise<GetGroupOverviewResult> =>
+                    this.getGroupOverview(req),
+                { exposure: "renderer" },
+            ),
+            ctx.bridge.handle(
+                BRIDGE_RPC.GROUP_ADMIN_MUTE,
+                async (req: GroupAdminMuteRequest): Promise<GroupAdminActionResult> =>
+                    this.muteMember(req),
+                { exposure: "renderer" },
+            ),
+            ctx.bridge.handle(
+                BRIDGE_RPC.GET_GROUP_INACTIVE_MEMBERS,
+                async (req: GetGroupInactiveMembersRequest): Promise<GetGroupInactiveMembersResult> =>
+                    this.getInactiveMembers(req),
+                { exposure: "renderer" },
+            ),
+            ctx.bridge.handle(
+                BRIDGE_RPC.GROUP_ADMIN_KICK,
+                async (req: GroupAdminKickRequest): Promise<GroupAdminActionResult> =>
+                    this.kickMember(req),
+                { exposure: "renderer" },
+            ),
         );
     }
 
@@ -331,7 +333,7 @@ export class GroupToolsFeature implements MainFeature {
                     `getGroupTodo(${groupId}) decoded: seq=${parsed.sequence}, fields=[${parsed.rawFieldsSummary || ""}]`,
                 );
                 if (parsed.sequence > 0) {
-                    this.lastTodoSeqByGroup.set(groupId, parsed.sequence);
+                    this.setBoundedMap(this.lastTodoSeqByGroup, groupId, parsed.sequence);
                     if (this.finishedTodoSeqByGroup.get(groupId) === parsed.sequence) {
                         return {
                             ok: true,
@@ -691,7 +693,6 @@ export class GroupToolsFeature implements MainFeature {
     private async getInactiveMembers(
         req: GetGroupInactiveMembersRequest,
     ): Promise<GetGroupInactiveMembersResult> {
-        const { ctx, refreshSelf } = this.env;
         const groupId = normalizeNumericId(req?.groupId);
         if (!groupId) {
             return {
@@ -706,6 +707,31 @@ export class GroupToolsFeature implements MainFeature {
             };
         }
 
+        const forceRefresh = Boolean(req?.forceRefresh);
+        const dedupKey = `${groupId}:${forceRefresh ? "1" : "0"}`;
+        const existing = this.inactiveInFlight.get(dedupKey);
+        if (existing) {
+            return existing;
+        }
+
+        const task = this.fetchInactiveMembers(groupId, forceRefresh);
+        this.inactiveInFlight.set(dedupKey, task);
+        try {
+            return await task;
+        }
+        finally {
+            if (this.inactiveInFlight.get(dedupKey) === task) {
+                this.inactiveInFlight.delete(dedupKey);
+            }
+        }
+    }
+
+    private async fetchInactiveMembers(
+        groupId: string,
+        forceRefresh: boolean,
+    ): Promise<GetGroupInactiveMembersResult> {
+        const { ctx, refreshSelf } = this.env;
+
         try {
             const [self, groupInfo, rawMembers] = await Promise.all([
                 refreshSelf(),
@@ -715,7 +741,7 @@ export class GroupToolsFeature implements MainFeature {
                     null,
                 ),
                 withTimeout<GroupMemberInfo[]>(
-                    ctx.nt.group.getMemberList(groupId, Boolean(req?.forceRefresh)),
+                    ctx.nt.group.getMemberList(groupId, forceRefresh),
                     12_000,
                     [],
                 ),

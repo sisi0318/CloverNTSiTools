@@ -1331,6 +1331,15 @@ export class GroupDataCenterDialog {
         void this.loadGroupsAndStats(initialGroup);
     }
 
+    close(): void {
+        this.loadSeq += 1;
+        this.bodyEl?.replaceChildren();
+        if (this.dialog?.open) {
+            this.dialog.close();
+        }
+        this.dockHandle?.notifyClosed();
+    }
+
     dispose(): void {
         this.loadSeq += 1;
         this.dockHandle?.destroy();

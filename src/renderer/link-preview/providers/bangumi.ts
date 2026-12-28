@@ -4,6 +4,10 @@ const ID_RE = /^\d{1,10}$/;
 const BGM_HOSTS = new Set(["bgm.tv", "www.bgm.tv", "bangumi.tv", "www.bangumi.tv", "chii.in", "www.chii.in"]);
 
 function parseBangumiUrl(raw: string): ExtractedLinkItem | null {
+    const lower = raw.toLowerCase();
+    if (!lower.includes("bgm.tv") && !lower.includes("bangumi.tv") && !lower.includes("chii.in")) {
+        return null;
+    }
     let parsed: URL;
     try {
         parsed = new URL(raw);
@@ -39,6 +43,9 @@ export const bangumiLinkPreviewProvider: RendererLinkPreviewProvider = {
     loadingText: "正在读取 Bangumi 预览…",
     matchesUrl: url => parseBangumiUrl(url) !== null,
     extract({ explicitUrls }) {
+        if (explicitUrls.length === 0) {
+            return [];
+        }
         const out: ExtractedLinkItem[] = [];
         const seen = new Set<string>();
         for (const url of explicitUrls) {

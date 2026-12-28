@@ -9,29 +9,38 @@ import { SHARED_PROXY_PARTITION } from "../types";
 import { cleanText, decodeHtmlEntities, singleLineTitle } from "../utils";
 
 const ARXIV_ID_RE = /^(?:\d{4}\.\d{4,5}|[a-z-]+(?:\.[A-Z]{2})?\/\d{7})(?:v\d{1,3})?$/i;
+const ENTRY_RE = /<entry\b[^>]*>([\s\S]*?)<\/entry>/i;
+const TITLE_TAG_RE = /<title\b[^>]*>([\s\S]*?)<\/title>/i;
+const SUMMARY_TAG_RE = /<summary\b[^>]*>([\s\S]*?)<\/summary>/i;
+const PUBLISHED_TAG_RE = /<published\b[^>]*>([\s\S]*?)<\/published>/i;
+const COMMENT_TAG_RE = /<arxiv:comment\b[^>]*>([\s\S]*?)<\/arxiv:comment>/i;
+const PRIMARY_CAT_TERM_RE = /<arxiv:primary_category\b[^>]*\bterm\s*=\s*["']([^"']+)["'][^>]*>/i;
+const CATEGORY_TERM_RE = /<category\b[^>]*\bterm\s*=\s*["']([^"']+)["'][^>]*>/i;
+const CATEGORY_TERM_ALL_RE = /<category\b[^>]*\bterm\s*=\s*["']([^"']+)["'][^>]*>/gi;
+const AUTHOR_NAME_ALL_RE = /<name\b[^>]*>([\s\S]*?)<\/name>/gi;
 
-function extractTagText(xml: string, tagName: string): string {
-    const re = new RegExp(`<${tagName}\\b[^>]*>([\\s\\S]*?)<\\/${tagName}>`, "i");
+function matchFirstDecoded(xml: string, re: RegExp): string {
     const m = re.exec(xml);
     return m?.[1] ? decodeHtmlEntities(m[1]).trim() : "";
 }
 
-function extractAllTagTexts(xml: string, tagName: string): string[] {
-    const re = new RegExp(`<${tagName}\\b[^>]*>([\\s\\S]*?)<\\/${tagName}>`, "gi");
-    const out: string[] = [];
-    for (const m of xml.matchAll(re)) {
-        const val = m[1] ? decodeHtmlEntities(m[1]).trim() : "";
-        if (val) {
-            out.push(val);
+function extractAuthorsSummary(xml: string, maxDisplay = 3): { first: string[]; total: number } {
+    const first: string[] = [];
+    let total = 0;
+    for (const m of xml.matchAll(AUTHOR_NAME_ALL_RE)) {
+        const raw = m[1]?.trim();
+        if (!raw) {
+            continue;
+        }
+        total += 1;
+        if (first.length < maxDisplay) {
+            const decoded = decodeHtmlEntities(raw).trim();
+            if (decoded) {
+                first.push(decoded);
+            }
         }
     }
-    return out;
-}
-
-function extractAttrValue(xml: string, tagName: string, attrName: string): string {
-    const re = new RegExp(`<${tagName}\\b[^>]*\\b${attrName}\\s*=\\s*["']([^"']+)["'][^>]*>`, "i");
-    const m = re.exec(xml);
-    return m?.[1] ? decodeHtmlEntities(m[1]).trim() : "";
+    return { first, total };
 }
 
 export class ArxivLinkPreviewProvider implements MainLinkPreviewProvider {
@@ -80,6 +89,7 @@ export class ArxivLinkPreviewProvider implements MainLinkPreviewProvider {
                 proxyAddress: proxyAddress || undefined,
                 allowedRedirectOrigins: ["https://export.arxiv.org", "https://arxiv.org"],
                 maxBytes: 256 * 1024,
+                truncateOnMaxBytes: true,
             },
         );
 
@@ -87,31 +97,34 @@ export class ArxivLinkPreviewProvider implements MainLinkPreviewProvider {
             return { status: "error", message: "arXiv 论文元数据获取失败" };
         }
 
-        const entryMatch = /<entry\b[^>]*>([\s\S]*?)<\/entry>/i.exec(res.data);
+        const entryMatch = ENTRY_RE.exec(res.data);
         if (!entryMatch?.[1]) {
             return { status: "not-found", message: "未找到对应的 arXiv 论文" };
         }
         const entryXml = entryMatch[1];
-        const title = singleLineTitle(extractTagText(entryXml, "title"), 180);
+        const title = singleLineTitle(matchFirstDecoded(entryXml, TITLE_TAG_RE), 180);
         if (!title || title.toLowerCase() === "error") {
             return { status: "not-found", message: "未找到对应的 arXiv 论文" };
         }
 
-        const summary = cleanText(extractTagText(entryXml, "summary").replace(/\s+/g, " "), 320);
-        const published = extractTagText(entryXml, "published");
-        const primaryCat = extractAttrValue(entryXml, "arxiv:primary_category", "term")
-            || extractAttrValue(entryXml, "category", "term");
-        const comment = singleLineTitle(extractTagText(entryXml, "arxiv:comment"), 100);
-        const authors = extractAllTagTexts(entryXml, "name");
-        const byline = authors.length > 3
-            ? `${authors.slice(0, 3).join(", ")} 等 ${authors.length} 人`
-            : authors.join(", ");
+        const summary = cleanText(matchFirstDecoded(entryXml, SUMMARY_TAG_RE).replace(/\s+/g, " "), 320);
+        const published = matchFirstDecoded(entryXml, PUBLISHED_TAG_RE);
+        const primaryCat = matchFirstDecoded(entryXml, PRIMARY_CAT_TERM_RE)
+            || matchFirstDecoded(entryXml, CATEGORY_TERM_RE);
+        const comment = singleLineTitle(matchFirstDecoded(entryXml, COMMENT_TAG_RE), 100);
+        const { first: firstAuthors, total: totalAuthors } = extractAuthorsSummary(entryXml, 3);
+        const byline = totalAuthors > 3
+            ? `${firstAuthors.join(", ")} 等 ${totalAuthors} 人`
+            : firstAuthors.join(", ");
 
         const categories: string[] = [];
-        for (const m of entryXml.matchAll(/<category\b[^>]*\bterm\s*=\s*["']([^"']+)["'][^>]*>/gi)) {
+        for (const m of entryXml.matchAll(CATEGORY_TERM_ALL_RE)) {
             const term = m[1]?.trim();
             if (term && !categories.includes(term)) {
                 categories.push(term);
+                if (categories.length >= 3) {
+                    break;
+                }
             }
         }
 

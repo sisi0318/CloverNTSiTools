@@ -43,27 +43,37 @@ export function initMain(ctx: CloverContext): void {
         nickname: "",
     };
 
+    let refreshSelfInFlight: Promise<SelfAccountState> | null = null;
     const refreshSelf = async (): Promise<SelfAccountState> => {
         if (selfState.uin && selfState.uid) {
             return selfState;
         }
-        try {
-            const info = await ctx.nt.auth.getSelfInfo();
-            if (info) {
-                const uin = normalizeNumericId(info.uin);
-                const uid = normalizeUid(info.uid);
-                if (uin)
-                    selfState.uin = uin;
-                if (uid)
-                    selfState.uid = uid;
-                if (info.nickname)
-                    selfState.nickname = info.nickname;
+        if (refreshSelfInFlight) {
+            return refreshSelfInFlight;
+        }
+        refreshSelfInFlight = (async () => {
+            try {
+                const info = await ctx.nt.auth.getSelfInfo();
+                if (info) {
+                    const uin = normalizeNumericId(info.uin);
+                    const uid = normalizeUid(info.uid);
+                    if (uin)
+                        selfState.uin = uin;
+                    if (uid)
+                        selfState.uid = uid;
+                    if (info.nickname)
+                        selfState.nickname = info.nickname;
+                }
             }
-        }
-        catch (err) {
-            log.debug(`Failed to query self info: ${String(err)}`);
-        }
-        return selfState;
+            catch (err) {
+                log.debug(`Failed to query self info: ${String(err)}`);
+            }
+            finally {
+                refreshSelfInFlight = null;
+            }
+            return selfState;
+        })();
+        return refreshSelfInFlight;
     };
 
     const specialTitleFeature = new SpecialTitleFeature();
@@ -122,7 +132,7 @@ export function initMain(ctx: CloverContext): void {
         refreshSelf,
     };
 
-    ctx.bridge.handle(
+    const getStatusHandlerId = ctx.bridge.handle(
         BRIDGE_RPC.GET_STATUS,
         async (): Promise<PluginStatus> => {
             if (!selfState.uin) {
@@ -161,20 +171,30 @@ export function initMain(ctx: CloverContext): void {
         }
     });
 
+    const initializedFeatures: MainFeature[] = [];
     for (const feature of features) {
         try {
             feature.init(env);
+            initializedFeatures.push(feature);
             log.info(`Feature loaded: ${feature.id}`);
         }
         catch (err) {
             log.error(
                 `Failed to initialize feature "${feature.id}": ${String(err)}`,
             );
+            try {
+                feature.dispose?.();
+            }
+            catch (disposeErr) {
+                log.error(
+                    `Failed to rollback feature "${feature.id}" after init error: ${String(disposeErr)}`,
+                );
+            }
         }
     }
 
     const unsubConfig = config.onChange((next, prev) => {
-        for (const feature of features) {
+        for (const feature of initializedFeatures) {
             if (!feature.onConfigChange)
                 continue;
             try {
@@ -190,7 +210,8 @@ export function initMain(ctx: CloverContext): void {
 
     ctx.onUnload(() => {
         unsubConfig();
-        for (const feature of features.toReversed()) {
+        ctx.bridge.unhandle(getStatusHandlerId);
+        for (const feature of initializedFeatures.toReversed()) {
             try {
                 feature.dispose?.();
             }
@@ -200,6 +221,7 @@ export function initMain(ctx: CloverContext): void {
                 );
             }
         }
+        initializedFeatures.length = 0;
         config.dispose();
         log.info(`${ctx.name} unloaded`);
     });

@@ -3,6 +3,9 @@ import type { ExtractedLinkItem, RendererLinkPreviewProvider } from "../types";
 const ID_RE = /^\d{4,12}$/;
 
 function parseDoubanUrl(raw: string): ExtractedLinkItem | null {
+    if (!raw.toLowerCase().includes("douban.com")) {
+        return null;
+    }
     let parsed: URL;
     try {
         parsed = new URL(raw);
@@ -66,6 +69,9 @@ export const doubanLinkPreviewProvider: RendererLinkPreviewProvider = {
     loadingText: "正在读取豆瓣条目预览…",
     matchesUrl: url => parseDoubanUrl(url) !== null,
     extract({ explicitUrls }) {
+        if (explicitUrls.length === 0) {
+            return [];
+        }
         const out: ExtractedLinkItem[] = [];
         const seen = new Set<string>();
         for (const url of explicitUrls) {

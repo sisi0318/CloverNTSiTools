@@ -252,12 +252,23 @@ export class GroupToolsRendererFeature implements RendererFeature {
     }
 
     private syncControllers(): void {
-        this.popover.setEnabled(this.config.enabled && this.config.toolbarButton);
+        const enabled = this.config.enabled;
+        this.popover.setEnabled(enabled && this.config.toolbarButton);
         this.headerOverlay.setOptions({
-            headerClockInButton:
-                this.config.enabled && this.config.headerClockInButton,
-            floatingTodoBanner:
-                this.config.enabled && this.config.floatingTodoBanner,
+            headerClockInButton: enabled && this.config.headerClockInButton,
+            floatingTodoBanner: enabled && this.config.floatingTodoBanner,
         });
+        if (!enabled || !this.config.dataCenter) {
+            this.dataCenterDialog.close();
+        }
+        if (!enabled || !this.config.universalBlacklist) {
+            this.blacklistDialog.close();
+        }
+        if (!enabled || !this.config.groupPoll) {
+            this.createPollDialog.close();
+        }
+        if (!enabled || !this.config.inactiveAudit) {
+            this.inactiveDialog.close();
+        }
     }
 }

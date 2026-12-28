@@ -18,6 +18,14 @@ import {
 } from "../utils";
 
 const PKG_NAME_RE = /^(?:@[a-z0-9-~][a-z0-9-._~]*\/)?[a-z0-9-~][a-z0-9-._~]*$/i;
+const MAX_PKG_NAME_LEN = 214;
+
+function normalizeNpmPkg(raw: unknown): string {
+    if (typeof raw !== "string" || raw.length === 0 || raw.length > MAX_PKG_NAME_LEN) {
+        return "";
+    }
+    return PKG_NAME_RE.test(raw) ? raw : "";
+}
 
 export class NpmLinkPreviewProvider implements MainLinkPreviewProvider {
     readonly id = "npm";
@@ -36,18 +44,14 @@ export class NpmLinkPreviewProvider implements MainLinkPreviewProvider {
     }
 
     resolveCacheKey(rawTarget: Record<string, unknown>): string | null {
-        const pkg = typeof rawTarget.pkg === "string" && PKG_NAME_RE.test(rawTarget.pkg)
-            ? rawTarget.pkg
-            : "";
+        const pkg = normalizeNpmPkg(rawTarget.pkg);
         return pkg ? JSON.stringify(["pkg", pkg]) : null;
     }
 
     async fetchPreview(
         rawTarget: Record<string, unknown>,
     ): Promise<LinkPreviewFetchResult<GenericLinkPreviewCardData>> {
-        const pkg = typeof rawTarget.pkg === "string" && PKG_NAME_RE.test(rawTarget.pkg)
-            ? rawTarget.pkg
-            : "";
+        const pkg = normalizeNpmPkg(rawTarget.pkg);
         if (!pkg) {
             return { status: "skipped" };
         }
@@ -56,27 +60,28 @@ export class NpmLinkPreviewProvider implements MainLinkPreviewProvider {
         const canonicalUrl = `https://www.npmjs.com/package/${pkg}`;
         const proxyAddress = this.providerCtx.getSharedProxyAddress();
 
-        const [metaRes, dlRes] = await Promise.all([
-            this.providerCtx.http.requestJson<Record<string, unknown>>(
-                `https://registry.npmjs.org/${encodedPkg}/latest`,
-                {
-                    proxyPartition: proxyAddress ? SHARED_PROXY_PARTITION : undefined,
-                    proxyAddress: proxyAddress || undefined,
-                    allowedRedirectOrigins: ["https://registry.npmjs.org"],
-                },
-            ),
-            this.providerCtx.http.requestJson<Record<string, unknown>>(
-                `https://api.npmjs.org/downloads/point/last-week/${encodedPkg}`,
-                {
-                    proxyPartition: proxyAddress ? SHARED_PROXY_PARTITION : undefined,
-                    proxyAddress: proxyAddress || undefined,
-                    allowedRedirectOrigins: ["https://api.npmjs.org"],
-                    retries: 0,
-                    timeoutMs: 6_000,
-                },
-            ),
-        ]);
+        const metaPromise = this.providerCtx.http.requestJson<Record<string, unknown>>(
+            `https://registry.npmjs.org/${encodedPkg}/latest`,
+            {
+                proxyPartition: proxyAddress ? SHARED_PROXY_PARTITION : undefined,
+                proxyAddress: proxyAddress || undefined,
+                allowedRedirectOrigins: ["https://registry.npmjs.org"],
+            },
+        );
+        const dlPromise = this.providerCtx.http.requestJson<Record<string, unknown>>(
+            `https://api.npmjs.org/downloads/point/last-week/${encodedPkg}`,
+            {
+                proxyPartition: proxyAddress ? SHARED_PROXY_PARTITION : undefined,
+                proxyAddress: proxyAddress || undefined,
+                allowedRedirectOrigins: ["https://api.npmjs.org"],
+                retries: 0,
+                timeoutMs: 6_000,
+            },
+        );
+        // 避免 metaRes 早退时 dlPromise 拒绝引发 unhandledRejection
+        dlPromise.catch(() => {});
 
+        const metaRes = await metaPromise;
         if (metaRes.status === 404) {
             return { status: "not-found", message: `未找到 npm 包「${pkg}」` };
         }
@@ -86,6 +91,8 @@ export class NpmLinkPreviewProvider implements MainLinkPreviewProvider {
         if (!metaRes.ok || !metaRes.data) {
             return { status: "error", message: "npm 软件包信息获取失败" };
         }
+
+        const dlRes = await dlPromise;
 
         const d = metaRes.data;
         const name = singleLineTitle(asText(d.name), 120) || pkg;

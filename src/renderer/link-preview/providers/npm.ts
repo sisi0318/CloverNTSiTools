@@ -2,8 +2,13 @@ import type { ExtractedLinkItem, RendererLinkPreviewProvider } from "../types";
 
 const NPM_HOSTS = new Set(["npmjs.com", "www.npmjs.com", "npmjs.org", "www.npmjs.org"]);
 const PKG_NAME_RE = /^(?:@[a-z0-9-~][a-z0-9-._~]*\/)?[a-z0-9-~][a-z0-9-._~]*$/i;
+const MAX_PKG_NAME_LEN = 214;
 
 function parseNpmUrl(raw: string): ExtractedLinkItem | null {
+    const lower = raw.toLowerCase();
+    if (!lower.includes("npmjs.com") && !lower.includes("npmjs.org")) {
+        return null;
+    }
     let parsed: URL;
     try {
         parsed = new URL(raw);
@@ -34,7 +39,7 @@ function parseNpmUrl(raw: string): ExtractedLinkItem | null {
     catch {
         return null;
     }
-    if (!PKG_NAME_RE.test(pkg)) {
+    if (pkg.length > MAX_PKG_NAME_LEN || !PKG_NAME_RE.test(pkg)) {
         return null;
     }
     return {
@@ -53,6 +58,9 @@ export const npmLinkPreviewProvider: RendererLinkPreviewProvider = {
     loadingText: "正在读取 npm 软件包预览…",
     matchesUrl: url => parseNpmUrl(url) !== null,
     extract({ explicitUrls }) {
+        if (explicitUrls.length === 0) {
+            return [];
+        }
         const out: ExtractedLinkItem[] = [];
         const seen = new Set<string>();
         for (const url of explicitUrls) {

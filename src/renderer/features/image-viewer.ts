@@ -26,6 +26,12 @@ export class ImageViewerRendererFeature implements RendererFeature {
         if (!ev.shiftKey || ev.button !== 0) {
             return;
         }
+        if (
+            !(ev.target instanceof Element)
+            || !ev.target.closest("img, video, canvas, .image, .pic-element, .message-content, .msg-content-container, .ark-view-message, .feed-detail__content-photo, .img-wrapper")
+        ) {
+            return;
+        }
         const now = Date.now();
         if (now - this.lastBypassAt < BYPASS_THROTTLE_MS) {
             return;

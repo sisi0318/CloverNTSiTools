@@ -24,6 +24,14 @@ import { BRIDGE_RPC, normalizeNumericId } from "../../shared";
 
 const HTTP_TIMEOUT_MS = 12_000;
 const MAX_HTTP_BYTES = 6 * 1024 * 1024;
+const MEMBER_NICK_CACHE_TTL_MS = 5 * 60_000;
+const MEMBER_NICK_FETCH_TIMEOUT_MS = 3_500;
+const MAX_MEMBER_NICK_GROUPS = 24;
+
+interface CachedMemberNicks {
+    nickMap: Map<string, string>;
+    expiresAt: number;
+}
 
 function isRecord(value: unknown): value is Record<string, unknown> {
     return typeof value === "object" && value !== null && !Array.isArray(value);
@@ -40,23 +48,37 @@ function asText(value: unknown): string {
 function requestQunJson(
     urlStr: string,
     cookie: string,
+    activeRequests?: Set<ReturnType<typeof https.request>>,
 ): Promise<{ status: number; data: Record<string, unknown> | null }> {
     return new Promise((resolve, reject) => {
         const parsed = new URL(urlStr);
         let settled = false;
+        let deadlineTimer: ReturnType<typeof setTimeout> | null = null;
+        let req: ReturnType<typeof https.request> | null = null;
+        const cleanup = (): void => {
+            if (deadlineTimer) {
+                clearTimeout(deadlineTimer);
+                deadlineTimer = null;
+            }
+            if (req && activeRequests) {
+                activeRequests.delete(req);
+            }
+        };
         const ok = (val: { status: number; data: Record<string, unknown> | null }): void => {
             if (!settled) {
                 settled = true;
+                cleanup();
                 resolve(val);
             }
         };
         const fail = (err: unknown): void => {
             if (!settled) {
                 settled = true;
+                cleanup();
                 reject(err instanceof Error ? err : new Error(String(err)));
             }
         };
-        const req = https.request(
+        req = https.request(
             {
                 protocol: parsed.protocol,
                 hostname: parsed.hostname,
@@ -79,7 +101,7 @@ function requestQunJson(
                         return;
                     total += chunk.byteLength;
                     if (total > MAX_HTTP_BYTES) {
-                        req.destroy();
+                        req?.destroy();
                         fail(new Error("响应体超过上限"));
                         return;
                     }
@@ -101,7 +123,10 @@ function requestQunJson(
                 res.on("error", fail);
             },
         );
-        req.on("timeout", () => req.destroy(new Error("请求超时")));
+        activeRequests?.add(req);
+        deadlineTimer = setTimeout(() => req?.destroy(new Error("请求超时")), HTTP_TIMEOUT_MS + 1_500);
+        deadlineTimer.unref?.();
+        req.on("timeout", () => req?.destroy(new Error("请求超时")));
         req.on("error", fail);
         req.end();
     });
@@ -161,52 +186,75 @@ export class GroupContentFeature implements MainFeature {
     readonly id = "group-content";
 
     private env!: MainFeatureEnv;
+    private disposed = false;
+    private readonly bridgeHandlerIds: number[] = [];
+    private readonly activeRequests = new Set<ReturnType<typeof https.request>>();
+    private readonly essenceInFlight = new Map<string, Promise<GetGroupEssenceResult>>();
+    private readonly memberNickCache = new Map<string, CachedMemberNicks>();
 
     init(env: MainFeatureEnv): void {
         this.env = env;
+        this.disposed = false;
         const { ctx } = env;
 
-        ctx.bridge.handle(
-            BRIDGE_RPC.GET_GROUP_ESSENCE_MESSAGES,
-            async (req: GetGroupEssenceRequest): Promise<GetGroupEssenceResult> =>
-                this.getEssenceMessages(req),
-            { exposure: "renderer" },
+        this.bridgeHandlerIds.push(
+            ctx.bridge.handle(
+                BRIDGE_RPC.GET_GROUP_ESSENCE_MESSAGES,
+                async (req: GetGroupEssenceRequest): Promise<GetGroupEssenceResult> =>
+                    this.getEssenceMessages(req),
+                { exposure: "renderer" },
+            ),
+            ctx.bridge.handle(
+                BRIDGE_RPC.MUTATE_GROUP_ESSENCE_MESSAGE,
+                async (req: MutateGroupEssenceRequest): Promise<MutateGroupEssenceResult> =>
+                    this.mutateEssenceMessage(req),
+                { exposure: "renderer" },
+            ),
+            ctx.bridge.handle(
+                BRIDGE_RPC.GET_GROUP_ALBUMS,
+                async (req: GetGroupAlbumsRequest): Promise<GetGroupAlbumsResult> =>
+                    this.getGroupAlbums(req),
+                { exposure: "renderer" },
+            ),
+            ctx.bridge.handle(
+                BRIDGE_RPC.GET_GROUP_ALBUM_MEDIAS,
+                async (req: GetGroupAlbumMediasRequest): Promise<GetGroupAlbumMediasResult> =>
+                    this.getGroupAlbumMedias(req),
+                { exposure: "renderer" },
+            ),
+            ctx.bridge.handle(
+                BRIDGE_RPC.CREATE_GROUP_ALBUM,
+                async (req: CreateGroupAlbumRequest): Promise<CreateGroupAlbumResult> =>
+                    this.createGroupAlbum(req),
+                { exposure: "renderer" },
+            ),
+            ctx.bridge.handle(
+                BRIDGE_RPC.DELETE_GROUP_ALBUM,
+                async (req: DeleteGroupAlbumRequest): Promise<DeleteGroupAlbumResult> =>
+                    this.deleteGroupAlbum(req),
+                { exposure: "renderer" },
+            ),
         );
+    }
 
-        ctx.bridge.handle(
-            BRIDGE_RPC.MUTATE_GROUP_ESSENCE_MESSAGE,
-            async (req: MutateGroupEssenceRequest): Promise<MutateGroupEssenceResult> =>
-                this.mutateEssenceMessage(req),
-            { exposure: "renderer" },
-        );
-
-        ctx.bridge.handle(
-            BRIDGE_RPC.GET_GROUP_ALBUMS,
-            async (req: GetGroupAlbumsRequest): Promise<GetGroupAlbumsResult> =>
-                this.getGroupAlbums(req),
-            { exposure: "renderer" },
-        );
-
-        ctx.bridge.handle(
-            BRIDGE_RPC.GET_GROUP_ALBUM_MEDIAS,
-            async (req: GetGroupAlbumMediasRequest): Promise<GetGroupAlbumMediasResult> =>
-                this.getGroupAlbumMedias(req),
-            { exposure: "renderer" },
-        );
-
-        ctx.bridge.handle(
-            BRIDGE_RPC.CREATE_GROUP_ALBUM,
-            async (req: CreateGroupAlbumRequest): Promise<CreateGroupAlbumResult> =>
-                this.createGroupAlbum(req),
-            { exposure: "renderer" },
-        );
-
-        ctx.bridge.handle(
-            BRIDGE_RPC.DELETE_GROUP_ALBUM,
-            async (req: DeleteGroupAlbumRequest): Promise<DeleteGroupAlbumResult> =>
-                this.deleteGroupAlbum(req),
-            { exposure: "renderer" },
-        );
+    dispose(): void {
+        this.disposed = true;
+        for (const id of this.bridgeHandlerIds) {
+            try {
+                this.env.ctx.bridge.unhandle(id);
+            }
+            catch {}
+        }
+        this.bridgeHandlerIds.length = 0;
+        for (const req of this.activeRequests) {
+            try {
+                req.destroy(new Error("插件已卸载"));
+            }
+            catch {}
+        }
+        this.activeRequests.clear();
+        this.essenceInFlight.clear();
+        this.memberNickCache.clear();
     }
 
     private async resolveSelfGroupRole(groupId: string): Promise<"owner" | "admin" | "member"> {
@@ -224,22 +272,37 @@ export class GroupContentFeature implements MainFeature {
     private async getEssenceMessages(
         req: GetGroupEssenceRequest,
     ): Promise<GetGroupEssenceResult> {
-        const { ctx } = this.env;
         const groupId = normalizeNumericId(req?.groupId);
         if (!groupId) {
             return { ok: false, groupId: "", selfRole: "member", items: [], error: "无效的群号" };
         }
+        const existing = this.essenceInFlight.get(groupId);
+        if (existing) {
+            return existing;
+        }
+        const task = this.fetchEssenceMessagesInner(groupId).finally(() => {
+            if (this.essenceInFlight.get(groupId) === task) {
+                this.essenceInFlight.delete(groupId);
+            }
+        });
+        this.essenceInFlight.set(groupId, task);
+        return task;
+    }
 
+    private async fetchEssenceMessagesInner(
+        groupId: string,
+    ): Promise<GetGroupEssenceResult> {
+        const { ctx } = this.env;
         const selfRole = await this.resolveSelfGroupRole(groupId);
 
         // 优先走 qun.qq.com/cgi-bin/group_digest/digest_list 获取完整分段（含图片链接）
         try {
             const creds = await ctx.nt.ticket.getWebCredentials("qun.qq.com");
-            if (creds?.cookies && creds.bkn) {
+            if (creds?.cookies && creds.bkn && !this.disposed) {
                 const items: GroupEssenceItem[] = [];
-                for (let pageStart = 0; pageStart < 10; pageStart += 1) {
+                for (let pageStart = 0; pageStart < 10 && !this.disposed; pageStart += 1) {
                     const url = `https://qun.qq.com/cgi-bin/group_digest/digest_list?bkn=${encodeURIComponent(String(creds.bkn))}&group_code=${encodeURIComponent(groupId)}&page_start=${pageStart}&page_limit=50`;
-                    const res = await requestQunJson(url, creds.cookies);
+                    const res = await requestQunJson(url, creds.cookies, this.activeRequests);
                     if (res.status < 200 || res.status >= 300 || !res.data) {
                         if (pageStart === 0)
                             throw new Error(`HTTP ${res.status}`);
@@ -408,6 +471,48 @@ export class GroupContentFeature implements MainFeature {
         }
     }
 
+    private async getCachedMemberNickMap(groupId: string): Promise<Map<string, string>> {
+        const now = Date.now();
+        const cached = this.memberNickCache.get(groupId);
+        if (cached && cached.expiresAt > now) {
+            this.memberNickCache.delete(groupId);
+            this.memberNickCache.set(groupId, cached);
+            return cached.nickMap;
+        }
+        let timer: ReturnType<typeof setTimeout> | null = null;
+        try {
+            const members = await Promise.race([
+                this.env.ctx.nt.group.getMemberList(groupId, false).catch(() => []),
+                new Promise<never[]>(resolve => {
+                    timer = setTimeout(() => resolve([]), MEMBER_NICK_FETCH_TIMEOUT_MS);
+                    timer.unref?.();
+                }),
+            ]);
+            const nickMap = new Map<string, string>();
+            for (const m of members || []) {
+                const u = normalizeNumericId(m.uin);
+                if (u) {
+                    nickMap.set(u, (m.card || m.nickname || u).trim());
+                }
+            }
+            if (nickMap.size > 0 && !this.disposed) {
+                this.memberNickCache.delete(groupId);
+                this.memberNickCache.set(groupId, { nickMap, expiresAt: Date.now() + MEMBER_NICK_CACHE_TTL_MS });
+                while (this.memberNickCache.size > MAX_MEMBER_NICK_GROUPS) {
+                    const oldest = this.memberNickCache.keys().next().value;
+                    if (oldest === undefined)
+                        break;
+                    this.memberNickCache.delete(oldest);
+                }
+            }
+            return nickMap;
+        }
+        finally {
+            if (timer)
+                clearTimeout(timer);
+        }
+    }
+
     private async getGroupAlbumMedias(
         req: GetGroupAlbumMediasRequest,
     ): Promise<GetGroupAlbumMediasResult> {
@@ -417,17 +522,10 @@ export class GroupContentFeature implements MainFeature {
             return { ok: false, groupId: "", albumId: "", medias: [], error: "无效的群号或相册 ID" };
         }
         try {
-            const [raw, members] = await Promise.all([
+            const [raw, nickMap] = await Promise.all([
                 this.env.ctx.nt.album.getGroupAlbumMedias(groupId, albumId),
-                this.env.ctx.nt.group.getMemberList(groupId, false).catch(() => []),
+                this.getCachedMemberNickMap(groupId),
             ]);
-            const nickMap = new Map<string, string>();
-            for (const m of members || []) {
-                const u = normalizeNumericId(m.uin);
-                if (u) {
-                    nickMap.set(u, (m.card || m.nickname || u).trim());
-                }
-            }
             const medias: GroupAlbumMediaEntry[] = (raw || []).map(m => {
                 const uin = normalizeNumericId(m.uploaderUin);
                 return {

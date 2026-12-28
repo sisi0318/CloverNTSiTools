@@ -488,10 +488,14 @@ export class ImageViewerFeature implements MainFeature {
     private stopIpc: (() => void) | null = null;
     private bypassUntil = 0;
     private readonly inFlightKeys = new Set<string>();
+    private readonly activeAborts = new Set<AbortController>();
+    private readonly bridgeHandlerIds: number[] = [];
+    private pruningCache = false;
 
     init(env: MainFeatureEnv): void {
         this.env = env;
         this.disposed = false;
+        void this.pruneCacheDir();
 
         this.stopIpc = env.ctx.ipc.intercept(
             /(?:^|\/)openMediaViewer$/i,
@@ -549,10 +553,12 @@ export class ImageViewerFeature implements MainFeature {
                             payload?.poster?.src,
                             cfg.preferOriginal,
                         );
-                        if (!filePath) {
-                            this.env.ctx.logger.debug(
-                                "ImageViewer: failed to resolve local image path, falling back to QQ viewer",
-                            );
+                        if (this.disposed || !filePath) {
+                            if (!filePath) {
+                                this.env.ctx.logger.debug(
+                                    "ImageViewer: failed to resolve local image path, falling back to QQ viewer",
+                                );
+                            }
                             return;
                         }
 
@@ -579,31 +585,30 @@ export class ImageViewerFeature implements MainFeature {
             },
         );
 
-        env.ctx.bridge.handle(
-            BRIDGE_RPC.BYPASS_IMAGE_VIEWER_ONCE,
-            (): { ok: boolean } => {
-                this.bypassUntil = Date.now() + BYPASS_TTL_MS;
-                return { ok: true };
-            },
-            { exposure: "renderer" },
-        );
-
-        env.ctx.bridge.handle(
-            BRIDGE_RPC.PICK_IMAGE_VIEWER_EXECUTABLE,
-            (): Promise<PickImageViewerExecutableResult> => this.pickViewerExecutable(),
-            { exposure: "renderer" },
-        );
-
-        env.ctx.bridge.handle(
-            BRIDGE_RPC.DETECT_EXTERNAL_IMAGE_VIEWERS,
-            (): Promise<DetectImageViewersResult> => this.detectInstalledViewers(),
-            { exposure: "renderer" },
-        );
-
-        env.ctx.bridge.handle(
-            BRIDGE_RPC.TEST_EXTERNAL_IMAGE_VIEWER,
-            (): Promise<TestImageViewerResult> => this.testConfiguredViewer(),
-            { exposure: "renderer" },
+        this.bridgeHandlerIds.push(
+            env.ctx.bridge.handle(
+                BRIDGE_RPC.BYPASS_IMAGE_VIEWER_ONCE,
+                (): { ok: boolean } => {
+                    this.bypassUntil = Date.now() + BYPASS_TTL_MS;
+                    return { ok: true };
+                },
+                { exposure: "renderer" },
+            ),
+            env.ctx.bridge.handle(
+                BRIDGE_RPC.PICK_IMAGE_VIEWER_EXECUTABLE,
+                (): Promise<PickImageViewerExecutableResult> => this.pickViewerExecutable(),
+                { exposure: "renderer" },
+            ),
+            env.ctx.bridge.handle(
+                BRIDGE_RPC.DETECT_EXTERNAL_IMAGE_VIEWERS,
+                (): Promise<DetectImageViewersResult> => this.detectInstalledViewers(),
+                { exposure: "renderer" },
+            ),
+            env.ctx.bridge.handle(
+                BRIDGE_RPC.TEST_EXTERNAL_IMAGE_VIEWER,
+                (): Promise<TestImageViewerResult> => this.testConfiguredViewer(),
+                { exposure: "renderer" },
+            ),
         );
     }
 
@@ -611,12 +616,26 @@ export class ImageViewerFeature implements MainFeature {
         this.disposed = true;
         this.stopIpc?.();
         this.stopIpc = null;
+        for (const id of this.bridgeHandlerIds) {
+            try {
+                this.env.ctx.bridge.unhandle(id);
+            }
+            catch {}
+        }
+        this.bridgeHandlerIds.length = 0;
+        for (const ac of this.activeAborts) {
+            try {
+                ac.abort();
+            }
+            catch {}
+        }
+        this.activeAborts.clear();
         this.bypassUntil = 0;
         this.inFlightKeys.clear();
     }
 
     private getConfig(): ImageViewerConfig {
-        return this.env.config.get().imageViewer;
+        return this.env.config.peek().imageViewer;
     }
 
     private getCacheDir(): string {
@@ -630,10 +649,14 @@ export class ImageViewerFeature implements MainFeature {
     }
 
     private async pruneCacheDir(): Promise<void> {
+        if (this.pruningCache) {
+            return;
+        }
+        this.pruningCache = true;
         try {
             const dir = this.getCacheDir();
             const names = await fs.readdir(dir);
-            if (names.length <= MAX_CACHE_FILES) {
+            if (names.length === 0) {
                 return;
             }
             const stats: Array<{ file: string; mtimeMs: number; size: number }> = [];
@@ -649,6 +672,9 @@ export class ImageViewerFeature implements MainFeature {
                 }
                 catch {}
             }
+            if (stats.length <= MAX_CACHE_FILES && totalBytes <= MAX_CACHE_BYTES) {
+                return;
+            }
             stats.sort((a, b) => a.mtimeMs - b.mtimeMs);
             while (stats.length > MAX_CACHE_FILES || totalBytes > MAX_CACHE_BYTES) {
                 const victim = stats.shift();
@@ -660,6 +686,9 @@ export class ImageViewerFeature implements MainFeature {
             }
         }
         catch {}
+        finally {
+            this.pruningCache = false;
+        }
     }
 
     private async ensureRecognizedExtension(localPath: string): Promise<string> {
@@ -675,37 +704,87 @@ export class ImageViewerFeature implements MainFeature {
         const hash = crypto.createHash("sha1").update(localPath).digest("hex").slice(0, 16);
         const dest = path.join(dir, `${hash}${sniffed}`);
         if (!(await isExistingFile(dest))) {
-            await fs.copyFile(localPath, dest);
-            void this.pruneCacheDir();
+            const tmp = `${dest}.${process.pid}.${Date.now()}.tmp`;
+            try {
+                await fs.copyFile(localPath, tmp);
+                await fs.rename(tmp, dest);
+                void this.pruneCacheDir();
+            }
+            catch {
+                await fs.unlink(tmp).catch(() => {});
+                if (!(await isExistingFile(dest))) {
+                    return localPath;
+                }
+            }
         }
         return dest;
     }
 
     private async downloadRemoteImageToCache(url: string): Promise<string> {
+        if (this.disposed) {
+            return "";
+        }
         const controller = new AbortController();
+        this.activeAborts.add(controller);
         const timer = setTimeout(() => controller.abort(), REMOTE_FETCH_TIMEOUT_MS);
+        timer.unref?.();
         try {
             const res = await fetch(url, {
                 signal: controller.signal,
                 headers: { "User-Agent": "Mozilla/5.0" },
             });
             if (!res.ok) {
+                await res.body?.cancel().catch(() => {});
                 return "";
             }
             const contentLen = Number(res.headers.get("content-length") || 0);
             if (contentLen > MAX_REMOTE_IMAGE_BYTES) {
+                await res.body?.cancel().catch(() => {});
                 return "";
             }
-            const arrayBuf = await res.arrayBuffer();
-            const buf = Buffer.from(arrayBuf);
-            if (buf.length === 0 || buf.length > MAX_REMOTE_IMAGE_BYTES) {
+            const reader = res.body?.getReader();
+            if (!reader) {
                 return "";
             }
+            const chunks: Uint8Array[] = [];
+            let total = 0;
+            try {
+                while (true) {
+                    const { done, value } = await reader.read();
+                    if (done) {
+                        break;
+                    }
+                    if (!value || value.byteLength === 0) {
+                        continue;
+                    }
+                    total += value.byteLength;
+                    if (total > MAX_REMOTE_IMAGE_BYTES || this.disposed) {
+                        await reader.cancel().catch(() => {});
+                        return "";
+                    }
+                    chunks.push(value);
+                }
+            }
+            finally {
+                reader.releaseLock();
+            }
+            if (total === 0) {
+                return "";
+            }
+            const buf = Buffer.concat(chunks, total);
             const ext = sniffImageExtFromHeader(buf) || ".png";
             const dir = await this.ensureCacheDir();
             const hash = crypto.createHash("sha1").update(url).digest("hex").slice(0, 16);
             const dest = path.join(dir, `remote_${hash}${ext}`);
-            await fs.writeFile(dest, buf);
+            const tmp = `${dest}.${process.pid}.${Date.now()}.tmp`;
+            try {
+                await fs.writeFile(tmp, buf);
+                await fs.rename(tmp, dest);
+            }
+            catch {
+                await fs.unlink(tmp).catch(() => {});
+                return "";
+            }
             void this.pruneCacheDir();
             return dest;
         }
@@ -714,11 +793,12 @@ export class ImageViewerFeature implements MainFeature {
         }
         finally {
             clearTimeout(timer);
+            this.activeAborts.delete(controller);
         }
     }
 
     private async tryDownloadOriginalMessageImage(ctxInfo: MediaViewerContext | undefined): Promise<string> {
-        if (!ctxInfo?.peerUid || !ctxInfo.msgId || !this.env.ctx.nt.isReady()) {
+        if (this.disposed || !ctxInfo?.peerUid || !ctxInfo.msgId || !this.env.ctx.nt.isReady()) {
             return "";
         }
         const chatType = typeof ctxInfo.chatType === "number" && Number.isFinite(ctxInfo.chatType)
@@ -733,11 +813,15 @@ export class ImageViewerFeature implements MainFeature {
                 ctxInfo.elementId ? String(ctxInfo.elementId) : undefined,
                 1,
                 0,
-            );
+            ).catch(() => "");
             const timeoutPromise = new Promise<string>(resolve => {
                 timer = setTimeout(() => resolve(""), DOWNLOAD_TIMEOUT_MS);
+                timer.unref?.();
             });
             const downloaded = await Promise.race([dlPromise, timeoutPromise]);
+            if (this.disposed) {
+                return "";
+            }
             if (downloaded && await isExistingFile(downloaded)) {
                 return downloaded;
             }

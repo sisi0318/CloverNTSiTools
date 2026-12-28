@@ -1027,6 +1027,22 @@ export class UniversalBlacklistDialog {
         void this.loadAllScopes();
     }
 
+    close(): void {
+        this.loadSeq += 1;
+        this.pickerLoadSeq += 1;
+        this.sessionSeq += 1;
+        this.mutating = false;
+        this.clearConfirmRemove();
+        releaseImages(this.dialog);
+        this.bodyEl?.replaceChildren();
+        this.pickerWrap?.replaceChildren();
+        this.pendingWrap?.replaceChildren();
+        if (this.dialog?.open) {
+            this.dialog.close();
+        }
+        this.dockHandle?.notifyClosed();
+    }
+
     dispose(): void {
         this.loadSeq += 1;
         this.pickerLoadSeq += 1;

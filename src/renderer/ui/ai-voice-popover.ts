@@ -518,6 +518,7 @@ interface MountedAiVoiceSlot {
 
 export class ToolbarAiVoicePopoverController {
     private enabled = false;
+    private aiVoiceEnabled = true;
     private customVoiceEnabled = false;
     private onOpenCustomVoice: (() => void) | null = null;
     private styleHandle: CloverStyleHandle | null = null;
@@ -525,6 +526,10 @@ export class ToolbarAiVoicePopoverController {
     private readonly slots = new Set<MountedAiVoiceSlot>();
     private previewAudio: HTMLAudioElement | null = null;
     private playingCharId = "";
+
+    setAiVoiceEnabled(enabled: boolean): void {
+        this.aiVoiceEnabled = enabled;
+    }
 
     setCustomVoiceHandler(enabled: boolean, onOpen: () => void): void {
         this.customVoiceEnabled = enabled;
@@ -546,6 +551,7 @@ export class ToolbarAiVoicePopoverController {
 
     dispose(): void {
         this.enabled = false;
+        this.onOpenCustomVoice = null;
         this.stop();
         this.styleHandle?.();
         this.styleHandle = null;
@@ -718,6 +724,22 @@ export class ToolbarAiVoicePopoverController {
         let loading = false;
         let sending = false;
         let loadSeq = 0;
+        let focusRafId = 0;
+        let slotDisposed = false;
+
+        const clearClosedPopover = (): void => {
+            loadSeq += 1;
+            loading = false;
+            if (focusRafId) {
+                window.cancelAnimationFrame(focusRafId);
+                focusRafId = 0;
+            }
+            this.stopPreview();
+            clearPopoverFallbackStyles(popover);
+            categories = [];
+            catsEl.replaceChildren();
+            listEl.replaceChildren();
+        };
 
         const closePopover = (): void => {
             this.stopPreview();
@@ -729,8 +751,27 @@ export class ToolbarAiVoicePopoverController {
             }
             else {
                 popover.classList.remove(":popover-open");
-                clearPopoverFallbackStyles(popover);
+                clearClosedPopover();
             }
+        };
+
+        const syncSelectionAndPlayDom = (): void => {
+            for (const card of listEl.querySelectorAll<HTMLElement>(".sitools-aivoice__char")) {
+                const cid = card.dataset.charId ?? "";
+                const isSelected = Boolean(selectedChar && cid === selectedChar.id);
+                card.classList.toggle("is-selected", isSelected);
+                card.setAttribute("aria-pressed", String(isSelected));
+                const playBtn = card.querySelector<HTMLButtonElement>(".sitools-aivoice__preview");
+                if (playBtn) {
+                    const isPlaying = this.playingCharId === cid;
+                    playBtn.classList.toggle("is-playing", isPlaying);
+                    const charName = card.dataset.charName ?? "";
+                    playBtn.title = isPlaying ? "停止试听" : `试听 ${charName}`;
+                    playBtn.setAttribute("aria-label", playBtn.title);
+                    playBtn.innerHTML = isPlaying ? STOP_SVG : PLAY_SVG;
+                }
+            }
+            syncComposerState();
         };
 
         const syncComposerState = (): void => {
@@ -739,7 +780,7 @@ export class ToolbarAiVoicePopoverController {
                 ? `音色：${selectedChar.name}`
                 : "未选择音色";
             sendSpan.textContent = sending ? "合成中…" : (chatType === 2 ? "发送唱段" : "发送语音");
-            sendBtn.disabled = sending || !currentGroupId || !selectedChar || !textOk;
+            sendBtn.disabled = sending || !this.aiVoiceEnabled || !currentGroupId || !selectedChar || !textOk;
         };
 
         const renderCharacters = (errorMsg?: string): void => {
@@ -748,12 +789,14 @@ export class ToolbarAiVoicePopoverController {
 
             customAudioBtn.hidden = !this.customVoiceEnabled;
 
-            if (!currentGroupId) {
+            if (!this.aiVoiceEnabled || !currentGroupId) {
                 catsEl.hidden = true;
                 listEl.replaceChildren();
                 const msg = document.createElement("div");
                 msg.className = "sitools-aivoice__state";
-                msg.textContent = "AI 语音仅支持群聊，私聊可直接发送本地音频语音条";
+                msg.textContent = !this.aiVoiceEnabled
+                    ? "当前未开启群 AI 语音，可直接发送本地音频语音条"
+                    : "AI 语音仅支持群聊，私聊可直接发送本地音频语音条";
                 listEl.append(msg);
                 if (this.customVoiceEnabled && this.onOpenCustomVoice) {
                     const cta = document.createElement("button");
@@ -848,6 +891,8 @@ export class ToolbarAiVoicePopoverController {
                 card.className = item.id === selectedChar?.id
                     ? "sitools-aivoice__char is-selected"
                     : "sitools-aivoice__char";
+                card.dataset.charId = item.id;
+                card.dataset.charName = item.name;
                 card.tabIndex = 0;
                 card.setAttribute("role", "button");
                 card.setAttribute("aria-pressed", String(item.id === selectedChar?.id));
@@ -872,7 +917,7 @@ export class ToolbarAiVoicePopoverController {
                         ev.stopPropagation();
                         if (this.playingCharId === item.id) {
                             this.stopPreview();
-                            renderCharacters();
+                            syncSelectionAndPlayDom();
                             return;
                         }
                         this.stopPreview();
@@ -884,8 +929,8 @@ export class ToolbarAiVoicePopoverController {
                                 return;
                             }
                             this.stopPreview();
-                            if (wrapper.isConnected) {
-                                renderCharacters();
+                            if (!slotDisposed && wrapper.isConnected) {
+                                syncSelectionAndPlayDom();
                             }
                         });
                         audio.addEventListener("error", () => {
@@ -893,8 +938,8 @@ export class ToolbarAiVoicePopoverController {
                                 return;
                             }
                             this.stopPreview();
-                            if (wrapper.isConnected) {
-                                renderCharacters();
+                            if (!slotDisposed && wrapper.isConnected) {
+                                syncSelectionAndPlayDom();
                             }
                             ui.toast("试听音频加载失败", "error");
                         });
@@ -903,11 +948,11 @@ export class ToolbarAiVoicePopoverController {
                                 return;
                             }
                             this.stopPreview();
-                            if (wrapper.isConnected) {
-                                renderCharacters();
+                            if (!slotDisposed && wrapper.isConnected) {
+                                syncSelectionAndPlayDom();
                             }
                         });
-                        renderCharacters();
+                        syncSelectionAndPlayDom();
                     });
                     card.append(playBtn);
                 }
@@ -915,7 +960,7 @@ export class ToolbarAiVoicePopoverController {
                 const selectThis = (): void => {
                     selectedChar = item;
                     saveCharacterId(item.id);
-                    renderCharacters();
+                    syncSelectionAndPlayDom();
                 };
                 card.addEventListener("click", selectThis);
                 card.addEventListener("keydown", ev => {
@@ -932,9 +977,12 @@ export class ToolbarAiVoicePopoverController {
         };
 
         const loadCharacters = async (forceRefresh: boolean): Promise<void> => {
+            if (slotDisposed) {
+                return;
+            }
             const peer = resolveCurrentChatPeer();
             currentGroupId = peer?.chatType === 2 ? peer.peerUid : "";
-            if (!currentGroupId) {
+            if (!this.aiVoiceEnabled || !currentGroupId) {
                 loadSeq += 1;
                 loading = false;
                 categories = [];
@@ -953,7 +1001,7 @@ export class ToolbarAiVoicePopoverController {
                     chatType,
                     forceRefresh,
                 });
-                if (token !== loadSeq) {
+                if (slotDisposed || token !== loadSeq) {
                     return;
                 }
                 loading = false;
@@ -966,7 +1014,7 @@ export class ToolbarAiVoicePopoverController {
                 renderCharacters();
             }
             catch (err) {
-                if (token !== loadSeq) {
+                if (slotDisposed || token !== loadSeq) {
                     return;
                 }
                 loading = false;
@@ -1063,6 +1111,18 @@ export class ToolbarAiVoicePopoverController {
             { passive: false },
         );
 
+        const scheduleTextareaFocus = (): void => {
+            if (focusRafId) {
+                window.cancelAnimationFrame(focusRafId);
+            }
+            focusRafId = window.requestAnimationFrame(() => {
+                focusRafId = 0;
+                if (!slotDisposed && wrapper.isConnected) {
+                    textarea.focus();
+                }
+            });
+        };
+
         let fallbackDocCleanup: (() => void) | null = null;
         if (hasNativePopover) {
             popover.addEventListener("toggle", ev => {
@@ -1070,12 +1130,10 @@ export class ToolbarAiVoicePopoverController {
                 if (state === "open") {
                     positionPopoverFallback(button, popover);
                     void loadCharacters(false);
-                    window.requestAnimationFrame(() => textarea.focus());
+                    scheduleTextareaFocus();
                 }
                 else {
-                    this.stopPreview();
-                    clearPopoverFallbackStyles(popover);
-                    listEl.replaceChildren();
+                    clearClosedPopover();
                 }
             });
         }
@@ -1086,12 +1144,10 @@ export class ToolbarAiVoicePopoverController {
                 if (opened) {
                     positionPopoverFallback(button, popover);
                     void loadCharacters(false);
-                    window.requestAnimationFrame(() => textarea.focus());
+                    scheduleTextareaFocus();
                 }
                 else {
-                    this.stopPreview();
-                    clearPopoverFallbackStyles(popover);
-                    listEl.replaceChildren();
+                    clearClosedPopover();
                 }
             });
             const onDocClick = (ev: MouseEvent): void => {
@@ -1101,7 +1157,6 @@ export class ToolbarAiVoicePopoverController {
                     && !wrapper.contains(ev.target)
                 ) {
                     closePopover();
-                    listEl.replaceChildren();
                 }
             };
             document.addEventListener("click", onDocClick, true);
@@ -1113,8 +1168,8 @@ export class ToolbarAiVoicePopoverController {
         return {
             wrapper,
             cleanup: () => {
-                loadSeq += 1;
-                this.stopPreview();
+                slotDisposed = true;
+                clearClosedPopover();
                 fallbackDocCleanup?.();
                 wrapper.remove();
             },

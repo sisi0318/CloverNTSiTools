@@ -80,12 +80,15 @@ export class SteamLinkPreviewProvider implements MainLinkPreviewProvider {
             },
         });
 
+        const proxyPartition = proxyAddress ? SHARED_PROXY_PARTITION : undefined;
         const res = await this.providerCtx.http.requestJson<Record<string, unknown>>(
             `https://api.steampowered.com/IStoreBrowseService/GetItems/v1/?input_json=${encodeURIComponent(inputJson)}`,
             {
-                proxyPartition: SHARED_PROXY_PARTITION,
-                proxyAddress,
+                proxyPartition,
+                proxyAddress: proxyAddress || undefined,
                 allowedRedirectOrigins: ["https://api.steampowered.com"],
+                retries: 0,
+                timeoutMs: 8_000,
             },
         );
 
@@ -108,9 +111,11 @@ export class SteamLinkPreviewProvider implements MainLinkPreviewProvider {
         const fallbackRes = await this.providerCtx.http.requestJson<Record<string, unknown>>(
             `https://store.steampowered.com/api/appdetails?appids=${encodeURIComponent(appId)}&cc=cn&l=schinese`,
             {
-                proxyPartition: SHARED_PROXY_PARTITION,
-                proxyAddress,
+                proxyPartition,
+                proxyAddress: proxyAddress || undefined,
                 allowedRedirectOrigins: ["https://store.steampowered.com"],
+                retries: 0,
+                timeoutMs: 6_000,
             },
         );
 

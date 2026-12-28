@@ -158,24 +158,38 @@ function decodeGetPokeProfileRsp(body: Uint8Array): Partial<PokeCustomSettings> 
 function postVipUniSet(
     bodyObj: Record<string, unknown>,
     cookie: string,
+    activeRequests?: Set<ReturnType<typeof https.request>>,
 ): Promise<{ status: number; text: string; json: Record<string, unknown> | null }> {
     return new Promise((resolve, reject) => {
         const parsed = new URL(VIP_UNI_SET_URL);
         const bodyBuf = Buffer.from(JSON.stringify(bodyObj), "utf8");
         let settled = false;
+        let deadlineTimer: ReturnType<typeof setTimeout> | null = null;
+        let req: ReturnType<typeof https.request> | null = null;
+        const cleanup = (): void => {
+            if (deadlineTimer) {
+                clearTimeout(deadlineTimer);
+                deadlineTimer = null;
+            }
+            if (req && activeRequests) {
+                activeRequests.delete(req);
+            }
+        };
         const done = (val: { status: number; text: string; json: Record<string, unknown> | null }): void => {
             if (!settled) {
                 settled = true;
+                cleanup();
                 resolve(val);
             }
         };
         const fail = (err: unknown): void => {
             if (!settled) {
                 settled = true;
+                cleanup();
                 reject(err instanceof Error ? err : new Error(String(err)));
             }
         };
-        const req = https.request(
+        req = https.request(
             {
                 protocol: parsed.protocol,
                 hostname: parsed.hostname,
@@ -200,7 +214,7 @@ function postVipUniSet(
                         return;
                     total += chunk.byteLength;
                     if (total > 2 * 1024 * 1024) {
-                        req.destroy();
+                        req?.destroy();
                         fail(new Error("响应体超出限制"));
                         return;
                     }
@@ -222,7 +236,10 @@ function postVipUniSet(
                 res.on("error", fail);
             },
         );
-        req.on("timeout", () => req.destroy(new Error("请求超时")));
+        activeRequests?.add(req);
+        deadlineTimer = setTimeout(() => req?.destroy(new Error("请求超时")), 13_500);
+        deadlineTimer.unref?.();
+        req.on("timeout", () => req?.destroy(new Error("请求超时")));
         req.on("error", fail);
         req.write(bodyBuf);
         req.end();
@@ -239,29 +256,48 @@ export class PokeToolsFeature implements MainFeature {
     readonly id = "poke-tools";
 
     private env!: MainFeatureEnv;
+    private readonly bridgeHandlerIds: number[] = [];
+    private readonly activeRequests = new Set<ReturnType<typeof https.request>>();
 
     init(env: MainFeatureEnv): void {
         this.env = env;
         const { ctx } = env;
 
-        ctx.bridge.handle(
-            BRIDGE_RPC.SEND_POKE,
-            async (req: SendPokeRequest): Promise<SendPokeResult> => this.sendPoke(req),
-            { exposure: "renderer" },
+        this.bridgeHandlerIds.push(
+            ctx.bridge.handle(
+                BRIDGE_RPC.SEND_POKE,
+                async (req: SendPokeRequest): Promise<SendPokeResult> => this.sendPoke(req),
+                { exposure: "renderer" },
+            ),
+            ctx.bridge.handle(
+                BRIDGE_RPC.GET_POKE_SETTINGS,
+                async (): Promise<GetPokeSettingsResult> => this.getPokeSettings(),
+                { exposure: "renderer" },
+            ),
+            ctx.bridge.handle(
+                BRIDGE_RPC.SET_POKE_SETTINGS,
+                async (req: SetPokeSettingsRequest): Promise<SetPokeSettingsResult> =>
+                    this.setPokeSettings(req),
+                { exposure: "renderer" },
+            ),
         );
+    }
 
-        ctx.bridge.handle(
-            BRIDGE_RPC.GET_POKE_SETTINGS,
-            async (): Promise<GetPokeSettingsResult> => this.getPokeSettings(),
-            { exposure: "renderer" },
-        );
-
-        ctx.bridge.handle(
-            BRIDGE_RPC.SET_POKE_SETTINGS,
-            async (req: SetPokeSettingsRequest): Promise<SetPokeSettingsResult> =>
-                this.setPokeSettings(req),
-            { exposure: "renderer" },
-        );
+    dispose(): void {
+        for (const id of this.bridgeHandlerIds) {
+            try {
+                this.env.ctx.bridge.unhandle(id);
+            }
+            catch {}
+        }
+        this.bridgeHandlerIds.length = 0;
+        for (const req of this.activeRequests) {
+            try {
+                req.destroy(new Error("插件已卸载"));
+            }
+            catch {}
+        }
+        this.activeRequests.clear();
     }
 
     private loadLocalSettings(): PokeCustomSettings {
@@ -377,7 +413,14 @@ export class PokeToolsFeature implements MainFeature {
                 effectId: decoded.effectId ?? local.effectId,
                 source: "oidb",
             };
-            this.saveLocalSettings(merged);
+            if (
+                merged.enabled !== local.enabled
+                || merged.customText !== local.customText
+                || merged.actionId !== local.actionId
+                || merged.effectId !== local.effectId
+            ) {
+                this.saveLocalSettings(merged);
+            }
             return { ok: true, settings: merged };
         }
         return { ok: true, settings: local };
@@ -433,7 +476,7 @@ export class PokeToolsFeature implements MainFeature {
         };
 
         try {
-            const res = await postVipUniSet(payload, cookie);
+            const res = await postVipUniSet(payload, cookie, this.activeRequests);
             if (res.status < 200 || res.status >= 300) {
                 return { ok: false, error: `服务端返回 HTTP ${res.status}` };
             }

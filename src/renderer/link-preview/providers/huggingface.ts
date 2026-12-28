@@ -25,6 +25,10 @@ const RESERVED_FIRST_SEGMENTS = new Set([
 ]);
 
 function parseHuggingFaceUrl(raw: string): ExtractedLinkItem | null {
+    const lower = raw.toLowerCase();
+    if (!lower.includes("huggingface.co") && !lower.includes("hf.co") && !lower.includes("hf-mirror.com")) {
+        return null;
+    }
     let parsed: URL;
     try {
         parsed = new URL(raw);
@@ -110,6 +114,9 @@ export const huggingFaceLinkPreviewProvider: RendererLinkPreviewProvider = {
     loadingText: "正在读取 Hugging Face 预览…",
     matchesUrl: url => parseHuggingFaceUrl(url) !== null,
     extract({ explicitUrls }) {
+        if (explicitUrls.length === 0) {
+            return [];
+        }
         const out: ExtractedLinkItem[] = [];
         const seen = new Set<string>();
         for (const url of explicitUrls) {

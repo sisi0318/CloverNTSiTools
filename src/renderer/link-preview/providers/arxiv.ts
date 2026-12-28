@@ -5,6 +5,10 @@ const OLD_ID_RE = /^([a-z-]+(?:\.[A-Z]{2})?\/\d{7}(?:v\d{1,3})?)(?:\.pdf)?$/i;
 const ARXIV_HOSTS = new Set(["arxiv.org", "www.arxiv.org", "ar5iv.labs.arxiv.org", "alphaxiv.org"]);
 
 function parseArxivUrl(raw: string): ExtractedLinkItem | null {
+    const lower = raw.toLowerCase();
+    if (!lower.includes("arxiv.org") && !lower.includes("alphaxiv.org")) {
+        return null;
+    }
     let parsed: URL;
     try {
         parsed = new URL(raw);
@@ -46,6 +50,9 @@ export const arxivLinkPreviewProvider: RendererLinkPreviewProvider = {
     loadingText: "正在读取 arXiv 论文预览…",
     matchesUrl: url => parseArxivUrl(url) !== null,
     extract({ explicitUrls }) {
+        if (explicitUrls.length === 0) {
+            return [];
+        }
         const out: ExtractedLinkItem[] = [];
         const seen = new Set<string>();
         for (const url of explicitUrls) {
