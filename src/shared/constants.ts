@@ -153,6 +153,7 @@ export const BRIDGE_STREAM = {
     KEYWORD_ALERT_INBOX_CHANGED: "keyword-alert-inbox-changed",
     GITHUB_LINK_SETTINGS_CHANGED: "github-link-settings-changed",
     SHORT_VIDEO_STATUS: "short-video-status",
+    GROUP_BADGES_INVALIDATED: "group-badges-invalidated",
 } as const;
 
 export interface ShortVideoStatusEventPayload {

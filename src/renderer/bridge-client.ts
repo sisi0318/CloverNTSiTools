@@ -93,6 +93,7 @@ import type {
     GroupAdminActionResult,
     GroupAdminKickRequest,
     GroupAdminMuteRequest,
+    GroupBadgesInvalidatedEvent,
     GroupClockInRequest,
     GroupClockInResult,
     GroupPollActionResult,
@@ -1406,6 +1407,21 @@ export const siToolsApi = {
         return pluginBridge.call<BatchGetGroupMemberBadgesResult>(
             BRIDGE_RPC.BATCH_GET_GROUP_MEMBER_BADGES,
             req,
+        );
+    },
+
+    subscribeGroupBadgesInvalidated(
+        onEvent: (event: GroupBadgesInvalidatedEvent) => void,
+    ): Promise<() => void> {
+        return pluginBridge.subscribe<GroupBadgesInvalidatedEvent>(
+            BRIDGE_STREAM.GROUP_BADGES_INVALIDATED,
+            batch => {
+                for (const item of batch) {
+                    if (item && typeof item === "object") {
+                        onEvent(item);
+                    }
+                }
+            },
         );
     },
 

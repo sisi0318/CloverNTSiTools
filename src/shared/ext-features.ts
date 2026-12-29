@@ -312,6 +312,17 @@ export interface BatchGetGroupMemberBadgesResult {
     error?: string;
 }
 
+export interface GroupBadgesInvalidatedEvent {
+    /** 会员铭牌 / 扩展挂饰 / 特权等 VAS 数据发生变更的用户 UIN */
+    vasUins?: string[];
+    /** 会员铭牌 / 扩展挂饰 / 特权等 VAS 数据发生变更的用户 UID */
+    vasUids?: string[];
+    /** 群荣誉（龙王 / 火花等）发生变更的群号 */
+    honorGroupIds?: string[];
+    /** 是否强制穿透本地缓存拉取最新数据 */
+    forceRefresh?: boolean;
+}
+
 /* ==================== 第三方图片查看器替换 ==================== */
 
 export interface DetectedImageViewerItem {

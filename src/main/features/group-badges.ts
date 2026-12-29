@@ -1,8 +1,17 @@
-import type { GroupHonorInfo, UserVasInfo, VasVipUserData } from "@clovernt/sdk";
+import type {
+    GroupHonorChangeEvent,
+    GroupHonorInfo,
+    Packet,
+    UserVasInfo,
+    VasProfileChangedEvent,
+    VasVipDataChangedEvent,
+    VasVipUserData,
+} from "@clovernt/sdk";
 import type {
     BatchGetGroupMemberBadgesRequest,
     BatchGetGroupMemberBadgesResult,
     GroupBadgeIconItem,
+    GroupBadgesInvalidatedEvent,
     GroupMemberBadgeProfile,
 } from "../../shared";
 import type { MainFeature, MainFeatureEnv } from "./types";
@@ -10,7 +19,7 @@ import type { MainFeature, MainFeatureEnv } from "./types";
 import { Buffer } from "node:buffer";
 import * as fs from "node:fs/promises";
 import * as path from "node:path";
-import { BRIDGE_RPC, normalizeNumericId } from "../../shared";
+import { BRIDGE_RPC, BRIDGE_STREAM, normalizeNumericId, normalizeUid } from "../../shared";
 import {
     parseProtoFields,
     writeBytesField,
@@ -34,6 +43,21 @@ const KERNEL_CALL_TIMEOUT_MS = 6_000;
 const FE7_CHUNK_SIZE = 60;
 const FE1_CHUNK_SIZE = 60;
 const KEY_VAS_DIALOGUE = 27375;
+const OLPUSH_CMD = "trpc.msg.olpush.OlPushService.MsgPush";
+const VIPDATA_SSO_CMD = "trpc.qqva.vipdata.Vipdata.SsoGetUserData";
+const INVALIDATE_DEBOUNCE_MS = 450;
+const MAX_UID_UIN_ENTRIES = 600;
+const VAS_PROFILE_PUSH_KEYS = new Set<number>([
+    107, // privilegeIcon
+    KEY_VAS_DIALOGUE, // gxh_message.Dialogue (vipStarFlag / extendNameplateId / vipDataFlag / aioBadgeShowSwitch)
+    41756, // vipFlag / yearVipFlag / svipFlag
+    41757, // vipLevel
+    42240, // bigClubLevel
+    42241, // bigClub
+    42249, // superVipTemplateId
+    42344, // nameplateVipType
+    42354, // grayNameplateFlag
+]);
 /** 手机 QQ `TroopInfo.isTroopHonorOpen()`: `dwGroupFlagExt3` bit 25 = 1 表示该群关闭了群荣誉展示 */
 const GROUP_FLAG_EXT3_HONOR_DISABLED_BIT = 33_554_432; // 1 << 25 (0x02000000)
 const GROUP_SWITCH_CACHE_TTL_MS = 10 * 60_000;
@@ -184,6 +208,8 @@ interface MemberDialogueFlags {
     vipStarFlag: number;
     /** field 5: diy_nameplate_ids */
     diyNameplateIds: number[];
+    /** field 6: vip_data_flag（qqva.vipdata 变更版本号） */
+    vipDataFlag: number;
     /** field 7: aio_badge_show_switch（0/2 = 展示扩展铭牌，1 = 全部隐藏，3 = 仅游戏铭牌/隐藏扩展铭牌） */
     aioBadgeShowSwitch: number;
 }
@@ -494,6 +520,44 @@ function encodeFetchDialogueByUidsBody(uids: string[]): Uint8Array {
     return Uint8Array.from(reqBody);
 }
 
+function decodeDialogue27375(val: Uint8Array): MemberDialogueFlags {
+    const flags: MemberDialogueFlags = {
+        extendNameplateId: 0,
+        vipStarFlag: 0,
+        diyNameplateIds: [],
+        vipDataFlag: 0,
+        aioBadgeShowSwitch: 0,
+    };
+    for (const df of parseProtoFields(val) ?? []) {
+        if (df.field === 1 && df.varint !== undefined) {
+            flags.extendNameplateId = Number(df.varint);
+        }
+        else if (df.field === 4 && df.varint !== undefined) {
+            flags.vipStarFlag = Number(df.varint);
+        }
+        else if (df.field === 5 && df.varint !== undefined) {
+            const id = Number(df.varint);
+            if (id > 0 && !flags.diyNameplateIds.includes(id)) {
+                flags.diyNameplateIds.push(id);
+            }
+        }
+        else if (df.field === 5 && df.bytes) {
+            for (const id of readPackedVarints(df.bytes)) {
+                if (id > 0 && !flags.diyNameplateIds.includes(id)) {
+                    flags.diyNameplateIds.push(id);
+                }
+            }
+        }
+        else if (df.field === 6 && df.varint !== undefined) {
+            flags.vipDataFlag = Number(df.varint);
+        }
+        else if (df.field === 7 && df.varint !== undefined) {
+            flags.aioBadgeShowSwitch = Number(df.varint);
+        }
+    }
+    return flags;
+}
+
 function decodeFetchDialogueByUidsRsp(body: Uint8Array): Map<string, MemberDialogueFlags> {
     const out = new Map<string, MemberDialogueFlags>();
     for (const pf of parseProtoFields(body) ?? []) {
@@ -513,10 +577,11 @@ function decodeFetchDialogueByUidsRsp(body: Uint8Array): Map<string, MemberDialo
         if (!uid) {
             continue;
         }
-        const flags: MemberDialogueFlags = {
+        let flags: MemberDialogueFlags = {
             extendNameplateId: 0,
             vipStarFlag: 0,
             diyNameplateIds: [],
+            vipDataFlag: 0,
             aioBadgeShowSwitch: 0,
         };
         if (bizBytes) {
@@ -537,35 +602,303 @@ function decodeFetchDialogueByUidsRsp(body: Uint8Array): Map<string, MemberDialo
                 if (k !== KEY_VAS_DIALOGUE || !val) {
                     continue;
                 }
-                for (const df of parseProtoFields(val) ?? []) {
-                    if (df.field === 1 && df.varint !== undefined) {
-                        flags.extendNameplateId = Number(df.varint);
-                    }
-                    else if (df.field === 4 && df.varint !== undefined) {
-                        flags.vipStarFlag = Number(df.varint);
-                    }
-                    else if (df.field === 5 && df.varint !== undefined) {
-                        const id = Number(df.varint);
-                        if (id > 0 && !flags.diyNameplateIds.includes(id)) {
-                            flags.diyNameplateIds.push(id);
-                        }
-                    }
-                    else if (df.field === 5 && df.bytes) {
-                        for (const id of readPackedVarints(df.bytes)) {
-                            if (id > 0 && !flags.diyNameplateIds.includes(id)) {
-                                flags.diyNameplateIds.push(id);
-                            }
-                        }
-                    }
-                    else if (df.field === 7 && df.varint !== undefined) {
-                        flags.aioBadgeShowSwitch = Number(df.varint);
-                    }
-                }
+                flags = decodeDialogue27375(val);
             }
         }
         out.set(uid, flags);
     }
     return out;
+}
+
+interface ParsedVasProfilePushHit {
+    uid: string;
+    uin: string;
+    dialogue?: MemberDialogueFlags;
+}
+
+/**
+ * 解析 `trpc.msg.olpush.OlPushService.MsgPush` 中的 `0x210 / SubMsgType0x27 (op_type = 20)` 资料变更推送：
+ * 修改会员铭牌、勋章、扩展挂饰开关时，服务端会下发 `key = 27375 (gxh_message.Dialogue)`（`vipDataFlag` 递增），
+ * 随后 QQNT 内核再主动发 `0xfe1_2` 与 `SsoGetUserData` 同步最新装扮。
+ */
+function parseVasProfilePushPacket(body: Uint8Array): ParsedVasProfilePushHit[] {
+    if (!body || body.length < 8) {
+        return [];
+    }
+    let payload = body;
+    const prefixLen
+        = (((body[0]! << 24) | (body[1]! << 16) | (body[2]! << 8) | body[3]!) >>> 0);
+    if (prefixLen === body.length) {
+        payload = body.subarray(4);
+    }
+
+    const outer = parseProtoFields(payload);
+    if (!outer) {
+        return [];
+    }
+    const commonMsgBytes = outer.find(f => f.field === 1 && f.bytes)?.bytes;
+    if (!commonMsgBytes) {
+        return [];
+    }
+    const commonFields = parseProtoFields(commonMsgBytes);
+    if (!commonFields) {
+        return [];
+    }
+
+    // 先快速校验 ContentHead (f2): msg_type = 528 (0x210), sub_type = 39 (0x27)
+    const contentHeadBytes = commonFields.find(f => f.field === 2 && f.bytes)?.bytes;
+    if (!contentHeadBytes) {
+        return [];
+    }
+    let msgType = 0;
+    let subType = 0;
+    let c2cCmd = 0;
+    for (const ch of parseProtoFields(contentHeadBytes) ?? []) {
+        if (ch.field === 1 && ch.varint !== undefined) {
+            msgType = Number(ch.varint);
+        }
+        else if (ch.field === 2 && ch.varint !== undefined) {
+            subType = Number(ch.varint);
+        }
+        else if (ch.field === 3 && ch.varint !== undefined) {
+            c2cCmd = Number(ch.varint);
+        }
+    }
+    if (msgType !== 528 || (subType !== 39 && c2cCmd !== 39)) {
+        return [];
+    }
+
+    // 从 RoutingHead (f1) 提取收发双方的 uid -> uin 映射
+    const routingBytes = commonFields.find(f => f.field === 1 && f.bytes)?.bytes;
+    let fromUin = "";
+    let fromUid = "";
+    let toUin = "";
+    let toUid = "";
+    if (routingBytes) {
+        for (const rh of parseProtoFields(routingBytes) ?? []) {
+            if (rh.field === 1 && rh.varint !== undefined) {
+                fromUin = normalizeNumericId(rh.varint);
+            }
+            else if (rh.field === 2 && rh.bytes) {
+                fromUid = normalizeUid(Buffer.from(rh.bytes).toString("utf8"));
+            }
+            else if (rh.field === 5 && rh.varint !== undefined) {
+                toUin = normalizeNumericId(rh.varint);
+            }
+            else if (rh.field === 6 && rh.bytes) {
+                toUid = normalizeUid(Buffer.from(rh.bytes).toString("utf8"));
+            }
+        }
+    }
+
+    const msgBodyBytes = commonFields.find(f => f.field === 3 && f.bytes)?.bytes;
+    if (!msgBodyBytes) {
+        return [];
+    }
+    const msgContentBytes = parseProtoFields(msgBodyBytes)?.find(f => f.field === 2 && f.bytes)?.bytes;
+    if (!msgContentBytes) {
+        return [];
+    }
+
+    const hits: ParsedVasProfilePushHit[] = [];
+    for (const subField of parseProtoFields(msgContentBytes) ?? []) {
+        if (subField.field !== 1 || !subField.bytes) {
+            continue;
+        }
+        let opType = 0;
+        let profileModBytes: Uint8Array | null = null;
+        for (const mf of parseProtoFields(subField.bytes) ?? []) {
+            if (mf.field === 2 && mf.varint !== undefined) {
+                opType = Number(mf.varint);
+            }
+            else if (mf.field === 8 && mf.bytes) {
+                profileModBytes = mf.bytes;
+            }
+        }
+        if (opType !== 20 || !profileModBytes) {
+            continue;
+        }
+
+        let targetUid = "";
+        let matchedVasKey = false;
+        let dialogue: MemberDialogueFlags | undefined;
+        for (const pf of parseProtoFields(profileModBytes) ?? []) {
+            if (pf.field === 1 && pf.bytes) {
+                targetUid = normalizeUid(Buffer.from(pf.bytes).toString("utf8"));
+            }
+            else if (pf.field === 2 && pf.bytes) {
+                let k = 0;
+                let v: Uint8Array | null = null;
+                for (const kvf of parseProtoFields(pf.bytes) ?? []) {
+                    if (kvf.field === 1 && kvf.varint !== undefined) {
+                        k = Number(kvf.varint);
+                    }
+                    else if (kvf.field === 2 && kvf.bytes) {
+                        v = kvf.bytes;
+                    }
+                }
+                if (k === KEY_VAS_DIALOGUE && v) {
+                    matchedVasKey = true;
+                    dialogue = decodeDialogue27375(v);
+                }
+                else if (VAS_PROFILE_PUSH_KEYS.has(k)) {
+                    matchedVasKey = true;
+                }
+            }
+        }
+        if (!matchedVasKey || !targetUid) {
+            continue;
+        }
+        const resolvedUin = targetUid === fromUid
+            ? fromUin
+            : (targetUid === toUid ? toUin : "");
+        hits.push({ uid: targetUid, uin: resolvedUin, dialogue });
+    }
+
+    return hits;
+}
+
+function encodeVipDataSsoGetUserDataReq(uins: string[]): Uint8Array {
+    const req: number[] = [];
+    for (const uin of uins) {
+        if (uin) {
+            writeVarintField(req, 1, BigInt(uin));
+        }
+    }
+    return Uint8Array.from(req);
+}
+
+function decodeVipDataSsoGetUserDataRsp(body: Uint8Array): Map<string, VasVipUserData> {
+    const out = new Map<string, VasVipUserData>();
+    for (const f of parseProtoFields(body) ?? []) {
+        if (f.field !== 1 || !f.bytes) {
+            continue;
+        }
+        let uin = "";
+        let udBytes: Uint8Array | null = null;
+        for (const rf of parseProtoFields(f.bytes) ?? []) {
+            if (rf.field === 1 && rf.varint !== undefined) {
+                uin = normalizeNumericId(rf.varint);
+            }
+            else if (rf.field === 2 && rf.bytes) {
+                udBytes = rf.bytes;
+            }
+        }
+        if (!uin || !udBytes) {
+            continue;
+        }
+
+        let vipBitflag = 0n;
+        let faceMaskId = 0;
+        let isGray = false;
+        let itemId = 0;
+        let vipTypeId = 0;
+        let pendantId = 0;
+        let type = 0;
+        let fgId = 0;
+        const content: number[] = [];
+
+        for (const udf of parseProtoFields(udBytes) ?? []) {
+            if (udf.field === 9 && udf.varint !== undefined) {
+                vipBitflag = udf.varint;
+            }
+            else if (udf.field === 10 && udf.varint !== undefined) {
+                faceMaskId = Number(udf.varint);
+            }
+            else if (udf.field === 2 && udf.bytes) {
+                for (const npf of parseProtoFields(udf.bytes) ?? []) {
+                    if (npf.field === 1 && npf.varint !== undefined) {
+                        itemId = Number(npf.varint);
+                    }
+                    else if (npf.field === 2 && npf.varint !== undefined) {
+                        vipTypeId = Number(npf.varint);
+                    }
+                    else if (npf.field === 3 && npf.varint !== undefined) {
+                        isGray = npf.varint !== 0n;
+                    }
+                    else if (npf.field === 5 && npf.varint !== undefined) {
+                        pendantId = Number(npf.varint);
+                    }
+                    else if (npf.field === 6 && npf.varint !== undefined) {
+                        type = Number(npf.varint);
+                    }
+                    else if (npf.field === 7 && npf.varint !== undefined) {
+                        content.push(Number(npf.varint));
+                    }
+                    else if (npf.field === 7 && npf.bytes) {
+                        content.push(...readPackedVarints(npf.bytes));
+                    }
+                    else if (npf.field === 8 && npf.varint !== undefined) {
+                        fgId = Number(npf.varint);
+                    }
+                }
+            }
+        }
+
+        out.set(uin, {
+            uin: BigInt(uin),
+            vipBitflag,
+            splendid: {
+                isSplendidFace: false,
+                faceItemId: 0n,
+                cardItemId: 0n,
+                avatarType: 0,
+                nvalue: 0n,
+                isGray,
+            },
+            nameplate: {
+                itemId,
+                vipTypeId,
+                pendantId,
+                type,
+                content,
+                fgId,
+            },
+            colourNick: { itemId: 0, isClose: false },
+            addon: { itemId: 0, isClose: false },
+            appIconId: 0,
+            loveChatFrameId: 0,
+            loveGroupId: 0,
+            faceMaskId,
+            bigBadgeId: 0,
+            numberItems: [],
+        });
+    }
+    return out;
+}
+
+function computeVasBadgeFingerprint(
+    vas?: UserVasInfo,
+    dialogue?: MemberDialogueFlags,
+): string {
+    if (!vas && !dialogue) {
+        return "";
+    }
+    const extId = dialogue ? dialogue.extendNameplateId : (vas?.extendNameplateId ?? 0);
+    const starFlag = dialogue ? dialogue.vipStarFlag : (vas?.vipStartFlag ?? 0);
+    const dataFlag = dialogue ? dialogue.vipDataFlag : (vas?.vipDataFlag ?? 0);
+    const diyIds = dialogue?.diyNameplateIds.length
+        ? dialogue.diyNameplateIds
+        : (vas?.diyNameplateIds ?? []);
+    const privSig = (vas?.privilegeIcon?.openIconList ?? [])
+        .map(p => `${p.type}:${p.level}:${p.deluxeIconUrl || p.iconUrl || ""}`)
+        .join(",");
+    return [
+        vas?.vipFlag ? 1 : 0,
+        vas?.yearVipFlag ? 1 : 0,
+        vas?.svipFlag ? 1 : 0,
+        vas?.vipLevel ?? 0,
+        vas?.bigClub ? 1 : 0,
+        vas?.bigClubLevel ?? 0,
+        vas?.nameplateVipType ?? 0,
+        vas?.grayNameplateFlag ?? 0,
+        vas?.superVipTemplateId ?? 0,
+        extId,
+        starFlag,
+        dataFlag,
+        diyIds.join(","),
+        privSig,
+    ].join("|");
 }
 
 /**
@@ -579,7 +912,9 @@ export class GroupBadgesFeature implements MainFeature {
     private env!: MainFeatureEnv;
     private disposed = false;
     private sweepTimer: ReturnType<typeof setInterval> | null = null;
+    private invalidateTimer: ReturnType<typeof setTimeout> | null = null;
     private bridgeHandlerId: number | null = null;
+    private readonly eventIds: number[] = [];
 
     private readonly honorCache = new Map<string, GroupHonorCacheEntry>();
     private readonly honorInFlight = new Map<string, Promise<void>>();
@@ -592,6 +927,12 @@ export class GroupBadgesFeature implements MainFeature {
     private readonly vasWaiters: Array<() => void> = [];
     private readonly assetDirCache = new Map<string, CachedAssetEntry>();
     private readonly assetInFlight = new Map<string, Promise<string>>();
+    private readonly uidToUin = new Map<string, string>();
+
+    private readonly pendingInvalidateVasUins = new Set<string>();
+    private readonly pendingInvalidateVasUids = new Set<string>();
+    private readonly pendingInvalidateHonorGroups = new Set<string>();
+    private pendingInvalidateForce = false;
 
     init(env: MainFeatureEnv): void {
         this.env = env;
@@ -600,12 +941,21 @@ export class GroupBadgesFeature implements MainFeature {
         this.sweepTimer = setInterval(() => this.pruneExpiredCaches(Date.now()), SWEEP_INTERVAL_MS);
         this.sweepTimer.unref?.();
 
+        env.ctx.bridge.createStream(BRIDGE_STREAM.GROUP_BADGES_INVALIDATED, {
+            exposure: "renderer",
+            capacity: 32,
+            maxBatchSize: 8,
+            overflow: "dropOldest",
+        });
+
         this.bridgeHandlerId = env.ctx.bridge.handle(
             BRIDGE_RPC.BATCH_GET_GROUP_MEMBER_BADGES,
             async (req: BatchGetGroupMemberBadgesRequest): Promise<BatchGetGroupMemberBadgesResult> =>
                 this.handleBatchGet(req),
             { exposure: "renderer" },
         );
+
+        this.registerRealtimeMonitors();
     }
 
     dispose(): void {
@@ -614,6 +964,16 @@ export class GroupBadgesFeature implements MainFeature {
             clearInterval(this.sweepTimer);
             this.sweepTimer = null;
         }
+        if (this.invalidateTimer) {
+            clearTimeout(this.invalidateTimer);
+            this.invalidateTimer = null;
+        }
+        for (const id of this.eventIds.splice(0)) {
+            try {
+                this.env.ctx.events.off(id);
+            }
+            catch {}
+        }
         if (this.bridgeHandlerId !== null) {
             try {
                 this.env.ctx.bridge.unhandle(this.bridgeHandlerId);
@@ -621,6 +981,10 @@ export class GroupBadgesFeature implements MainFeature {
             catch {}
             this.bridgeHandlerId = null;
         }
+        try {
+            this.env.ctx.bridge.closeStream(BRIDGE_STREAM.GROUP_BADGES_INVALIDATED);
+        }
+        catch {}
         this.honorCache.clear();
         this.honorInFlight.clear();
         this.groupSwitchCache.clear();
@@ -632,6 +996,213 @@ export class GroupBadgesFeature implements MainFeature {
         }
         this.assetDirCache.clear();
         this.assetInFlight.clear();
+        this.uidToUin.clear();
+        this.pendingInvalidateVasUins.clear();
+        this.pendingInvalidateVasUids.clear();
+        this.pendingInvalidateHonorGroups.clear();
+        this.pendingInvalidateForce = false;
+    }
+
+    private rememberUidUin(uid: string, uin: string): void {
+        if (!uid || !uin || this.disposed) {
+            return;
+        }
+        this.setBounded(this.uidToUin, uid, uin, MAX_UID_UIN_ENTRIES);
+    }
+
+    private registerRealtimeMonitors(): void {
+        const ctx = this.env.ctx;
+        const bind = (fn: () => number, label: string): void => {
+            try {
+                this.eventIds.push(fn());
+            }
+            catch (err) {
+                ctx.logger.debug(`GroupBadges ${label} monitor unavailable: ${String(err)}`);
+            }
+        };
+
+        // 1) 旁路监听 MsgPush 0x210/0x27 (op_type=20, key=27375 等 VAS 字段变更推送)
+        bind(
+            () => ctx.events.monitor("clovernt:packet-recv", packet => {
+                this.handlePacketRecv(packet);
+            }),
+            "packet-recv",
+        );
+
+        // 2) QQNT VasClubService 检测到 vipDataFlag 递增（修改铭牌/勋章/装扮后触发）
+        bind(
+            () => ctx.events.monitor("clovernt:vas-vip-data-change", ev => {
+                this.handleVasVipDataChange(ev);
+            }),
+            "vas-vip-data-change",
+        );
+
+        // 3) QQNT ProfileService 完成 0xfe1_2 资料拉取后的回调（仅对已缓存且字段真实变化的用户生效）
+        bind(
+            () => ctx.events.monitor("clovernt:vas-profile-change", ev => {
+                this.handleVasProfileChange(ev);
+            }),
+            "vas-profile-change",
+        );
+
+        // 4) 群荣誉（龙王 / 群聊火花等）变更事件
+        bind(
+            () => ctx.events.monitor("clovernt:group-honor-change", ev => {
+                this.handleGroupHonorChange(ev);
+            }),
+            "group-honor-change",
+        );
+    }
+
+    private handlePacketRecv(packet: Readonly<Packet>): void {
+        if (this.disposed || packet.command !== OLPUSH_CMD || !packet.body?.length) {
+            return;
+        }
+        const hits = parseVasProfilePushPacket(packet.body);
+        if (hits.length === 0) {
+            return;
+        }
+        for (const hit of hits) {
+            const resolvedUin = hit.uin || this.uidToUin.get(hit.uid) || "";
+            if (resolvedUin) {
+                this.rememberUidUin(hit.uid, resolvedUin);
+                this.vasCache.delete(resolvedUin);
+            }
+            this.queueInvalidation({
+                vasUin: resolvedUin,
+                vasUid: hit.uid,
+                forceRefresh: true,
+            });
+            this.env.ctx.logger.debug(
+                `GroupBadges captured 0x210/0x27 VAS push: uid=${hit.uid} uin=${resolvedUin || "?"}`
+                + (hit.dialogue
+                    ? ` vipDataFlag=${hit.dialogue.vipDataFlag} vipStarFlag=${hit.dialogue.vipStarFlag} ext=${hit.dialogue.extendNameplateId} aioSwitch=${hit.dialogue.aioBadgeShowSwitch}`
+                    : ""),
+            );
+        }
+    }
+
+    private handleVasVipDataChange(ev: Readonly<VasVipDataChangedEvent>): void {
+        if (this.disposed) {
+            return;
+        }
+        const uin = normalizeNumericId(ev?.uin);
+        if (!uin) {
+            return;
+        }
+        this.vasCache.delete(uin);
+        this.queueInvalidation({ vasUin: uin, forceRefresh: true });
+        this.env.ctx.logger.debug(`GroupBadges captured vas-vip-data-change: uin=${uin}`);
+    }
+
+    private handleVasProfileChange(ev: Readonly<VasProfileChangedEvent>): void {
+        if (this.disposed) {
+            return;
+        }
+        const vas = ev?.vasInfo;
+        if (!vas) {
+            return;
+        }
+        const uid = normalizeUid(vas.uid);
+        const uin = normalizeNumericId(vas.uin) || (uid ? this.uidToUin.get(uid) ?? "" : "");
+        if (uid && uin) {
+            this.rememberUidUin(uid, uin);
+        }
+        if (!uin) {
+            return;
+        }
+        const cached = this.vasCache.get(uin);
+        if (!cached) {
+            return;
+        }
+        const prevFp = computeVasBadgeFingerprint(cached.vas, cached.dialogue);
+        const nextFp = computeVasBadgeFingerprint(vas, undefined);
+        if (prevFp === nextFp) {
+            return;
+        }
+        this.vasCache.delete(uin);
+        this.queueInvalidation({ vasUin: uin, vasUid: uid, forceRefresh: true });
+        this.env.ctx.logger.debug(`GroupBadges captured vas-profile-change: uin=${uin}`);
+    }
+
+    private handleGroupHonorChange(ev: Readonly<GroupHonorChangeEvent>): void {
+        if (this.disposed) {
+            return;
+        }
+        const groupId = normalizeNumericId(ev?.groupId);
+        if (!groupId) {
+            return;
+        }
+        this.honorCache.delete(groupId);
+        this.queueInvalidation({ honorGroupId: groupId, forceRefresh: true });
+        this.env.ctx.logger.debug(`GroupBadges captured group-honor-change: groupId=${groupId}`);
+    }
+
+    private queueInvalidation(opts: {
+        vasUin?: string;
+        vasUid?: string;
+        honorGroupId?: string;
+        forceRefresh?: boolean;
+    }): void {
+        if (this.disposed) {
+            return;
+        }
+        let added = false;
+        if (opts.vasUin && this.pendingInvalidateVasUins.size < 64) {
+            this.pendingInvalidateVasUins.add(opts.vasUin);
+            added = true;
+        }
+        if (opts.vasUid && this.pendingInvalidateVasUids.size < 64) {
+            this.pendingInvalidateVasUids.add(opts.vasUid);
+            added = true;
+        }
+        if (opts.honorGroupId && this.pendingInvalidateHonorGroups.size < 24) {
+            this.pendingInvalidateHonorGroups.add(opts.honorGroupId);
+            added = true;
+        }
+        if (!added) {
+            return;
+        }
+        if (opts.forceRefresh) {
+            this.pendingInvalidateForce = true;
+        }
+        if (this.invalidateTimer) {
+            clearTimeout(this.invalidateTimer);
+        }
+        this.invalidateTimer = setTimeout(() => {
+            this.invalidateTimer = null;
+            this.flushInvalidationQueue();
+        }, INVALIDATE_DEBOUNCE_MS);
+        this.invalidateTimer.unref?.();
+    }
+
+    private flushInvalidationQueue(): void {
+        if (this.disposed) {
+            return;
+        }
+        const vasUins = [...this.pendingInvalidateVasUins];
+        const vasUids = [...this.pendingInvalidateVasUids];
+        const honorGroupIds = [...this.pendingInvalidateHonorGroups];
+        const forceRefresh = this.pendingInvalidateForce;
+
+        this.pendingInvalidateVasUins.clear();
+        this.pendingInvalidateVasUids.clear();
+        this.pendingInvalidateHonorGroups.clear();
+        this.pendingInvalidateForce = false;
+
+        if (vasUins.length === 0 && vasUids.length === 0 && honorGroupIds.length === 0) {
+            return;
+        }
+        const payload: GroupBadgesInvalidatedEvent = {
+            ...(vasUins.length > 0 ? { vasUins } : {}),
+            ...(vasUids.length > 0 ? { vasUids } : {}),
+            ...(honorGroupIds.length > 0 ? { honorGroupIds } : {}),
+            forceRefresh,
+        };
+        try {
+            this.env.ctx.bridge.pushStream(BRIDGE_STREAM.GROUP_BADGES_INVALIDATED, payload);
+        }
+        catch {}
     }
 
     private async withGlobalVasSlot<T>(fn: () => Promise<T>): Promise<T> {
@@ -653,8 +1224,12 @@ export class GroupBadgesFeature implements MainFeature {
         }
     }
 
-    private fetchSingleUserVas(target: MemberQueryItem): Promise<UserVasInfo | undefined> {
-        const existing = this.vasSingleInFlight.get(target.uin);
+    private fetchSingleUserVas(
+        target: MemberQueryItem,
+        forceRefresh: boolean,
+    ): Promise<UserVasInfo | undefined> {
+        const flightKey = `${forceRefresh ? "F:" : "C:"}${target.uin}`;
+        const existing = this.vasSingleInFlight.get(flightKey);
         if (existing) {
             return existing;
         }
@@ -663,15 +1238,15 @@ export class GroupBadgesFeature implements MainFeature {
                 return undefined;
             }
             const rawPromise = target.uid
-                ? this.env.ctx.nt.vas.getUserVasInfoByUid(target.uid, false)
-                : this.env.ctx.nt.vas.getUserVasInfo(target.uin, false);
+                ? this.env.ctx.nt.vas.getUserVasInfoByUid(target.uid, forceRefresh)
+                : this.env.ctx.nt.vas.getUserVasInfo(target.uin, forceRefresh);
             return withTimeout<UserVasInfo | undefined>(rawPromise, KERNEL_CALL_TIMEOUT_MS, undefined);
         }).finally(() => {
-            if (this.vasSingleInFlight.get(target.uin) === task) {
-                this.vasSingleInFlight.delete(target.uin);
+            if (this.vasSingleInFlight.get(flightKey) === task) {
+                this.vasSingleInFlight.delete(flightKey);
             }
         });
-        this.vasSingleInFlight.set(target.uin, task);
+        this.vasSingleInFlight.set(flightKey, task);
         return task;
     }
 
@@ -902,8 +1477,30 @@ export class GroupBadgesFeature implements MainFeature {
         const dialogueByUid = new Map<string, MemberDialogueFlags>();
 
         const vipTask = (async (): Promise<void> => {
+            const targetUins = missing.map(m => m.uin);
+            if (forceRefresh) {
+                // 强制刷新时直连 SsoGetUserData，避免 QQNT VasClubService.getUserData 本地缓存尚未同步导致读到旧铭牌
+                const ssoRsp = await withTimeout<Uint8Array | null>(
+                    this.env.ctx.nt.system.sendMsfRequest(
+                        VIPDATA_SSO_CMD,
+                        encodeVipDataSsoGetUserDataReq(targetUins),
+                        OIDB_TIMEOUT_MS,
+                    ),
+                    OIDB_TIMEOUT_MS + 500,
+                    null,
+                );
+                if (ssoRsp && ssoRsp.length > 0) {
+                    for (const [u, item] of decodeVipDataSsoGetUserDataRsp(ssoRsp).entries()) {
+                        vipMap.set(u, item);
+                    }
+                }
+            }
+            const remainingUins = targetUins.filter(u => !vipMap.has(u));
+            if (remainingUins.length === 0) {
+                return;
+            }
             const list = await withTimeout<VasVipUserData[]>(
-                this.env.ctx.nt.vas.getBatchVipUserData(missing.map(m => m.uin)),
+                this.env.ctx.nt.vas.getBatchVipUserData(remainingUins),
                 KERNEL_CALL_TIMEOUT_MS,
                 [],
             );
@@ -950,7 +1547,7 @@ export class GroupBadgesFeature implements MainFeature {
         // 经由全局并发闸门 + 按 UIN 在途去重拉取 VAS 资料，防止快速滚动多批叠加压垮内核
         const vasTask = Promise.all(
             missing.map(async target => {
-                const info = await this.fetchSingleUserVas(target);
+                const info = await this.fetchSingleUserVas(target, forceRefresh);
                 if (info) {
                     vasMap.set(target.uin, info);
                 }
@@ -1272,6 +1869,11 @@ export class GroupBadgesFeature implements MainFeature {
             .map(([uin, uid]) => ({ uin, uid }));
         if (members.length === 0) {
             return { ok: true, groupId, profiles: {} };
+        }
+        for (const m of members) {
+            if (m.uid) {
+                this.rememberUidUin(m.uid, m.uin);
+            }
         }
 
         const wantHonor = Boolean(req.wantHonor);

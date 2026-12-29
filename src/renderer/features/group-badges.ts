@@ -2,13 +2,14 @@ import type { CloverStyleHandle } from "clover:renderer";
 import type {
     GroupBadgeIconItem,
     GroupBadgesConfig,
+    GroupBadgesInvalidatedEvent,
     GroupMemberBadgeProfile,
     SiToolsConfig,
 } from "../../shared";
 import type { RendererFeature } from "./types";
 
 import { chat, dom } from "clover:renderer";
-import { DEFAULT_CONFIG, normalizeNumericId } from "../../shared";
+import { DEFAULT_CONFIG, normalizeNumericId, normalizeUid } from "../../shared";
 import { rendererLog, siToolsApi } from "../bridge-client";
 import { observeChatMessages } from "../utils/message-observer";
 
@@ -190,6 +191,7 @@ export class GroupBadgesRendererFeature implements RendererFeature {
     private lifecycleGen = 0;
     private styleHandle: CloverStyleHandle | null = null;
     private stopObserve: (() => void) | null = null;
+    private unsubInvalidated: (() => void) | null = null;
     private viewObserver: IntersectionObserver | null = null;
     private onVisibilityChange: (() => void) | null = null;
 
@@ -198,6 +200,14 @@ export class GroupBadgesRendererFeature implements RendererFeature {
     private readonly rowsByKey = new Map<string, Set<TrackedRow>>();
     private readonly groupCaches = new Map<string, Map<string, CachedMemberEntry>>();
     private readonly pendingByGroup = new Map<string, Map<string, string>>();
+    private readonly pendingForcedByGroup = new Map<
+        string,
+        Map<string, { uid: string; vas: boolean; honor: boolean }>
+    >();
+    private readonly deferredForce = new Map<
+        string,
+        { groupId: string; uin: string; uid: string; vas: boolean; honor: boolean }
+    >();
     private readonly inFlightKeys = new Set<string>();
     private readonly failedUrls = new Set<string>();
     private readonly failedGroupUntil = new Map<string, number>();
@@ -328,6 +338,22 @@ export class GroupBadgesRendererFeature implements RendererFeature {
         this.stopObserve = observeChatMessages({
             onEnter: ctx => this.handleMessageEnter(ctx.el, ctx.message),
         });
+
+        const subGen = this.lifecycleGen;
+        void siToolsApi.subscribeGroupBadgesInvalidated(ev => {
+            this.handleInvalidatedEvent(ev);
+        }).then(unsub => {
+            if (this.disposed || subGen !== this.lifecycleGen) {
+                try {
+                    unsub();
+                }
+                catch {}
+                return;
+            }
+            this.unsubInvalidated = unsub;
+        }).catch(err => {
+            rendererLog.debug(`subscribeGroupBadgesInvalidated failed: ${String(err)}`);
+        });
     }
 
     private stopObserving(): void {
@@ -337,8 +363,19 @@ export class GroupBadgesRendererFeature implements RendererFeature {
             this.flushTimer = 0;
         }
         this.pendingByGroup.clear();
+        this.pendingForcedByGroup.clear();
+        this.deferredForce.clear();
         this.inFlightKeys.clear();
         this.failedGroupUntil.clear();
+
+        if (this.unsubInvalidated) {
+            const unsub = this.unsubInvalidated;
+            this.unsubInvalidated = null;
+            try {
+                unsub();
+            }
+            catch {}
+        }
 
         this.stopObserve?.();
         this.stopObserve = null;
@@ -668,6 +705,122 @@ export class GroupBadgesRendererFeature implements RendererFeature {
         }
     }
 
+    private handleInvalidatedEvent(ev: GroupBadgesInvalidatedEvent): void {
+        if (this.disposed || !hasAnyDisplayFeature(this.config)) {
+            return;
+        }
+        const vasUins = new Set(
+            (ev.vasUins ?? []).map(u => normalizeNumericId(u)).filter(Boolean),
+        );
+        const vasUids = new Set(
+            (ev.vasUids ?? []).map(u => normalizeUid(u)).filter(Boolean),
+        );
+        const honorGroups = new Set(
+            (ev.honorGroupIds ?? []).map(g => normalizeNumericId(g)).filter(Boolean),
+        );
+        if (vasUins.size === 0 && vasUids.size === 0 && honorGroups.size === 0) {
+            return;
+        }
+
+        const force = ev.forceRefresh !== false;
+
+        if (vasUins.size > 0 || vasUids.size > 0) {
+            for (const [groupId, groupMap] of this.groupCaches.entries()) {
+                for (const [uin, entry] of groupMap.entries()) {
+                    const uid = entry.profile.uid ? normalizeUid(entry.profile.uid) : "";
+                    if (vasUins.has(uin) || (uid && vasUids.has(uid))) {
+                        entry.vipWornMode = null;
+                        entry.hasPrivileges = false;
+                        this.failedGroupUntil.delete(groupId);
+                    }
+                }
+            }
+        }
+
+        if (honorGroups.size > 0) {
+            for (const groupId of honorGroups) {
+                this.failedGroupUntil.delete(groupId);
+                const groupMap = this.groupCaches.get(groupId);
+                if (groupMap) {
+                    for (const entry of groupMap.values()) {
+                        entry.honorRichMode = null;
+                    }
+                }
+            }
+        }
+
+        const wantVas = Boolean(
+            this.config.vipNameplate || this.config.svipRedName || this.config.privilegeIcons,
+        );
+        const wantHonor = Boolean(this.config.groupHonor);
+
+        for (const row of [...this.allRows]) {
+            if (row.disposed) {
+                continue;
+            }
+            if (!this.syncRowIdentity(row)) {
+                continue;
+            }
+            if (row.isSelf && !this.config.showOnSelfMessages) {
+                continue;
+            }
+            const rowUid = row.uid ? normalizeUid(row.uid) : "";
+            const vasHit = wantVas && (vasUins.has(row.uin) || (Boolean(rowUid) && vasUids.has(rowUid)));
+            const honorHit = wantHonor && honorGroups.has(row.groupId);
+            if (!vasHit && !honorHit) {
+                continue;
+            }
+            this.failedGroupUntil.delete(row.groupId);
+            if (force) {
+                this.enqueueForcedMember(row.groupId, row.uin, row.uid, vasHit, honorHit);
+            }
+            else {
+                this.enqueueMember(row.groupId, row.uin, row.uid);
+            }
+        }
+    }
+
+    private enqueueForcedMember(
+        groupId: string,
+        uin: string,
+        uid: string,
+        vas: boolean,
+        honor: boolean,
+    ): void {
+        if (!vas && !honor) {
+            return;
+        }
+        const flightKey = makeRowKey(groupId, uin);
+        if (this.inFlightKeys.has(flightKey)) {
+            const prev = this.deferredForce.get(flightKey);
+            this.deferredForce.set(flightKey, {
+                groupId,
+                uin,
+                uid: uid || prev?.uid || "",
+                vas: vas || Boolean(prev?.vas),
+                honor: honor || Boolean(prev?.honor),
+            });
+            return;
+        }
+        let groupMap = this.pendingForcedByGroup.get(groupId);
+        if (!groupMap) {
+            groupMap = new Map();
+            this.pendingForcedByGroup.set(groupId, groupMap);
+        }
+        const prev = groupMap.get(uin);
+        groupMap.set(uin, {
+            uid: uid || prev?.uid || "",
+            vas: vas || Boolean(prev?.vas),
+            honor: honor || Boolean(prev?.honor),
+        });
+        if (!this.flushTimer) {
+            this.flushTimer = window.setTimeout(() => {
+                this.flushTimer = 0;
+                this.flushPendingQueues();
+            }, BATCH_DEBOUNCE_MS);
+        }
+    }
+
     private enqueueMember(groupId: string, uin: string, uid: string): void {
         const blockedUntil = this.failedGroupUntil.get(groupId);
         if (blockedUntil !== undefined) {
@@ -709,19 +862,94 @@ export class GroupBadgesRendererFeature implements RendererFeature {
     private flushPendingQueues(): void {
         if (this.disposed || !hasAnyDisplayFeature(this.config)) {
             this.pendingByGroup.clear();
+            this.pendingForcedByGroup.clear();
             return;
         }
         const gen = this.lifecycleGen;
+        const forcedEntries = [...this.pendingForcedByGroup.entries()];
+        this.pendingForcedByGroup.clear();
         const entries = [...this.pendingByGroup.entries()];
         this.pendingByGroup.clear();
 
-        const flags = {
+        const baseFlags = {
             wantHonor: this.config.groupHonor,
             preferRichHonorIcon: this.config.preferRichHonorIcon,
             wantVip: this.config.vipNameplate || this.config.svipRedName,
             onlyWornVipBadges: this.config.onlyWornVipBadges,
             wantPrivileges: this.config.privilegeIcons,
         };
+
+        // 优先派发实时失效触发的强制刷新，按 VAS / 群荣誉精准拆分避免冗余拉取
+        for (const [groupId, forcedMap] of forcedEntries) {
+            const vasOnly: Array<{ uin: string; uid?: string }> = [];
+            const vasOnlyKeys: string[] = [];
+            const honorOnly: Array<{ uin: string; uid?: string }> = [];
+            const honorOnlyKeys: string[] = [];
+            const both: Array<{ uin: string; uid?: string }> = [];
+            const bothKeys: string[] = [];
+
+            for (const [uin, spec] of forcedMap.entries()) {
+                const flightKey = makeRowKey(groupId, uin);
+                if (this.inFlightKeys.has(flightKey)) {
+                    this.deferredForce.set(flightKey, {
+                        groupId,
+                        uin,
+                        uid: spec.uid,
+                        vas: spec.vas,
+                        honor: spec.honor,
+                    });
+                    continue;
+                }
+                this.inFlightKeys.add(flightKey);
+                const item = spec.uid ? { uin, uid: spec.uid } : { uin };
+                if (spec.vas && spec.honor) {
+                    both.push(item);
+                    bothKeys.push(flightKey);
+                }
+                else if (spec.vas) {
+                    vasOnly.push(item);
+                    vasOnlyKeys.push(flightKey);
+                }
+                else if (spec.honor) {
+                    honorOnly.push(item);
+                    honorOnlyKeys.push(flightKey);
+                }
+            }
+
+            const dispatchForced = (
+                list: Array<{ uin: string; uid?: string }>,
+                keys: string[],
+                flags: typeof baseFlags,
+            ): void => {
+                for (let offset = 0; offset < list.length; offset += 80) {
+                    void this.fetchChunk(
+                        groupId,
+                        list.slice(offset, offset + 80),
+                        keys.slice(offset, offset + 80),
+                        flags,
+                        gen,
+                        true,
+                    );
+                }
+            };
+
+            if (vasOnly.length > 0) {
+                dispatchForced(vasOnly, vasOnlyKeys, {
+                    ...baseFlags,
+                    wantHonor: false,
+                });
+            }
+            if (honorOnly.length > 0) {
+                dispatchForced(honorOnly, honorOnlyKeys, {
+                    ...baseFlags,
+                    wantVip: false,
+                    wantPrivileges: false,
+                });
+            }
+            if (both.length > 0) {
+                dispatchForced(both, bothKeys, baseFlags);
+            }
+        }
 
         for (const [groupId, memberMap] of entries) {
             const members: Array<{ uin: string; uid?: string }> = [];
@@ -744,7 +972,7 @@ export class GroupBadgesRendererFeature implements RendererFeature {
             for (let offset = 0; offset < members.length; offset += 80) {
                 const chunk = members.slice(offset, offset + 80);
                 const chunkFlightKeys = flightKeys.slice(offset, offset + 80);
-                void this.fetchChunk(groupId, chunk, chunkFlightKeys, flags, gen);
+                void this.fetchChunk(groupId, chunk, chunkFlightKeys, baseFlags, gen, false);
             }
         }
     }
@@ -761,6 +989,7 @@ export class GroupBadgesRendererFeature implements RendererFeature {
             wantPrivileges: boolean;
         },
         gen: number,
+        forceRefresh: boolean,
     ): Promise<void> {
         try {
             const res = await siToolsApi.batchGetGroupMemberBadges({
@@ -771,6 +1000,7 @@ export class GroupBadgesRendererFeature implements RendererFeature {
                 wantVip: flags.wantVip,
                 onlyWornVipBadges: flags.onlyWornVipBadges,
                 wantPrivileges: flags.wantPrivileges,
+                ...(forceRefresh ? { forceRefresh: true } : {}),
             });
             if (this.disposed || gen !== this.lifecycleGen) {
                 return;
@@ -825,6 +1055,19 @@ export class GroupBadgesRendererFeature implements RendererFeature {
         finally {
             for (const key of flightKeys) {
                 this.inFlightKeys.delete(key);
+                const deferred = this.deferredForce.get(key);
+                if (deferred) {
+                    this.deferredForce.delete(key);
+                    if (!this.disposed && gen === this.lifecycleGen) {
+                        this.enqueueForcedMember(
+                            deferred.groupId,
+                            deferred.uin,
+                            deferred.uid,
+                            deferred.vas,
+                            deferred.honor,
+                        );
+                    }
+                }
             }
         }
     }
