@@ -14,7 +14,7 @@ const runtimeExternals: (string | RegExp)[] = [
 ];
 
 mkdirSync(outDir, { recursive: true });
-for (const stale of ["main.js", "preload.js", "renderer.js", "clover.json", "silk.wasm", "assets"]) {
+for (const stale of ["main.js", "preload.js", "renderer.js", "chunks", "clover.json", "silk.wasm", "assets"]) {
     rmSync(`${outDir}/${stale}`, { recursive: true, force: true });
 }
 
@@ -40,6 +40,11 @@ export default defineConfig([
         format: ["esm"],
         platform: "browser",
         target: "es2022",
+        minify: true,
+        splitting: true,
+        esbuildOptions(options) {
+            options.chunkNames = "chunks/[name]-[hash]";
+        },
         external: runtimeExternals,
         noExternal: [
             "@esotericsoftware/spine-webgl",

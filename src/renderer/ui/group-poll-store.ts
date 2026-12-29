@@ -41,6 +41,16 @@ const detailCache = new Map<string, CacheEntry>();
 const inflightRequests = new Map<string, Promise<GetGroupPollDetailResult>>();
 const subscribers = new Map<string, Set<(detail: GroupPollDetail) => void>>();
 
+/** 卸载渲染器插件时彻底清空模块级缓存，避免旧 ESM 模块被 Blink Modulator 滞留时连带持有投票数据与回调 */
+export function clearGroupPollStore(): void {
+    detailCache.clear();
+    inflightRequests.clear();
+    for (const set of subscribers.values()) {
+        set.clear();
+    }
+    subscribers.clear();
+}
+
 function isRecord(value: unknown): value is Record<string, unknown> {
     return typeof value === "object" && value !== null && !Array.isArray(value);
 }

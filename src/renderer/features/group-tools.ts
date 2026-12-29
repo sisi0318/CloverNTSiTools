@@ -1,5 +1,9 @@
 import type { Cleanup, CloverMenuItem } from "clover:renderer";
 import type { GroupToolsConfig, SiToolsConfig } from "../../shared";
+import type { GroupDataCenterDialog } from "../ui/group-data-center-dialog";
+import type { GroupInactiveDialog } from "../ui/group-inactive-dialog";
+import type { GroupPollCreateDialog } from "../ui/group-poll-create-dialog";
+import type { UniversalBlacklistDialog } from "../ui/universal-blacklist-dialog";
 import type { RendererFeature } from "./types";
 
 import { chat, ui } from "clover:renderer";
@@ -9,17 +13,13 @@ import {
     extractAvatarTargetFromMemberElement,
     extractAvatarTargetFromMessage,
 } from "../ui/avatar-target";
-import { GroupDataCenterDialog } from "../ui/group-data-center-dialog";
 import { GroupHeaderOverlayController } from "../ui/group-header-overlay";
-import { GroupInactiveDialog } from "../ui/group-inactive-dialog";
-import { GroupPollCreateDialog } from "../ui/group-poll-create-dialog";
 import { ToolbarGroupToolsPopoverController } from "../ui/group-tools-popover";
 import {
     acquireMessageContextTargetTracker,
     isActualMessageBubbleTarget,
     resolveFullMessageRecord,
 } from "../ui/message-target";
-import { UniversalBlacklistDialog } from "../ui/universal-blacklist-dialog";
 
 const SET_TODO_MENU_ID = "clovernt-sitools:group-set-todo";
 const SET_ESSENCE_MENU_ID = "clovernt-sitools:group-set-essence";
@@ -40,11 +40,16 @@ export class GroupToolsRendererFeature implements RendererFeature {
     private config: GroupToolsConfig = structuredClone(DEFAULT_CONFIG.groupTools);
     private ownedGroups = new Set<string>();
     private selfUin = "";
+    private disposed = false;
     private readonly headerOverlay = new GroupHeaderOverlayController();
-    private readonly dataCenterDialog = new GroupDataCenterDialog();
-    private readonly blacklistDialog = new UniversalBlacklistDialog();
-    private readonly createPollDialog = new GroupPollCreateDialog();
-    private readonly inactiveDialog = new GroupInactiveDialog();
+    private dataCenterDialog: GroupDataCenterDialog | null = null;
+    private dataCenterDialogPromise: Promise<GroupDataCenterDialog | null> | null = null;
+    private blacklistDialog: UniversalBlacklistDialog | null = null;
+    private blacklistDialogPromise: Promise<UniversalBlacklistDialog | null> | null = null;
+    private createPollDialog: GroupPollCreateDialog | null = null;
+    private createPollDialogPromise: Promise<GroupPollCreateDialog | null> | null = null;
+    private inactiveDialog: GroupInactiveDialog | null = null;
+    private inactiveDialogPromise: Promise<GroupInactiveDialog | null> | null = null;
     private readonly popover = new ToolbarGroupToolsPopoverController(
         this.headerOverlay,
         {
@@ -54,19 +59,135 @@ export class GroupToolsRendererFeature implements RendererFeature {
             isGroupPollEnabled: () => this.config.enabled && this.config.groupPoll,
             isInactiveAuditEnabled: () => this.config.enabled && this.config.inactiveAudit,
             openDataCenter: initialGroupId => {
-                this.dataCenterDialog.open({ initialGroupId });
+                void this.ensureDataCenterDialog().then(dlg => {
+                    if (!this.disposed) {
+                        dlg?.open({ initialGroupId });
+                    }
+                });
             },
             openUniversalBlacklist: currentGroupId => {
-                this.blacklistDialog.open({ currentGroupId });
+                void this.ensureBlacklistDialog().then(dlg => {
+                    if (!this.disposed) {
+                        dlg?.open({ currentGroupId });
+                    }
+                });
             },
             openCreatePoll: currentGroupId => {
-                this.createPollDialog.open(currentGroupId);
+                void this.ensureCreatePollDialog().then(dlg => {
+                    if (!this.disposed) {
+                        dlg?.open(currentGroupId);
+                    }
+                });
             },
             openInactiveAudit: currentGroupId => {
-                this.inactiveDialog.open(currentGroupId || "");
+                void this.ensureInactiveDialog().then(dlg => {
+                    if (!this.disposed) {
+                        dlg?.open(currentGroupId || "");
+                    }
+                });
             },
         },
     );
+
+    private ensureDataCenterDialog(): Promise<GroupDataCenterDialog | null> {
+        if (this.disposed) {
+            return Promise.resolve(null);
+        }
+        if (this.dataCenterDialog) {
+            return Promise.resolve(this.dataCenterDialog);
+        }
+        if (!this.dataCenterDialogPromise) {
+            this.dataCenterDialogPromise = import("../ui/group-data-center-dialog")
+                .then(({ GroupDataCenterDialog: Ctor }) => {
+                    this.dataCenterDialogPromise = null;
+                    if (this.disposed) {
+                        return null;
+                    }
+                    this.dataCenterDialog = new Ctor();
+                    return this.dataCenterDialog;
+                })
+                .catch(() => {
+                    this.dataCenterDialogPromise = null;
+                    return null;
+                });
+        }
+        return this.dataCenterDialogPromise;
+    }
+
+    private ensureBlacklistDialog(): Promise<UniversalBlacklistDialog | null> {
+        if (this.disposed) {
+            return Promise.resolve(null);
+        }
+        if (this.blacklistDialog) {
+            return Promise.resolve(this.blacklistDialog);
+        }
+        if (!this.blacklistDialogPromise) {
+            this.blacklistDialogPromise = import("../ui/universal-blacklist-dialog")
+                .then(({ UniversalBlacklistDialog: Ctor }) => {
+                    this.blacklistDialogPromise = null;
+                    if (this.disposed) {
+                        return null;
+                    }
+                    this.blacklistDialog = new Ctor();
+                    return this.blacklistDialog;
+                })
+                .catch(() => {
+                    this.blacklistDialogPromise = null;
+                    return null;
+                });
+        }
+        return this.blacklistDialogPromise;
+    }
+
+    private ensureCreatePollDialog(): Promise<GroupPollCreateDialog | null> {
+        if (this.disposed) {
+            return Promise.resolve(null);
+        }
+        if (this.createPollDialog) {
+            return Promise.resolve(this.createPollDialog);
+        }
+        if (!this.createPollDialogPromise) {
+            this.createPollDialogPromise = import("../ui/group-poll-create-dialog")
+                .then(({ GroupPollCreateDialog: Ctor }) => {
+                    this.createPollDialogPromise = null;
+                    if (this.disposed) {
+                        return null;
+                    }
+                    this.createPollDialog = new Ctor();
+                    return this.createPollDialog;
+                })
+                .catch(() => {
+                    this.createPollDialogPromise = null;
+                    return null;
+                });
+        }
+        return this.createPollDialogPromise;
+    }
+
+    private ensureInactiveDialog(): Promise<GroupInactiveDialog | null> {
+        if (this.disposed) {
+            return Promise.resolve(null);
+        }
+        if (this.inactiveDialog) {
+            return Promise.resolve(this.inactiveDialog);
+        }
+        if (!this.inactiveDialogPromise) {
+            this.inactiveDialogPromise = import("../ui/group-inactive-dialog")
+                .then(({ GroupInactiveDialog: Ctor }) => {
+                    this.inactiveDialogPromise = null;
+                    if (this.disposed) {
+                        return null;
+                    }
+                    this.inactiveDialog = new Ctor();
+                    return this.inactiveDialog;
+                })
+                .catch(() => {
+                    this.inactiveDialogPromise = null;
+                    return null;
+                });
+        }
+        return this.inactiveDialogPromise;
+    }
 
     private stopMsgMenu: Cleanup | null = null;
     private stopAvatarMenu: Cleanup | null = null;
@@ -214,12 +335,16 @@ export class GroupToolsRendererFeature implements RendererFeature {
                     icon: BLACKLIST_MENU_ICON_SVG,
                     danger: true,
                     onClick: () => {
-                        this.blacklistDialog.open({
-                            currentGroupId,
-                            pendingAddTarget: {
-                                uin: targetUin,
-                                displayName,
-                            },
+                        void this.ensureBlacklistDialog().then(dlg => {
+                            if (!this.disposed) {
+                                dlg?.open({
+                                    currentGroupId,
+                                    pendingAddTarget: {
+                                        uin: targetUin,
+                                        displayName,
+                                    },
+                                });
+                            }
                         });
                     },
                 };
@@ -237,16 +362,25 @@ export class GroupToolsRendererFeature implements RendererFeature {
     }
 
     dispose(): void {
+        this.disposed = true;
+        this.dataCenterDialogPromise = null;
+        this.blacklistDialogPromise = null;
+        this.createPollDialogPromise = null;
+        this.inactiveDialogPromise = null;
         this.stopMsgMenu?.();
         this.stopMsgMenu = null;
         this.stopAvatarMenu?.();
         this.stopAvatarMenu = null;
         this.releaseContextTracker?.();
         this.releaseContextTracker = null;
-        this.dataCenterDialog.dispose();
-        this.blacklistDialog.dispose();
-        this.createPollDialog.dispose();
-        this.inactiveDialog.dispose();
+        this.dataCenterDialog?.dispose();
+        this.dataCenterDialog = null;
+        this.blacklistDialog?.dispose();
+        this.blacklistDialog = null;
+        this.createPollDialog?.dispose();
+        this.createPollDialog = null;
+        this.inactiveDialog?.dispose();
+        this.inactiveDialog = null;
         this.popover.dispose();
         this.headerOverlay.dispose();
     }
@@ -259,16 +393,16 @@ export class GroupToolsRendererFeature implements RendererFeature {
             floatingTodoBanner: enabled && this.config.floatingTodoBanner,
         });
         if (!enabled || !this.config.dataCenter) {
-            this.dataCenterDialog.close();
+            this.dataCenterDialog?.close();
         }
         if (!enabled || !this.config.universalBlacklist) {
-            this.blacklistDialog.close();
+            this.blacklistDialog?.close();
         }
         if (!enabled || !this.config.groupPoll) {
-            this.createPollDialog.close();
+            this.createPollDialog?.close();
         }
         if (!enabled || !this.config.inactiveAudit) {
-            this.inactiveDialog.close();
+            this.inactiveDialog?.close();
         }
     }
 }

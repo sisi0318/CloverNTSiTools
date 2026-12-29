@@ -112,8 +112,6 @@ function runStandaloneLocalSynthIdDetect(
         });
 }
 
-const PLUGIN_LOGO_SVG = `<svg viewBox="0 0 20 20" width="20" height="20" fill="none" xmlns="http://www.w3.org/2000/svg" aria-hidden="true"><path d="M10 2.6C11.9 2.6 13.4 4.1 13.4 6C13.4 7.7 12.1 9.1 10.5 9.4C10.8 7.8 12.2 6.6 13.9 6.6C15.8 6.6 17.4 8.1 17.4 10C17.4 11.9 15.8 13.4 13.9 13.4C12.2 13.4 10.8 12.2 10.5 10.6C12.1 10.9 13.4 12.3 13.4 14C13.4 15.9 11.9 17.4 10 17.4C8.1 17.4 6.6 15.9 6.6 14C6.6 12.3 7.9 10.9 9.5 10.6C9.2 12.2 7.8 13.4 6.1 13.4C4.2 13.4 2.6 11.9 2.6 10C2.6 8.1 4.2 6.6 6.1 6.6C7.8 6.6 9.2 7.8 9.5 9.4C7.9 9.1 6.6 7.7 6.6 6C6.6 4.1 8.1 2.6 10 2.6Z" stroke="currentColor" stroke-width="1.35" stroke-linejoin="round"/><circle cx="10" cy="10" r="1.7" fill="currentColor"/></svg>`;
-
 const SETTINGS_EXTRA_STYLE_ID = "clovernt-sitools-settings-extra-styles";
 const SETTINGS_EXTRA_CSS = `
 .sitools-ctx-cfg {
@@ -278,34 +276,33 @@ body.q-theme-tokens-dark .sitools-iv-chip:not(.is-active) {
 }
 `;
 
-export function registerSiToolsSettingsPage(): () => void {
+export function disposeSiToolsSettingsResources(): void {
+    disposeSynthIdDialogHost();
+    disposeDockManager();
+}
+
+export async function renderSiToolsSettingsPage(
+    container: HTMLElement,
+): Promise<() => void> {
     const styleHandle = dom.injectStyle(SETTINGS_EXTRA_CSS, {
         id: SETTINGS_EXTRA_STYLE_ID,
         kinds: ["setting", "main"],
     });
-    const unregister = ui.registerSettingsPage({
-        id: `${PLUGIN_NAME}:settings`,
-        plugin: PLUGIN_NAME,
-        title: PLUGIN_NAME,
-        description: "QQ 空间、手机卡片、群聊徽章、第三方看图、多平台预览与群工具",
-        icon: PLUGIN_LOGO_SVG,
-        placement: "panel",
-        order: 20,
-        async render(container) {
-            let disposed = false;
-            let cfg: SiToolsConfig;
-            try {
-                cfg = await siToolsApi.getConfig();
-            }
-            catch (err) {
-                rendererLog.error(`Failed to load settings config: ${String(err)}`);
-                cfg = structuredClone(DEFAULT_CONFIG);
-            }
-            if (!container.isConnected) {
-                return () => {
-                    disposed = true;
-                };
-            }
+    let disposed = false;
+    let cfg: SiToolsConfig;
+    try {
+        cfg = await siToolsApi.getConfig();
+    }
+    catch (err) {
+        rendererLog.error(`Failed to load settings config: ${String(err)}`);
+        cfg = structuredClone(DEFAULT_CONFIG);
+    }
+    if (!container.isConnected) {
+        styleHandle();
+        return () => {
+            disposed = true;
+        };
+    }
             let status: PluginStatus | null = null;
             let unsubConfig: (() => void) | null = null;
             const pokeSettingsDialog = new PokeSettingsDialog();
@@ -2739,13 +2736,6 @@ export function registerSiToolsSettingsPage(): () => void {
                 ghTokenDraft = "";
                 ghTestedToken = "";
                 synthIdJsonDraft = "";
+                styleHandle();
             };
-        },
-    });
-    return () => {
-        unregister();
-        styleHandle();
-        disposeSynthIdDialogHost();
-        disposeDockManager();
-    };
 }

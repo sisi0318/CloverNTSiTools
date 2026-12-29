@@ -16,12 +16,6 @@ import {
     isActualMessageBubbleTarget,
     resolveFullMessageRecord,
 } from "../ui/message-target";
-import {
-    closeSynthIdDialog,
-    disposeSynthIdDialogHost,
-    getSynthIdDialogGeneration,
-    openSynthIdDialog,
-} from "../ui/synthid-dialog";
 
 const SYNTHID_MENU_ID = "clovernt-sitools:synthid-detect";
 
@@ -360,7 +354,28 @@ export class SynthIdRendererFeature implements RendererFeature {
     private config: SynthIdConfig = structuredClone(DEFAULT_CONFIG.synthId);
     private stopMsgMenu: Cleanup | null = null;
     private releaseContextTracker: (() => void) | null = null;
+    private dialogMod: typeof import("../ui/synthid-dialog") | null = null;
     private disposed = false;
+
+    private async loadDialogMod(): Promise<typeof import("../ui/synthid-dialog") | null> {
+        if (this.disposed) {
+            return null;
+        }
+        if (this.dialogMod) {
+            return this.dialogMod;
+        }
+        try {
+            const mod = await import("../ui/synthid-dialog");
+            if (this.disposed) {
+                return null;
+            }
+            this.dialogMod = mod;
+            return mod;
+        }
+        catch {
+            return null;
+        }
+    }
 
     init(config: SiToolsConfig): void {
         this.disposed = false;
@@ -402,45 +417,50 @@ export class SynthIdRendererFeature implements RendererFeature {
                                 if (this.disposed) {
                                     return;
                                 }
-                                const dlgGen = openSynthIdDialog({
-                                    loading: true,
-                                    loadingLabel: forceRefresh
-                                        ? `正在强制重新检测 ${candidate.label}…`
-                                        : `正在检测 ${candidate.label}…`,
-                                });
-                                void siToolsApi
-                                    .detectSynthIdMessage({
-                                        ...candidate.req,
-                                        chatType,
-                                        peerUid,
-                                        guildId: guildId || undefined,
-                                        msgId: msgId || undefined,
-                                        forceRefresh,
-                                    })
-                                    .then(res => {
-                                        if (this.disposed || getSynthIdDialogGeneration() !== dlgGen) {
-                                            return;
-                                        }
-                                        if (res.ok && res.data) {
-                                            openSynthIdDialog({
-                                                data: res.data,
-                                                onForceRefresh: () => runDetect(true),
-                                            });
-                                        }
-                                        else {
-                                            openSynthIdDialog({
-                                                error: res.error || "SynthID 检测失败",
-                                                notConfigured: res.notConfigured,
-                                            });
-                                        }
-                                    })
-                                    .catch(err => {
-                                        if (this.disposed || getSynthIdDialogGeneration() !== dlgGen) {
-                                            return;
-                                        }
-                                        rendererLog.error(`detectSynthIdMessage threw: ${String(err)}`);
-                                        openSynthIdDialog({ error: "SynthID 检测请求异常" });
+                                void this.loadDialogMod().then(dlg => {
+                                    if (!dlg || this.disposed) {
+                                        return;
+                                    }
+                                    const dlgGen = dlg.openSynthIdDialog({
+                                        loading: true,
+                                        loadingLabel: forceRefresh
+                                            ? `正在强制重新检测 ${candidate.label}…`
+                                            : `正在检测 ${candidate.label}…`,
                                     });
+                                    void siToolsApi
+                                        .detectSynthIdMessage({
+                                            ...candidate.req,
+                                            chatType,
+                                            peerUid,
+                                            guildId: guildId || undefined,
+                                            msgId: msgId || undefined,
+                                            forceRefresh,
+                                        })
+                                        .then(res => {
+                                            if (this.disposed || dlg.getSynthIdDialogGeneration() !== dlgGen) {
+                                                return;
+                                            }
+                                            if (res.ok && res.data) {
+                                                dlg.openSynthIdDialog({
+                                                    data: res.data,
+                                                    onForceRefresh: () => runDetect(true),
+                                                });
+                                            }
+                                            else {
+                                                dlg.openSynthIdDialog({
+                                                    error: res.error || "SynthID 检测失败",
+                                                    notConfigured: res.notConfigured,
+                                                });
+                                            }
+                                        })
+                                        .catch(err => {
+                                            if (this.disposed || dlg.getSynthIdDialogGeneration() !== dlgGen) {
+                                                return;
+                                            }
+                                            rendererLog.error(`detectSynthIdMessage threw: ${String(err)}`);
+                                            dlg.openSynthIdDialog({ error: "SynthID 检测请求异常" });
+                                        });
+                                });
                             };
                             runDetect(false);
                         },
@@ -453,7 +473,7 @@ export class SynthIdRendererFeature implements RendererFeature {
     onConfigChange(next: SiToolsConfig): void {
         this.config = next.synthId;
         if (!next.synthId.enabled) {
-            closeSynthIdDialog();
+            this.dialogMod?.closeSynthIdDialog();
         }
     }
 
@@ -463,6 +483,7 @@ export class SynthIdRendererFeature implements RendererFeature {
         this.stopMsgMenu = null;
         this.releaseContextTracker?.();
         this.releaseContextTracker = null;
-        disposeSynthIdDialogHost();
+        this.dialogMod?.disposeSynthIdDialogHost();
+        this.dialogMod = null;
     }
 }

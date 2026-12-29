@@ -77,20 +77,45 @@ export function isForwardOrRecordRoute(info: CloverPageInfo): boolean {
     );
 }
 
-export function isPooledOrForwardWindow(info: CloverPageInfo): boolean {
+export type PooledWindowRouteMode = "forward" | "group-native" | "idle";
+
+export function isGroupNativeRoute(info: CloverPageInfo): boolean {
+    const route = (info.route || "").toLowerCase();
+    const url = (info.url || "").toLowerCase();
+    return (
+        route.startsWith("/group-essence")
+        || route.startsWith("/group-photo")
+        || url.includes("#/group-essence")
+        || url.includes("#/group-photo")
+    );
+}
+
+/**
+ * 区分 QQNT 复用池窗口（`processGroupNS=createBlankWindow1`）当前承载的实际路由：
+ * - `forward`: 合并转发 / 聊天记录弹窗（需要消息增强与头像修复）
+ * - `group-native`: 原生群精华 / 群相册窗口（仅需原生窗口工具条与看图 Shift 放行）
+ * - `idle`: `#/blank`、`#/image-viewer`、`#/files/` 等非聊天路由，零实例零观察器待命
+ */
+export function classifyPooledWindowRoute(info: CloverPageInfo): PooledWindowRouteMode {
     if (isForwardOrRecordRoute(info)) {
+        return "forward";
+    }
+    if (isGroupNativeRoute(info)) {
+        return "group-native";
+    }
+    return "idle";
+}
+
+export function isPooledOrForwardWindow(info: CloverPageInfo): boolean {
+    if (isForwardOrRecordRoute(info) || isGroupNativeRoute(info)) {
         return true;
     }
     const route = (info.route || "").toLowerCase();
     const url = (info.url || "").toLowerCase();
     return (
         route === "/blank"
-        || route.startsWith("/group-essence")
-        || route.startsWith("/group-photo")
         || url.includes("createblankwindow")
         || url.includes("#/blank")
-        || url.includes("#/group-essence")
-        || url.includes("#/group-photo")
     );
 }
 
