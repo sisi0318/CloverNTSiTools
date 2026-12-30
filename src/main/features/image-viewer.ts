@@ -17,12 +17,155 @@ import * as zlib from "node:zlib";
 import { BRIDGE_RPC } from "../../shared";
 
 const BYPASS_TTL_MS = 4_000;
+const IN_FLIGHT_TTL_MS = 12_000;
 const DOWNLOAD_TIMEOUT_MS = 10_000;
 const REMOTE_FETCH_TIMEOUT_MS = 12_000;
+const LAUNCH_TIMEOUT_MS = 5_000;
+const SPAWN_GRACE_MS = 180;
 const MAX_REMOTE_IMAGE_BYTES = 50 * 1024 * 1024;
 const CACHE_DIR_NAME = "image-viewer-cache";
 const MAX_CACHE_FILES = 60;
 const MAX_CACHE_BYTES = 150 * 1024 * 1024;
+
+const POSIX_STRIPPED_ENV_KEYS = new Set([
+    "LD_PRELOAD",
+    "LD_AUDIT",
+    "DYLD_INSERT_LIBRARIES",
+    "DYLD_LIBRARY_PATH",
+    "DYLD_FALLBACK_LIBRARY_PATH",
+    "XDG_ACTIVATION_TOKEN",
+    "DESKTOP_STARTUP_ID",
+    "GIO_LAUNCHED_DESKTOP_FILE",
+    "GIO_LAUNCHED_DESKTOP_FILE_PID",
+    "NODE_OPTIONS",
+    "ELECTRON_RUN_AS_NODE",
+    "ELECTRON_NO_ATTACH_CONSOLE",
+    "ELECTRON_NO_ASAR",
+    "CHROME_DESKTOP",
+    "CHROME_VERSION_EXTRA",
+    "APPIMAGE",
+    "APPDIR",
+    "ARGV0",
+    "OWD",
+]);
+
+/**
+ * 为外部看图进程构造干净的 POSIX 环境变量：
+ * 剥离 QQNT / CloverNT 注入的 `LD_PRELOAD`、`LD_LIBRARY_PATH`（QQ/AppImage 段）及一次性 Wayland/X11
+ * 激活令牌（`XDG_ACTIVATION_TOKEN` / `DESKTOP_STARTUP_ID`），避免 Linux 下 `loupe` / `xdg-open`
+ * 在首次或再次启动时因库冲突、CloverLoader 注入或令牌失效导致卡死或无法再次拉起。
+ */
+function buildCleanLaunchEnv(): NodeJS.ProcessEnv | undefined {
+    if (process.platform === "win32") {
+        return undefined;
+    }
+    const env: NodeJS.ProcessEnv = {};
+    for (const [key, val] of Object.entries(process.env)) {
+        if (val === undefined) {
+            continue;
+        }
+        if (POSIX_STRIPPED_ENV_KEYS.has(key) || key.startsWith("CLOVERNT_")) {
+            continue;
+        }
+        if (key === "LD_LIBRARY_PATH") {
+            const kept = val
+                .split(":")
+                .filter(seg => seg && !/(?:qq|electron|clover|appimage|\/\.mount_)/i.test(seg));
+            if (kept.length > 0) {
+                env[key] = kept.join(":");
+            }
+            continue;
+        }
+        env[key] = val;
+    }
+    return env;
+}
+
+/**
+ * 分离方式启动外部命令：
+ * - 独立进程组（`detached: true`、`stdio: "ignore"`），绝不等待用户关闭看图窗口
+ * - 观察极短启动宽限期（180ms）：若进程立刻以 0 退出（如 `xdg-open`/`gio open` D-Bus 交接完成）或持续存活，即判定启动成功
+ * - 若进程启动失败或 180ms 内非零退出，返回错误字符串以便上层自动回退
+ */
+function spawnDetachedExternal(command: string, argv: string[]): Promise<string> {
+    return new Promise<string>(resolve => {
+        let settled = false;
+        let graceTimer: ReturnType<typeof setTimeout> | null = null;
+        let hardTimer: ReturnType<typeof setTimeout> | null = null;
+        let child: ReturnType<typeof spawn> | null = null;
+
+        const cleanup = (): void => {
+            if (graceTimer) {
+                clearTimeout(graceTimer);
+                graceTimer = null;
+            }
+            if (hardTimer) {
+                clearTimeout(hardTimer);
+                hardTimer = null;
+            }
+            if (child) {
+                child.removeListener("error", onError);
+                child.removeListener("spawn", onSpawn);
+                child.removeListener("exit", onExit);
+            }
+        };
+
+        const finish = (errMsg: string): void => {
+            if (settled) {
+                return;
+            }
+            settled = true;
+            cleanup();
+            try {
+                child?.unref();
+            }
+            catch {}
+            resolve(errMsg);
+        };
+
+        const onError = (err: Error): void => {
+            finish(err.message || String(err));
+        };
+
+        const onExit = (code: number | null, signal: NodeJS.Signals | null): void => {
+            if (code === 0) {
+                finish("");
+                return;
+            }
+            finish(signal ? `进程异常终止 (${signal})` : `退出码 ${code ?? "unknown"}`);
+        };
+
+        const onSpawn = (): void => {
+            try {
+                child?.unref();
+            }
+            catch {}
+            if (graceTimer) {
+                clearTimeout(graceTimer);
+            }
+            graceTimer = setTimeout(() => finish(""), SPAWN_GRACE_MS);
+        };
+
+        hardTimer = setTimeout(() => finish(""), LAUNCH_TIMEOUT_MS);
+        hardTimer.unref?.();
+
+        try {
+            child = spawn(command, argv, {
+                detached: true,
+                stdio: "ignore",
+                windowsHide: false,
+                shell: false,
+                env: buildCleanLaunchEnv(),
+            });
+            child.once("error", onError);
+            child.once("spawn", onSpawn);
+            child.once("exit", onExit);
+        }
+        catch (err) {
+            finish(err instanceof Error ? err.message : String(err));
+        }
+    });
+}
 
 const IMAGE_EXTENSIONS = new Set([
     ".png",
@@ -113,6 +256,7 @@ function decodeMediaUrlToLocalPath(raw: string | undefined): string {
         return "";
     }
     let body = trimmed;
+    const hadUriScheme = /^(?:appimg|file):\/\//i.test(body);
     if (/^appimg:\/\//i.test(body)) {
         body = body.slice("appimg://".length);
     }
@@ -128,9 +272,12 @@ function decodeMediaUrlToLocalPath(raw: string | undefined): string {
         body = decodeURIComponent(body);
     }
     catch {}
-    // Windows 下 `/D:/...` -> `D:/...`
+    // Windows 下 `/D:/...` -> `D:/...`；POSIX 下 `appimg://home/...` 补齐前导 `/`
     if (process.platform === "win32" && /^\/[a-z]:/i.test(body)) {
         body = body.slice(1);
+    }
+    else if (process.platform !== "win32" && hadUriScheme && body && !body.startsWith("/")) {
+        body = `/${body}`;
     }
     return body ? path.normalize(body) : "";
 }
@@ -474,6 +621,28 @@ function getKnownWindowsViewerSpecs(): ViewerCandidateSpec[] {
     ];
 }
 
+function getKnownLinuxViewerSpecs(): ViewerCandidateSpec[] {
+    const binDirs = ["/usr/bin", "/usr/local/bin", path.join(os.homedir(), ".local", "bin")];
+    const at = (bin: string): string[] => binDirs.map(d => path.join(d, bin));
+
+    return [
+        { id: "loupe", name: "Loupe (GNOME 图像查看器)", paths: at("loupe") },
+        { id: "eog", name: "Eye of GNOME", paths: at("eog") },
+        { id: "gwenview", name: "Gwenview (KDE)", paths: at("gwenview") },
+        { id: "imv", name: "imv", paths: [...at("imv"), ...at("imv-wayland"), ...at("imv-x11")] },
+        { id: "swayimg", name: "swayimg", paths: at("swayimg") },
+        { id: "qimgv", name: "qimgv", paths: at("qimgv") },
+        { id: "qview", name: "qView", paths: at("qview") },
+        { id: "oculante", name: "Oculante", paths: at("oculante") },
+        { id: "nomacs", name: "nomacs", paths: at("nomacs") },
+        { id: "geeqie", name: "Geeqie", paths: at("geeqie") },
+        { id: "feh", name: "feh", paths: at("feh") },
+        { id: "nsxiv", name: "nsxiv", paths: [...at("nsxiv"), ...at("sxiv")] },
+        { id: "ristretto", name: "Ristretto", paths: at("ristretto") },
+        { id: "viewnior", name: "Viewnior", paths: at("viewnior") },
+    ];
+}
+
 /**
  * 第三方图片查看器替换主进程服务：
  * - 拦截 `BusinessApi/openMediaViewer`，按配置改用系统默认或指定第三方看图程序打开图片
@@ -487,7 +656,8 @@ export class ImageViewerFeature implements MainFeature {
     private disposed = false;
     private stopIpc: (() => void) | null = null;
     private bypassUntil = 0;
-    private readonly inFlightKeys = new Set<string>();
+    private flightSeq = 0;
+    private readonly inFlightKeys = new Map<string, { token: number; expiresAt: number }>();
     private readonly activeAborts = new Set<AbortController>();
     private readonly bridgeHandlerIds: number[] = [];
     private pruningCache = false;
@@ -539,12 +709,21 @@ export class ImageViewerFeature implements MainFeature {
                         || payload?.poster?.src
                         || "",
                     );
-                    if (dedupeKey && this.inFlightKeys.has(dedupeKey)) {
-                        ipcCtx.respond(undefined);
-                        return;
-                    }
+                    const now = Date.now();
                     if (dedupeKey) {
-                        this.inFlightKeys.add(dedupeKey);
+                        const existing = this.inFlightKeys.get(dedupeKey);
+                        if (existing && existing.expiresAt > now) {
+                            this.env.ctx.logger.debug(`ImageViewer: skipping concurrent duplicate open (${dedupeKey})`);
+                            ipcCtx.respond(undefined);
+                            return;
+                        }
+                    }
+                    const flightToken = ++this.flightSeq;
+                    if (dedupeKey) {
+                        this.inFlightKeys.set(dedupeKey, {
+                            token: flightToken,
+                            expiresAt: now + IN_FLIGHT_TTL_MS,
+                        });
                     }
 
                     try {
@@ -570,6 +749,9 @@ export class ImageViewerFeature implements MainFeature {
                             return;
                         }
 
+                        this.env.ctx.logger.debug(
+                            `ImageViewer: opened externally (${cfg.mode}) -> ${filePath}`,
+                        );
                         // 成功交由外部查看器打开，拦截原版 ImageViewerWindow 弹出
                         ipcCtx.respond(undefined);
                     }
@@ -577,7 +759,7 @@ export class ImageViewerFeature implements MainFeature {
                         this.env.ctx.logger.warn(`ImageViewer intercept error: ${String(err)}`);
                     }
                     finally {
-                        if (dedupeKey) {
+                        if (dedupeKey && this.inFlightKeys.get(dedupeKey)?.token === flightToken) {
                             this.inFlightKeys.delete(dedupeKey);
                         }
                     }
@@ -724,6 +906,17 @@ export class ImageViewerFeature implements MainFeature {
         if (this.disposed) {
             return "";
         }
+        const hash = crypto.createHash("sha1").update(url).digest("hex").slice(0, 16);
+        try {
+            const cacheDir = this.getCacheDir();
+            for (const ext of [".png", ".jpg", ".webp", ".gif", ".avif"]) {
+                const cached = path.join(cacheDir, `remote_${hash}${ext}`);
+                if (await isExistingFile(cached)) {
+                    return cached;
+                }
+            }
+        }
+        catch {}
         const controller = new AbortController();
         this.activeAborts.add(controller);
         const timer = setTimeout(() => controller.abort(), REMOTE_FETCH_TIMEOUT_MS);
@@ -774,7 +967,6 @@ export class ImageViewerFeature implements MainFeature {
             const buf = Buffer.concat(chunks, total);
             const ext = sniffImageExtFromHeader(buf) || ".png";
             const dir = await this.ensureCacheDir();
-            const hash = crypto.createHash("sha1").update(url).digest("hex").slice(0, 16);
             const dest = path.join(dir, `remote_${hash}${ext}`);
             const tmp = `${dest}.${process.pid}.${Date.now()}.tmp`;
             try {
@@ -783,6 +975,9 @@ export class ImageViewerFeature implements MainFeature {
             }
             catch {
                 await fs.unlink(tmp).catch(() => {});
+                if (await isExistingFile(dest)) {
+                    return dest;
+                }
                 return "";
             }
             void this.pruneCacheDir();
@@ -907,51 +1102,60 @@ export class ImageViewerFeature implements MainFeature {
         return "";
     }
 
+    private async openPathWithTimeout(filePath: string): Promise<string> {
+        let timer: ReturnType<typeof setTimeout> | null = null;
+        try {
+            const openPromise = this.env.ctx.electron.shell.openPath(filePath)
+                .then(errStr => (errStr ? errStr.trim() : ""))
+                .catch(err => (err instanceof Error ? err.message : String(err)));
+            const timeoutPromise = new Promise<string>(resolve => {
+                // shell.openPath 超时仅解除等待，避免 Windows DDE / Linux xdg-open 阻塞永久锁死 inFlightKeys
+                timer = setTimeout(() => resolve(""), LAUNCH_TIMEOUT_MS);
+                timer.unref?.();
+            });
+            return await Promise.race([openPromise, timeoutPromise]);
+        }
+        finally {
+            if (timer) {
+                clearTimeout(timer);
+            }
+        }
+    }
+
     private async launchExternalViewer(cfg: ImageViewerConfig, filePath: string): Promise<string> {
         if (cfg.mode === "system") {
-            try {
-                const errStr = await this.env.ctx.electron.shell.openPath(filePath);
-                return errStr ? errStr.trim() : "";
+            if (process.platform === "linux") {
+                // Linux 下绕开 Electron shell.openPath：后者既继承 QQNT/CloverLoader 的 LD_PRELOAD/LD_LIBRARY_PATH，
+                // 又会阻塞等待 xdg-open/gio 返回（遇 GNOME Loupe / portal 卡顿会锁死同一张图的二次打开）
+                const xdgErr = await spawnDetachedExternal("xdg-open", [filePath]);
+                if (!xdgErr) {
+                    return "";
+                }
+                const gioErr = await spawnDetachedExternal("gio", ["open", filePath]);
+                if (!gioErr) {
+                    return "";
+                }
+                this.env.ctx.logger.debug(
+                    `ImageViewer: xdg-open (${xdgErr}) and gio (${gioErr}) failed, falling back to shell.openPath`,
+                );
             }
-            catch (err) {
-                return err instanceof Error ? err.message : String(err);
-            }
+            return this.openPathWithTimeout(filePath);
         }
 
         const exe = cfg.executablePath.trim();
         if (!exe) {
             return "未配置第三方图片查看器程序路径";
         }
-        if (!(await isExistingFile(exe))) {
+        const checkPathOnDisk = process.platform === "win32"
+            || path.isAbsolute(exe)
+            || exe.includes("/")
+            || exe.includes("\\");
+        if (checkPathOnDisk && !(await isExistingFile(exe))) {
             return `未找到指定的程序：${exe}`;
         }
 
         const argv = buildViewerArgv(cfg.arguments, filePath);
-        return new Promise<string>(resolve => {
-            let settled = false;
-            const finish = (errMsg: string): void => {
-                if (!settled) {
-                    settled = true;
-                    resolve(errMsg);
-                }
-            };
-            try {
-                const child = spawn(exe, argv, {
-                    detached: true,
-                    stdio: "ignore",
-                    windowsHide: false,
-                    shell: false,
-                });
-                child.once("error", err => finish(err.message || String(err)));
-                child.once("spawn", () => {
-                    child.unref();
-                    finish("");
-                });
-            }
-            catch (err) {
-                finish(err instanceof Error ? err.message : String(err));
-            }
-        });
+        return spawnDetachedExternal(exe, argv);
     }
 
     private async pickViewerExecutable(): Promise<PickImageViewerExecutableResult> {
@@ -981,10 +1185,14 @@ export class ImageViewerFeature implements MainFeature {
     }
 
     private async detectInstalledViewers(): Promise<DetectImageViewersResult> {
-        if (process.platform !== "win32") {
+        const specs = process.platform === "win32"
+            ? getKnownWindowsViewerSpecs()
+            : process.platform === "linux"
+                ? getKnownLinuxViewerSpecs()
+                : [];
+        if (specs.length === 0) {
             return { ok: true, viewers: [] };
         }
-        const specs = getKnownWindowsViewerSpecs();
         const found: DetectedImageViewerItem[] = [];
         await Promise.all(
             specs.map(async spec => {
